@@ -8,6 +8,21 @@ the project adheres to the federated SemVer model described in
 
 ## [Unreleased]
 
+### Added
+
+- **A local `netune` checkout is co-developed in a linked `dev` worktree, never
+  in the canonical lock ([ADR-0281](docs/adr/0281-local-sibling-repositories-are-co-developed-in-a-linked-worktree.md),
+  `[INV-WS-02]`).** The override ships as a committed template
+  (`.cargo/local-siblings.toml`) that a `git worktree`-based `dev` checkout copies
+  to the git-ignored `.cargo/config.toml`; `.githooks/pre-commit` refuses a
+  locally patched `Cargo.lock` and a release-shaped version bump while a
+  `[patch]` table is active, and `[INV-WS-01]` now names that one legitimate
+  local mode instead of failing the integration tier inside it. `[INV-WS-02]`
+  keeps the template's patch table equal to `[workspace.dependencies]`'s
+  Git-sourced entries, so a dev build cannot mix a local `netune` with a tagged
+  `netune-http2`. Operating procedure:
+  [docs/dev/netune-local-development.md](docs/dev/netune-local-development.md).
+
 ### Changed
 
 - **Concurrent children are admission-controlled; a declared limit now has an
