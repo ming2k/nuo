@@ -2,13 +2,19 @@
 //!
 //! `project_context_if_needed` hands the live window to a
 //! [`crate::ContextProjectionGate`] between ReAct turns, once request pressure crosses
-//! the model-relative threshold. Nothing ever installed one: `bootstrap.rs`
-//! carried a comment describing the install — "install a gate that …" — with no
-//! code under it, so the hot path always took its `let Some(gate) = gate else`
-//! early return. Long single rounds therefore had no relief valve at all, which is
-//! exactly the shape a subagent takes: it runs one round to completion and never
-//! passes through `execute_round`, so neither pre-round pruning nor pre-round
-//! compaction can reach it.
+//! the model-relative threshold.
+//!
+//! This gate once had a history worth keeping in view: `bootstrap.rs` carried only a
+//! comment describing the install — "install a gate that …" — with no code under it,
+//! so the hot path always took its `let Some(gate) = gate else` early return. Long
+//! single rounds therefore had no relief valve at all, which is exactly the shape a
+//! subagent takes: it runs one round to completion and never passes through
+//! `execute_round`, so neither pre-round pruning nor pre-round compaction can reach
+//! it. **It is installed now**, on both paths — `agent_setup::install_projection_gate`
+//! for a session agent and `bootstrap.rs` for every spawned child — so the paragraph
+//! above describes what the gate is *for*, not a present gap. Anyone re-reading this
+//! to check whether relief is wired should verify those two call sites rather than
+//! trusting this comment.
 //!
 //! # What the gate is allowed to do
 //!

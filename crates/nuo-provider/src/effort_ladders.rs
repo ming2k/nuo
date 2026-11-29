@@ -9,9 +9,13 @@
 //! the provider registry rather than in the core `nuo-protocol` domain vocabulary.
 use nuo_protocol::effort::Effort;
 
-/// Universal conservative subset: `low`/`medium`/`high`. Safe fallback for
-/// models whose full depth capability is unknown.
-pub const COMMON: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High];
+// The generic conservative fallback (`low`/`medium`/`high`) is **not** declared
+// here: it belongs to the vocabulary that defines the rungs, and is re-exported
+// as [`nuo_protocol::COMMON_LADDER`]. This module holds only *concrete family*
+// ladders — the ones whose accepted set is known from a vendor contract. A spec
+// that reaches for the generic subset imports `nuo_protocol::COMMON_LADDER`
+// directly; there is deliberately no second spelling of it in this namespace
+// (ADR-0279).
 
 /// Claude full ladder (`low`..=`max` including `xhigh`).
 /// Honored by Claude Opus 4.8 / 4.7 and Fable 5 / Mythos 5.

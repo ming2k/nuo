@@ -716,8 +716,10 @@ fn reasoning_route_settings_apply_to_anthropic_routes() {
     ));
     assert_eq!(
         sonnet.effective_effort(&sonnet.capabilities()),
-        Some(Effort::High),
-        "a sibling with no stored choice takes the provider's declared default"
+        Some(Effort::Medium),
+        "a sibling with no stored choice takes the framework's neutral \
+         default depth — the midpoint, snapped up onto the route's ladder \
+         (ADR-0279); deeper is an explicit choice, not an inherited one"
     );
     assert_eq!(
         sonnet.thinking_state(&sonnet.capabilities()),

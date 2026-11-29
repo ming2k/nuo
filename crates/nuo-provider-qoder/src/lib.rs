@@ -50,7 +50,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -61,7 +60,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
 ];
@@ -322,6 +320,7 @@ fn discovered_from_scene_entry(
         tool_call: None,
         vision: entry.get("is_vl").and_then(Value::as_bool),
         effort_levels,
+        default_effort: None,
         catalog_source: entry
             .get("source")
             .and_then(Value::as_str)

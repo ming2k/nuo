@@ -26,7 +26,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GEMINI_LEVEL_XHIGH,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -37,7 +36,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GEMINI_LEVEL,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -48,7 +46,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GEMINI_LEVEL_XHIGH,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -59,7 +56,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GEMINI_LEVEL,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -70,7 +66,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GEMINI_LEVEL,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -81,7 +76,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::CLAUDE_NO_XHIGH,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -92,7 +86,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::CLAUDE_NO_XHIGH,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -103,7 +96,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::CLAUDE_NO_XHIGH,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -114,7 +106,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::CLAUDE_NO_XHIGH,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -125,7 +116,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::OPENAI_GPT,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
     Model {
@@ -136,7 +126,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GEMINI_LEVEL,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -147,7 +136,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -158,7 +146,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -169,7 +156,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
 ];

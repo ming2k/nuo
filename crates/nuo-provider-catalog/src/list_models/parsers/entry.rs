@@ -122,6 +122,17 @@ pub(crate) fn discovered_model_from_entry(entry: &Value) -> Option<DiscoveredMod
                 None
             }
         });
+    // The advertised **default** depth, in either shape a catalogue publishes
+    // it: Moonshot's `think_efforts.default_effort` and OpenRouter's
+    // `reasoning.default_effort`. This is the only channel through which a
+    // provider can express a depth preference, so both shapes are read here
+    // rather than one being silently dropped (ADR-0279).
+    let default_effort = entry
+        .get("think_efforts")
+        .and_then(|efforts| efforts.get("default_effort"))
+        .or_else(|| openrouter_reasoning.and_then(|value| value.get("default_effort")))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     Some(DiscoveredModel {
         id,
         availability: None,
@@ -193,6 +204,7 @@ pub(crate) fn discovered_model_from_entry(entry: &Value) -> Option<DiscoveredMod
                     })
             }),
         effort_levels,
+        default_effort,
         catalog_source: None,
         wire_entities: None,
     })

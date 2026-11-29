@@ -82,11 +82,18 @@ pub enum Effort {
     /// Minimal reasoning; simple tasks may skip thinking entirely. Fastest and
     /// cheapest. Useful for sub-agents and trivial classification.
     Low,
-    /// Moderate reasoning. A middle ground that may omit thinking on simple
-    /// queries.
+    /// Moderate reasoning — the **vendor-neutral default depth** a route asks
+    /// for when neither the user nor the provider's live catalog states one
+    /// ([`Effort::DEFAULT_WHEN_UNSPECIFIED`]). A middle ground that may omit
+    /// thinking on simple queries.
     Medium,
-    /// The default depth — deep reasoning on all but the most trivial tasks.
-    /// Equivalent to omitting `effort` entirely.
+    /// Deep reasoning on all but the most trivial tasks. Deeper than the
+    /// framework default; the right tier for sustained agentic work.
+    ///
+    /// On OpenAI and Anthropic wires `high` is also the value those vendors
+    /// serve when the field is omitted, so it reads as "the vendor's own
+    /// default" — but the framework no longer *assumes* it (see
+    /// [`Effort::DEFAULT_WHEN_UNSPECIFIED`]).
     High,
     /// Deeper-than-high reasoning with extended exploration. Only the Fable /
     /// Opus-4.7+ tier supports it; the best setting for most coding and
@@ -111,6 +118,25 @@ impl Effort {
         Effort::Max,
         Effort::Ultra,
     ];
+
+    /// The depth a route asks for when **neither the user nor the provider's
+    /// live catalog** states one.
+    ///
+    /// `Medium` rather than `High` because depth is a cost/quality dial whose
+    /// neutral midpoint is the honest place to stand when nobody has an
+    /// opinion. `High` was the old fallback and it was defensible only while
+    /// models advertised no ladder; once a route declares one, silently
+    /// choosing its second-deepest rung is a policy decision the framework has
+    /// no evidence for. A user who wants deeper says so once (`/effort high`
+    /// stores it on the route); a provider whose vendor contract names a
+    /// deeper default says so in its live catalog
+    /// ([`crate::model::RemoteModelMetadata::default_effort`]).
+    ///
+    /// This is the *requested* depth, not necessarily the served one: it is
+    /// snapped **up** onto the route's ladder by
+    /// [`clamp_up_to`](Self::clamp_up_to), so a gapped ladder never resolves
+    /// shallower than the midpoint.
+    pub const DEFAULT_WHEN_UNSPECIFIED: Effort = Effort::Medium;
 
     /// The wire string sent in the provider's effort field
     /// (`output_config.effort` for Anthropic).
@@ -144,8 +170,8 @@ impl Effort {
             Effort::None => "reasoning off — direct answers only",
             Effort::Minimal => "barely thinks — fastest, simplest tasks",
             Effort::Low => "light reasoning — quick, cheap, simple work",
-            Effort::Medium => "balanced — moderate reasoning depth",
-            Effort::High => "deep reasoning — the default for real work",
+            Effort::Medium => "balanced — the default depth when nothing is set",
+            Effort::High => "deep reasoning — deeper than default, for real work",
             Effort::Xhigh => "very deep — extended exploration for hard problems",
             Effort::Max => "maximum depth — no cap; correctness over cost",
             Effort::Ultra => "ultra depth — maximum reasoning with delegation",
@@ -190,27 +216,79 @@ impl Effort {
                     .iter()
                     .copied()
                     .min_by_key(|e| e.rank())
-                    .unwrap_or(Effort::High)
+                    .unwrap_or(Effort::DEFAULT_WHEN_UNSPECIFIED)
+            })
+    }
+
+    /// Snap `self` **up** to the nearest allowed level ≥ `self` (the ladder's
+    /// deepest rung when every allowed level is shallower).
+    ///
+    /// This is the **default-resolution** clamp and it is deliberately the
+    /// opposite direction from [`clamp_to`](Self::clamp_to):
+    ///
+    /// | caller | wants | clamp |
+    /// |---|---|---|
+    /// | a user's or a catalog's explicit choice | never *more* than it asked | [`clamp_to`](Self::clamp_to) (down) |
+    /// | a *default* that must land somewhere sensible | never *less* than the midpoint | `clamp_up_to` (up) |
+    ///
+    /// Going down on a default is how a gapped ladder quietly degrades a
+    /// route's depth: `LOW_HIGH_MAX` (Kimi K3, the CommandCode DeepSeek lanes)
+    /// has no `medium`, so [`channel_default`](Self::channel_default) under
+    /// [`clamp_to`](Self::clamp_to) resolved the vendor-neutral default to
+    /// `low` — shallower than every other route, and shallower than the
+    /// vendor's own documented default. `clamp_up_to` resolves it to `high`
+    /// instead, which is what "at least the midpoint" means.
+    ///
+    /// An empty ladder yields [`DEFAULT_WHEN_UNSPECIFIED`](Self::DEFAULT_WHEN_UNSPECIFIED)
+    /// (callers that must distinguish "no ladder" check emptiness first, as
+    /// [`channel_default`](Self::channel_default) does).
+    pub fn clamp_up_to(self, allowed: &[Effort]) -> Effort {
+        let req = self.rank();
+        allowed
+            .iter()
+            .copied()
+            .filter(|e| e.rank() >= req)
+            .min_by_key(|e| e.rank())
+            .unwrap_or_else(|| {
+                allowed
+                    .iter()
+                    .copied()
+                    .max_by_key(|e| e.rank())
+                    .unwrap_or(Effort::DEFAULT_WHEN_UNSPECIFIED)
             })
     }
 
     /// The channel-level default effort tier for a model that advertises an
     /// effort ladder.
     ///
-    /// `preferred` is the **provider's declared** preference for this model
-    /// (or `None` when it expressed none); the framework only clamps it onto
-    /// the ladder the provider declared, topping out below `high` resolving to
-    /// the ladder's deepest rung, and a ladder omitting both `high` and
-    /// `medium` snapping up to the nearest supported rung. It never emits a
-    /// tier the ladder does not contain; a model with an empty ladder has no
-    /// default (`None`), and the request must not stamp an effort field at all.
+    /// `preferred` is the depth a trusted provider's **live catalog** declared
+    /// for this model (or `None` when it declared none). The framework's whole
+    /// contribution is to take that preference — falling back to the
+    /// vendor-neutral [`DEFAULT_WHEN_UNSPECIFIED`](Self::DEFAULT_WHEN_UNSPECIFIED)
+    /// when there is none — and snap it **up** onto the ladder the provider
+    /// declared ([`clamp_up_to`](Self::clamp_up_to)). It never emits a tier the
+    /// ladder does not contain; a model with an empty ladder has no default
+    /// (`None`), and the request must not stamp an effort field at all.
     ///
-    /// The preference is data, not a family-name rule: this function used to
-    /// branch on `"gpt"`-prefixed family strings, which meant the framework
-    /// core had to be edited whenever a provider wanted a different default.
-    /// A provider now states its own preference where it declares the model
-    /// ([`crate::Model::default_effort`]), and the fallback for a model that states
-    /// none is the vendor-neutral [`Effort::High`].
+    /// # Why upward, and why `Medium`
+    ///
+    /// Both halves were wrong before and the damage was visible in the wire:
+    ///
+    /// - **Downward snapping** degraded every gapped ladder. `LOW_HIGH_MAX`
+    ///   has no `medium`, so a default of `Medium` resolved to `low`. That is
+    ///   how DeepSeek Flash was served at *light* reasoning while Claude was
+    ///   served at *deep* — a two-rung gap nobody chose, on a model whose own
+    ///   OpenAPI document states `default_effort: high`.
+    /// - **The `High` fallback** was a per-model opinion in disguise. It made
+    ///   "the provider said nothing" mean "the second-deepest rung", and it
+    ///   was silently overridden for every model whose baseline entry
+    ///   hand-wrote a different value — 158 such literals existed, in three
+    ///   different tiers, with no rule behind any of them.
+    ///
+    /// Compiled baselines therefore no longer carry a default at all; they
+    /// declare a **ladder** (capability, which is observable) and stop there.
+    /// Depth preference is either the live catalog's declaration or the
+    /// framework rule, and there is no third place for it to rot.
     ///
     /// Single source of truth for **both** the picker's display fallback and
     /// the request-boundary default in the provider factory. Before it was
@@ -222,7 +300,11 @@ impl Effort {
         if effort_levels.is_empty() {
             return None;
         }
-        Some(preferred.unwrap_or(Effort::High).clamp_to(effort_levels))
+        Some(
+            preferred
+                .unwrap_or(Effort::DEFAULT_WHEN_UNSPECIFIED)
+                .clamp_up_to(effort_levels),
+        )
     }
 
     /// Resolve this known requested effort against a channel's **open** effort
@@ -267,7 +349,7 @@ impl Effort {
                     .iter()
                     .copied()
                     .min_by_key(|e| e.rank())
-                    .unwrap_or(Effort::High)
+                    .unwrap_or(Effort::DEFAULT_WHEN_UNSPECIFIED)
             });
         EffortLevel::Known(clamped)
     }
@@ -326,10 +408,28 @@ impl ReasoningEffortControl {
         }
     }
 
+    /// A conservative stand-in for "how deep the vendor will go when the
+    /// request carries no effort at all".
+    ///
+    /// This is **not** the framework's default depth
+    /// ([`Effort::DEFAULT_WHEN_UNSPECIFIED`]); it answers the opposite question
+    /// and must stay pessimistic. A [`Cap`](Self::Cap) exists to *bound* a
+    /// route, so when nobody knows what the server would serve, assuming the
+    /// deeper value is the safe error: it makes the cap fire and sends an
+    /// explicit tier, whereas assume-shallow would send nothing and let the
+    /// vendor pick something deeper than the cap allowed.
+    ///
+    /// In practice the branch is dormant — a routed channel now resolves
+    /// [`Channel`](crate::dialects::Channel)'s effective effort to a concrete
+    /// tier whenever it declares a ladder, so `configured_effort` is `Some`.
+    const CAP_BASE_ASSUMPTION: Effort = Effort::High;
+
     /// Resolve `control` against a two-knob switchable thinking route where
     /// `thinking_active` indicates whether thinking is currently on (via
     /// opt-in or an always-on capability) and `configured_effort` holds any
-    /// explicit effort (`None` meaning the server's implicit default, `High`).
+    /// explicit effort. `None` means the route configured none, and the cap is
+    /// compared against [`CAP_BASE_ASSUMPTION`](Self::CAP_BASE_ASSUMPTION)
+    /// rather than against the framework's default depth.
     ///
     /// Returns `(keep_thinking_on, resolved_effort)`. When `Cap` encounters an
     /// inactive route (`!thinking_active`), thinking stays disabled with no
@@ -346,7 +446,7 @@ impl ReasoningEffortControl {
             Some(Self::Cap(_)) if !thinking_active => (false, None),
             Some(Self::Cap(Effort::None)) => (false, None),
             Some(Self::Cap(cap)) => {
-                let effective_base = configured_effort.unwrap_or(Effort::High);
+                let effective_base = configured_effort.unwrap_or(Self::CAP_BASE_ASSUMPTION);
                 if effective_base.rank() <= cap.rank() {
                     (true, configured_effort)
                 } else {
@@ -457,274 +557,4 @@ impl From<Effort> for EffortLevel {
 pub const COMMON_LADDER: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High];
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const TEST_FULL: &[Effort] = &[
-        Effort::Low,
-        Effort::Medium,
-        Effort::High,
-        Effort::Xhigh,
-        Effort::Max,
-    ];
-    const TEST_GAPPED: &[Effort] = &[Effort::Low, Effort::High, Effort::Max];
-    const TEST_LEVEL: &[Effort] = &[Effort::Minimal, Effort::Low, Effort::Medium, Effort::High];
-    const TEST_GLM: &[Effort] = &[Effort::Low, Effort::High, Effort::Xhigh, Effort::Max];
-
-    #[test]
-    fn parse_round_trips() {
-        for e in Effort::ORDER {
-            assert_eq!(Effort::parse(e.as_str()), Some(e));
-        }
-        assert_eq!(Effort::parse("nonsense"), None);
-        assert_eq!(Effort::parse("  HIGH "), Some(Effort::High));
-    }
-
-    #[test]
-    fn every_tier_has_a_nonempty_description() {
-        for e in Effort::ORDER {
-            assert!(
-                !e.description().is_empty(),
-                "{:?} is missing a picker caption",
-                e
-            );
-        }
-        // None must read as the explicit off state, distinct from the tiers.
-        assert!(Effort::None.description().contains("off"));
-    }
-
-    #[test]
-    fn clamp_downgrades_unsupported_tier() {
-        // xhigh on a model that tops out at high → high.
-        assert_eq!(Effort::Xhigh.clamp_to(COMMON_LADDER), Effort::High);
-        // max on a full-tier model stays max.
-        assert_eq!(Effort::Max.clamp_to(TEST_FULL), Effort::Max);
-        // low is honored everywhere.
-        assert_eq!(Effort::Low.clamp_to(COMMON_LADDER), Effort::Low);
-    }
-
-    #[test]
-    fn clamp_snaps_up_to_shallowest_supported_tier() {
-        // A ladder that skips `medium`: a `medium` override snaps up to `low`.
-        assert_eq!(Effort::Medium.clamp_to(TEST_GAPPED), Effort::Low);
-        // high is on the ladder and stays; max is honored too.
-        assert_eq!(Effort::High.clamp_to(TEST_GAPPED), Effort::High);
-        assert_eq!(Effort::Max.clamp_to(TEST_GAPPED), Effort::Max);
-        // An empty ladder keeps the historical wire-default fallback.
-        assert_eq!(Effort::Low.clamp_to(&[]), Effort::High);
-    }
-
-    #[test]
-    fn level_ladder_clamps_deep_rungs_down() {
-        // Level ladder tops out at `high`; xhigh/max clamp down, never escape.
-        assert_eq!(Effort::Max.clamp_to(TEST_LEVEL), Effort::High);
-        assert_eq!(Effort::Xhigh.clamp_to(TEST_LEVEL), Effort::High);
-        // minimal is the floor and is honored.
-        assert_eq!(Effort::Minimal.clamp_to(TEST_LEVEL), Effort::Minimal);
-    }
-
-    #[test]
-    fn gapped_ladders_clamp() {
-        assert_eq!(Effort::Medium.clamp_to(TEST_GAPPED), Effort::Low);
-        assert_eq!(Effort::Xhigh.clamp_to(TEST_GAPPED), Effort::High);
-        assert_eq!(Effort::Xhigh.clamp_to(TEST_GLM), Effort::Xhigh);
-        assert_eq!(Effort::Medium.clamp_to(TEST_GLM), Effort::Low);
-    }
-
-    #[test]
-    fn channel_default_clamps_the_providers_declared_preference() {
-        // The framework's whole contribution: clamp the provider's declared
-        // preference onto the provider's declared ladder. It never consults a
-        // family name.
-        assert_eq!(
-            Effort::channel_default(Some(Effort::Medium), TEST_FULL),
-            Some(Effort::Medium)
-        );
-        // A preference deeper than the ladder clamps down to its ceiling.
-        assert_eq!(
-            Effort::channel_default(Some(Effort::Max), TEST_LEVEL),
-            Some(Effort::High)
-        );
-        // A preference the ladder does not contain snaps up to its shallowest.
-        assert_eq!(
-            Effort::channel_default(Some(Effort::Medium), TEST_GAPPED),
-            Some(Effort::Low)
-        );
-        // A provider that declares no preference gets the vendor-neutral
-        // default, still clamped onto its own ladder.
-        assert_eq!(Effort::channel_default(None, TEST_GLM), Some(Effort::High));
-        assert_eq!(
-            Effort::channel_default(None, TEST_LEVEL),
-            Some(Effort::High)
-        );
-        // No ladder means no default: the request omits the field entirely.
-        assert_eq!(Effort::channel_default(Some(Effort::High), &[]), None);
-        assert_eq!(Effort::channel_default(None, &[]), None);
-    }
-
-    #[test]
-    fn effort_level_parse_never_drops() {
-        // Known rungs parse to Known.
-        assert_eq!(EffortLevel::parse("high"), EffortLevel::Known(Effort::High));
-        assert_eq!(
-            EffortLevel::parse("  MAX "),
-            EffortLevel::Known(Effort::Max)
-        );
-        // An unknown provider tier is preserved verbatim as Other — the whole
-        // point: a live-advertised tier outside the vocabulary is not lost.
-        assert_eq!(
-            EffortLevel::parse("turbo"),
-            EffortLevel::Other("turbo".to_string())
-        );
-        assert_eq!(
-            EffortLevel::parse("draft"),
-            EffortLevel::Other("draft".to_string())
-        );
-    }
-
-    #[test]
-    fn effort_level_round_trips_through_serde() {
-        // Known serializes as its wire string (back-compat with persisted TOML).
-        let high = EffortLevel::Known(Effort::High);
-        assert_eq!(serde_json::to_string(&high).unwrap(), "\"high\"");
-        assert_eq!(
-            serde_json::from_str::<EffortLevel>("\"high\"").unwrap(),
-            EffortLevel::Known(Effort::High)
-        );
-        // Other serializes as the raw string and round-trips.
-        let turbo = EffortLevel::Other("turbo".to_string());
-        assert_eq!(serde_json::to_string(&turbo).unwrap(), "\"turbo\"");
-        assert_eq!(
-            serde_json::from_str::<EffortLevel>("\"turbo\"").unwrap(),
-            EffortLevel::Other("turbo".to_string())
-        );
-    }
-
-    #[test]
-    fn clamp_to_levels_ranks_known_and_passes_through_other() {
-        // Known request against a ladder with an Other rung: Other is invisible
-        // to ranking; the request clamps among known rungs.
-        let ladder = vec![
-            EffortLevel::Known(Effort::Low),
-            EffortLevel::Other("turbo".to_string()),
-            EffortLevel::Known(Effort::High),
-        ];
-        // xhigh (above the known max of high) clamps down to high; turbo is not
-        // a ranking target.
-        assert_eq!(
-            Effort::Xhigh.clamp_to_levels(&ladder),
-            EffortLevel::Known(Effort::High)
-        );
-        // A request shallower than the floor snaps up to the shallowest known.
-        assert_eq!(
-            Effort::Minimal.clamp_to_levels(&ladder),
-            EffortLevel::Known(Effort::Low)
-        );
-    }
-
-    #[test]
-    fn clamp_to_levels_exact_name_match_passes_through() {
-        // If an Other rung reuses a known request's wire string, it passes
-        // through verbatim (provider named it, provider honors it).
-        let ladder = vec![EffortLevel::Other("high".to_string())];
-        assert_eq!(
-            Effort::High.clamp_to_levels(&ladder),
-            EffortLevel::Other("high".to_string())
-        );
-    }
-
-    #[test]
-    fn clamp_to_levels_other_is_never_a_default() {
-        // When no ranked rung fits, the fallback is the shallowest KNOWN rung —
-        // never an Other tier, whose depth is unknowable.
-        let ladder = vec![
-            EffortLevel::Other("turbo".to_string()),
-            EffortLevel::Known(Effort::High),
-        ];
-        assert_eq!(
-            Effort::Minimal.clamp_to_levels(&ladder),
-            EffortLevel::Known(Effort::High)
-        );
-    }
-
-    #[test]
-    fn reasoning_effort_control_resolve_caps_without_escalating() {
-        // Uncontrolled preserves the route verbatim.
-        assert_eq!(ReasoningEffortControl::resolve(None, None), None);
-        assert_eq!(
-            ReasoningEffortControl::resolve(None, Some(Effort::Medium)),
-            Some(Effort::Medium)
-        );
-
-        let cap_low = Some(ReasoningEffortControl::Cap(Effort::Low));
-        // Off and shallower tiers stay untouched.
-        assert_eq!(
-            ReasoningEffortControl::resolve(cap_low, Some(Effort::None)),
-            Some(Effort::None)
-        );
-        assert_eq!(
-            ReasoningEffortControl::resolve(cap_low, Some(Effort::Minimal)),
-            Some(Effort::Minimal)
-        );
-        assert_eq!(
-            ReasoningEffortControl::resolve(cap_low, Some(Effort::Low)),
-            Some(Effort::Low)
-        );
-        // Deeper tiers and unconfigured server defaults clamp to Low.
-        assert_eq!(
-            ReasoningEffortControl::resolve(cap_low, Some(Effort::High)),
-            Some(Effort::Low)
-        );
-        assert_eq!(
-            ReasoningEffortControl::resolve(cap_low, None),
-            Some(Effort::Low)
-        );
-
-        // Override forces regardless of route setting.
-        assert_eq!(
-            ReasoningEffortControl::resolve(
-                Some(ReasoningEffortControl::Override(Effort::None)),
-                Some(Effort::High),
-            ),
-            Some(Effort::None)
-        );
-    }
-
-    #[test]
-    fn reasoning_effort_control_switchable_preserves_disabled_state() {
-        let cap_low = Some(ReasoningEffortControl::Cap(Effort::Low));
-        // Off stays off without leaking an explicit effort.
-        assert_eq!(
-            ReasoningEffortControl::resolve_switchable(cap_low, false, None),
-            (false, None)
-        );
-        // Active implicit default (High) caps to Low.
-        assert_eq!(
-            ReasoningEffortControl::resolve_switchable(cap_low, true, None),
-            (true, Some(Effort::Low))
-        );
-        // Active shallower effort stays shallower.
-        assert_eq!(
-            ReasoningEffortControl::resolve_switchable(cap_low, true, Some(Effort::Minimal)),
-            (true, Some(Effort::Minimal))
-        );
-        // Cap above implicit High preserves None instead of forcing an explicit field.
-        assert_eq!(
-            ReasoningEffortControl::resolve_switchable(
-                Some(ReasoningEffortControl::Cap(Effort::Max)),
-                true,
-                None,
-            ),
-            (true, None)
-        );
-        // Explicit Override(None) disables active thinking.
-        assert_eq!(
-            ReasoningEffortControl::resolve_switchable(
-                Some(ReasoningEffortControl::Override(Effort::None)),
-                true,
-                Some(Effort::High),
-            ),
-            (false, None)
-        );
-    }
-}
+mod tests;

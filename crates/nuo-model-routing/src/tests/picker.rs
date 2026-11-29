@@ -34,7 +34,9 @@ fn build_picker_state_reflects_instances() {
 #[test]
 fn channel_model_info_effort_ladders_survive() {
     // A Gemini model advertises an effort ladder, so its picker row exposes an
-    // effort defaulting to `high` (the ladder's top rung) when unset.
+    // effort. With nothing stored and no catalog declaration, the resolved
+    // depth is the framework's neutral midpoint (ADR-0279) — and the picker
+    // reads the same resolution the wire does, so it shows `medium`.
     let gemini37 = nuo_provider::catalog::Channel {
         id: "default".to_string(),
         transport: Transport::GoogleGenerateContent {
@@ -53,6 +55,6 @@ fn channel_model_info_effort_ladders_survive() {
     };
     let info = channel_model_info(&gemini37);
     assert_eq!(info.protocol, WireProtocol::GoogleGenerateContent.as_str());
-    assert_eq!(info.effort.as_deref(), Some("high"));
+    assert_eq!(info.effort.as_deref(), Some("medium"));
     assert_eq!(info.thinking, None);
 }

@@ -60,7 +60,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::QWEN_MIXED,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -71,7 +70,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::QWEN_MIXED,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -82,7 +80,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::QWEN_MIXED,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // GLM (Zhipu, Alibaba-hosted), DeepSeek (V4 / V4.1), and Kimi K2.7 Code

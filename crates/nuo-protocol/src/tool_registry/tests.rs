@@ -351,7 +351,6 @@ fn model(vision: bool) -> Model {
         tool_call: true,
         vision,
         effort_levels: &[],
-        default_effort: Some(crate::Effort::High),
         wire_entities: None,
     }
 }

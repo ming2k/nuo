@@ -150,7 +150,6 @@ fn test_model() -> Model {
         tool_call: true,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(crate::Effort::High),
         wire_entities: None,
     }
 }

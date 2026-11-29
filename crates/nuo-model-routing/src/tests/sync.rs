@@ -447,6 +447,7 @@ fn sync_fitted_model_registry_overlays_fitted_ids() {
                 reasoning: true,
                 vision: Some(true),
                 efforts: vec!["max".to_string()],
+                default_effort: None,
             },
         );
         m

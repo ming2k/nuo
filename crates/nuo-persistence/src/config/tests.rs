@@ -354,6 +354,7 @@ fn catalog_cache_and_remote_round_trip() {
         m.insert(
             "kimi-for-coding".to_string(),
             FittedModelInfo {
+                default_effort: None,
                 context_window: 262_144,
                 reasoning: true,
                 vision: Some(true),

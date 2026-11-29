@@ -34,7 +34,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::OPENAI_GPT_6,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
     Model {
@@ -45,7 +44,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::OPENAI_GPT_5_6,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
     Model {
@@ -56,7 +54,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::OPENAI_GPT_5_6,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
     Model {
@@ -67,7 +64,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::OPENAI_GPT_5_6,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
     // Non-seeded models retained solely as metadata for ids returned by the
@@ -80,7 +76,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::OPENAI_GPT,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
     Model {
@@ -91,7 +86,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: effort_ladders::OPENAI_GPT,
-        default_effort: Some(nuo_protocol::Effort::Medium),
         wire_entities: None,
     },
 ];

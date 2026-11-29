@@ -68,8 +68,22 @@ pub struct ExecutionPolicy {
     /// `ToolPolicy` holds static slices.
     #[serde(skip)]
     pub tool_policy: Option<ToolPolicy>,
-    /// Maximum number of child agents this agent may spawn concurrently or in total.
-    pub max_children_budget: usize,
+    /// How many child agents this agent may have **in flight at once**.
+    ///
+    /// A hard admission gate, not a description: the subagent tool acquires an
+    /// admission permit before building a child and releases it when that child
+    /// settles, so a batch of parallel `spawn_agent` calls runs at most this
+    /// many at a time and the rest wait (ADR-0280). `0` means "may not spawn at
+    /// all", which [`can_spawn_subagent`](Self::can_spawn_subagent) also reads.
+    ///
+    /// This was previously named `max_children_budget` and documented as
+    /// "concurrently or in total" — a phrase that named two different limits
+    /// and therefore specified neither. Nothing read the field at all, so the
+    /// declared numbers (`16`, `32`) bounded nothing; a model could fan out an
+    /// unbounded number of children from one turn. The rename is part of the
+    /// fix: the unit is now unambiguous and the enforcement point is named by
+    /// the doc comment that travels with it.
+    pub max_concurrent_children: usize,
 }
 
 impl Default for ExecutionPolicy {
@@ -87,7 +101,7 @@ impl ExecutionPolicy {
             allow_human_interaction: true,
             lifecycle: ContextLifecycle::DurableSession,
             tool_policy: None,
-            max_children_budget: 16,
+            max_concurrent_children: 16,
         }
     }
 
@@ -99,7 +113,7 @@ impl ExecutionPolicy {
             allow_human_interaction: true,
             lifecycle: ContextLifecycle::DurableSession,
             tool_policy: None,
-            max_children_budget: 32,
+            max_concurrent_children: 32,
         }
     }
 
@@ -127,7 +141,7 @@ impl ExecutionPolicy {
             allow_human_interaction: false,
             lifecycle: ContextLifecycle::EphemeralScratchpad,
             tool_policy: child_tool_policy,
-            max_children_budget: 0,
+            max_concurrent_children: 0,
         })
     }
 
@@ -136,9 +150,14 @@ impl ExecutionPolicy {
         self.depth == 0
     }
 
-    /// Whether this agent is permitted to spawn sub-agents.
+    /// Whether this agent is permitted to spawn sub-agents **at all**.
+    ///
+    /// Depth and a non-zero admission budget. This is the cheap static gate; the
+    /// *dynamic* "may one more run right now" question is answered by the
+    /// subagent tool's admission semaphore, which the composition root sizes
+    /// from [`Self::max_concurrent_children`] (ADR-0280).
     pub fn can_spawn_subagent(&self) -> bool {
-        self.depth < self.max_depth && self.max_children_budget > 0
+        self.depth < self.max_depth && self.max_concurrent_children > 0
     }
 }
 

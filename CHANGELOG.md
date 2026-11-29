@@ -6,6 +6,97 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/), and
 the project adheres to the federated SemVer model described in
 [ADR-0004](docs/adr/0004-federated-cluster-semver-and-release-topology.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Concurrent children are admission-controlled; a declared limit now has an
+  enforcer ([ADR-0280](docs/adr/0280-concurrent-children-are-admission-controlled.md)).**
+  - **`ExecutionPolicy::max_children_budget` → `max_concurrent_children`.** The
+    field declared `16` (root) / `32` (developer) since it was introduced and was
+    read by **nothing** — no counter, no comparison, no refusal. A tree-wide search
+    found it only in its definition, its three constructors, and a `> 0` predicate.
+    The old doc said "concurrently **or in total**", which specifies neither limit;
+    the rename states the unit the enforcer actually implements.
+  - **The subagent tool now holds a `tokio::sync::Semaphore`** sized from the
+    policy at `bind_execution_policy` (the single place the policy enters the
+    tool), so the number declared and the number enforced cannot drift. A dispatch
+    acquires a permit before building a child and releases it on settle.
+  - **Contention waits, it does not fail.** A model that fans out eight
+    `spawn_agent` calls in one batch has no in-turn way to act on a "too many
+    children" error; a permit queue simply runs them `n` at a time and returns
+    every result. Acquire is cancellation-safe (an interrupted turn drops the
+    pending future).
+  - **Admission is an RAII guard**, not a paired release call: normal completion,
+    an error arm, a cancelled child, and a dropped future all release exactly
+    once. A `background: true` dispatch moves its permit **into the detached
+    task**, so background work cannot escape the bound.
+  - **`spawn_agent` still declares `ToolAccesses::none()`** and that stays
+    correct: independent research children genuinely do not conflict, and the
+    batch scheduler arbitrates *file* access, not policy limits. The scheduler was
+    structurally incapable of bounding fan-out; the tool that owns the resource
+    now does.
+  - Proven by `concurrent_subagents_never_exceed_the_admission_budget`: four
+    dispatches under a budget of two peak at two and all four complete. Removing
+    the gate makes the same test observe **four**, which is the unbounded fan-out
+    this closes.
+
+- **Reasoning depth defaults are a framework rule, not a per-model literal
+  ([ADR-0279](docs/adr/0279-reasoning-depth-default-is-a-framework-rule-not-a-baseline-literal.md)).**
+  - **`Model::default_effort` is deleted.** A compiled capability record declares
+    *what a model can do* — it now carries the accepted effort **ladder** and no
+    opinion about depth. 158 hand-written `default_effort` literals across 20
+    baseline tables (111 `High`, 24 `Medium`, 19 `Low`, with no rule behind the
+    split) are removed.
+  - **Depth preference has exactly three sources, in order**: the user's stored
+    choice, a trusted **live catalog** declaration
+    (`DiscoveredModel::default_effort`, persisted via
+    `FittedModelInfo::default_effort` and exposed as the separate
+    `model::resolve_default_effort` lookup), then
+    `Effort::DEFAULT_WHEN_UNSPECIFIED` (`Medium`).
+  - **Two clamps, opposite directions.** `Effort::clamp_to` (**down**) remains the
+    user-choice clamp — a request never sends more than it asked for.
+    `Effort::clamp_up_to` (**up**) is new and resolves *defaults*: a default may
+    over-deliver depth and may never under-deliver it. `channel_default` now uses
+    the upward clamp, so a gapped ladder (`LOW_HIGH_MAX`, no `medium`) resolves
+    the midpoint to `high` instead of silently degrading to `low`.
+  - **Fixed: DeepSeek Flash ran two rungs shallower than its own vendor
+    contract.** The baseline asserted `default_effort: Low` (with a test
+    demanding it "must default to Low rather than Medium"), contradicting
+    `docs/reference/openapi/deepseek.yml` (`default_effort: high`). A shallower
+    plan decomposes a task into more probe steps, and a stateless surface replays
+    the whole conversation per step, so the "cost optimisation" inverted itself:
+    more rounds, more tokens, worse answers. The same fix applies to the four
+    CommandCode DeepSeek lanes and one CodeBuddy-CN model.
+  - **The catalog parser now reads both advertised shapes** — Moonshot's
+    `think_efforts.default_effort` and OpenRouter's `reasoning.default_effort` —
+    so a provider's stated default is honored instead of dropped.
+
+### Fixed
+
+- **`COMMON_LADDER` / `COMMON` were two byte-identical "single sources of truth"
+  ([ADR-0279](docs/adr/0279-reasoning-depth-default-is-a-framework-rule-not-a-baseline-literal.md)).**
+  `nuo_protocol::effort::COMMON_LADDER` and
+  `nuo_provider::effort_ladders::COMMON` both declared `low`/`medium`/`high` and
+  both claimed to be *the* generic fallback. A duplicate constant is not a style
+  problem: the day one gained a rung and the other did not, two providers would
+  answer "what does an unknown model accept?" differently with no compiler
+  complaint — and a *default* clamped onto the two readings would differ too.
+  - **The provider copy is deleted.** The generic subset lives with the vocabulary
+    that defines its rungs; `effort_ladders` now holds only *concrete family*
+    ladders, which is what its own module doc already said it was for. The nine
+    specs that used `effort_ladders::COMMON` (Grok, MiniMax, Qwen on the
+    OpenCode-Go relay; MiniMax on CodeBuddy-CN) import
+    `nuo_protocol::COMMON_LADDER` directly.
+  - **`common_ladder_is_the_single_conservative_subset` pins the content as
+    properties**, not just as a literal: the neutral default must be representable
+    on it, and the unverified deep tiers (`xhigh`/`max`) must stay absent.
+
+- **`context_gate`'s module doc claimed the projection gate was never installed.**
+  It is installed on both paths (`agent_setup::install_projection_gate`, and
+  `bootstrap.rs` for every spawned child), so the paragraph now records the
+  history as history and names the two call sites a reader should verify.
+
 ## [0.0.107] - 2026-11-29
 
 ### Added

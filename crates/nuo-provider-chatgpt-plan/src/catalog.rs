@@ -130,6 +130,7 @@ pub fn parse_codex_models(json: &Value) -> Vec<DiscoveredModel> {
                     tool_call: Some(true),
                     vision: Some(vision),
                     effort_levels: Some(effort_levels),
+                    default_effort: None,
                     catalog_source: None,
                     wire_entities: None,
                 },

@@ -110,9 +110,11 @@ The proposal's constraints that survived unchanged:
 
 ## 4. Addition B — Model capability matrix (too narrow)
 
-`Model` (`protocol/src/model.rs`) carries ten fields: `id`, `family`, `context_window`,
-`thinking`, `tool_call`, `vision`, `protocol`, `effort_levels`, `default_effort`, and
-`wire_entities`. Resolution of what is genuinely needed:
+`Model` (`protocol/src/model.rs`) carries nine fields: `id`, `family`, `context_window`,
+`thinking`, `tool_call`, `vision`, `protocol`, `effort_levels`, and
+`wire_entities`. A depth *preference* is deliberately not among them: it is a
+policy, and lives with the live catalog advertisement and the user's tuning
+instead (ADR-0279). Resolution of what is genuinely needed:
 
 **Add (each has a clear consumer):**
 

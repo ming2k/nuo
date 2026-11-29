@@ -91,6 +91,21 @@ pub struct SubagentTool {
     parent_delegation: std::sync::Mutex<Option<nuo_protocol::AgentRoleDelegation>>,
     /// Parent execution policy enforcing recursion limits and depth bounds.
     parent_execution_policy: std::sync::Mutex<Option<nuo_protocol::ExecutionPolicy>>,
+    /// Admission gate for concurrent children (ADR-0280).
+    ///
+    /// Sized from [`ExecutionPolicy::max_concurrent_children`] when the policy
+    /// is bound, and `None` when no policy is bound (tests, bare `call` paths) —
+    /// in which case nothing is gated, matching the pre-existing behaviour of a
+    /// tool driven without a session policy.
+    ///
+    /// A semaphore rather than a counter because the correct behaviour under
+    /// contention is to **wait**, not to fail: a model that fans out eight
+    /// `spawn_agent` calls in one batch cannot act on a "too many children"
+    /// error — it has no way to retry later in that turn — whereas a permit
+    /// queue simply runs them four at a time. Waiting is also cancellation-safe:
+    /// an interrupted turn drops the pending acquire future, which releases
+    /// nothing it did not hold.
+    child_admission: std::sync::Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     /// The session's workspace root, captured at bootstrap so the child's
     /// tools resolve relative paths against the session's project — not the
     /// server process's cwd. `None` falls back to the process cwd
@@ -210,6 +225,7 @@ impl SubagentTool {
             active_cancels: std::sync::Mutex::new(std::collections::HashMap::new()),
             parent_delegation: std::sync::Mutex::new(None),
             parent_execution_policy: std::sync::Mutex::new(None),
+            child_admission: std::sync::Mutex::new(None),
             workspace_root: std::sync::Mutex::new(None),
             parent_session: std::sync::Mutex::new(None),
             subagent_relief: std::sync::Mutex::new(None),
@@ -249,6 +265,7 @@ impl SubagentTool {
             active_cancels: std::sync::Mutex::new(std::collections::HashMap::new()),
             parent_delegation: std::sync::Mutex::new(None),
             parent_execution_policy: std::sync::Mutex::new(None),
+            child_admission: std::sync::Mutex::new(None),
             workspace_root: std::sync::Mutex::new(None),
             parent_session: std::sync::Mutex::new(None),
             subagent_relief: std::sync::Mutex::new(None),
@@ -265,8 +282,24 @@ impl SubagentTool {
             .unwrap_or_else(|e| e.into_inner()) = Some(delegation);
     }
 
-    /// Bind the parent agent's execution policy to govern child depth bounds.
+    /// Bind the parent agent's execution policy to govern child depth bounds
+    /// and concurrent-child admission.
+    ///
+    /// Binding also **sizes the admission gate** (ADR-0280): the semaphore is
+    /// built here, once, from the policy's
+    /// [`max_concurrent_children`](nuo_protocol::ExecutionPolicy::max_concurrent_children),
+    /// so the number the policy declares and the number actually enforced are
+    /// the same number by construction rather than by two agreeing call sites.
+    /// A zero budget installs no gate — [`ExecutionPolicy::can_spawn_subagent`]
+    /// already rejects every dispatch, and a zero-permit semaphore would be a
+    /// second, contradictory answer to the same question.
     pub fn bind_execution_policy(&self, policy: nuo_protocol::ExecutionPolicy) {
+        let permits = policy.max_concurrent_children;
+        *self
+            .child_admission
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) =
+            (permits > 0).then(|| Arc::new(tokio::sync::Semaphore::new(permits)));
         *self
             .parent_execution_policy
             .lock()

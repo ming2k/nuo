@@ -61,10 +61,15 @@ fn parses_kimi_platform_capability_fields() {
     assert_eq!(k3.reasoning, Some(true));
     assert_eq!(k3.vision, Some(true));
     assert_eq!(k3.effort_levels, Some(vec!["max".to_string()]));
+    // Moonshot publishes its default depth under `think_efforts`; it must be
+    // read, because a discovered catalogue is the only place a provider can
+    // declare one (ADR-0279).
+    assert_eq!(k3.default_effort.as_deref(), Some("max"));
     // The legacy entry has no effort field → None, not an empty vec.
     assert_eq!(models[0].id, "kimi-for-coding");
     assert_eq!(models[0].context_window, Some(262_144));
     assert_eq!(models[0].effort_levels, None);
+    assert_eq!(models[0].default_effort, None);
 }
 
 #[test]
@@ -111,6 +116,10 @@ fn parses_openrouter_catalog_capability_fields() {
         nex.effort_levels,
         Some(vec!["high".into(), "medium".into(), "none".into()])
     );
+    // OpenRouter publishes its default under `reasoning.default_effort`. Both
+    // catalogue shapes must be read, or a provider's stated default is silently
+    // dropped and the framework's neutral midpoint takes over (ADR-0279).
+    assert_eq!(nex.default_effort.as_deref(), Some("high"));
 }
 
 #[test]

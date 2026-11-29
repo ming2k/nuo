@@ -416,6 +416,7 @@ impl ModelFoldAccumulator {
             tool_call: Some(true),
             vision: self.vision,
             effort_levels,
+            default_effort: None,
             catalog_source: None,
             wire_entities,
         }

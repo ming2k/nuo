@@ -15,7 +15,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: effort_ladders::GLM_5,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -26,7 +25,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: effort_ladders::LOW_HIGH_MAX,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
 ];

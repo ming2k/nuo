@@ -55,17 +55,18 @@ pub struct Model {
     /// protocols without an effort field). Models with unknown effort tiers
     /// default to [`crate::effort::COMMON_LADDER`]; non-reasoning models carry
     /// `&[]`.
-    pub effort_levels: &'static [crate::effort::Effort],
-    /// The provider's declared **default** reasoning depth for this model —
-    /// the tier a request stamps when the user has expressed no choice.
     ///
-    /// This is provider data, not a framework rule: the framework only clamps
-    /// it onto [`Self::effort_levels`] ([`crate::effort::Effort::channel_default`])
-    /// and never infers it from a family-name prefix. `None` means the provider
-    /// expressed no preference, in which case the vendor-neutral
-    /// [`crate::effort::Effort::High`] is clamped onto the ladder. Ignored when
-    /// `effort_levels` is empty.
-    pub default_effort: Option<crate::effort::Effort>,
+    /// **The ladder is a capability; it is not a preference.** A compiled
+    /// baseline therefore never carries a default depth — the tier a request
+    /// stamps when the user has expressed no choice is either the trusted live
+    /// catalog's declaration
+    /// ([`RemoteModelMetadata::default_effort`]) or, absent one, the
+    /// framework's vendor-neutral
+    /// [`Effort::DEFAULT_WHEN_UNSPECIFIED`](crate::effort::Effort::DEFAULT_WHEN_UNSPECIFIED)
+    /// snapped up onto this ladder. Hand-writing a per-model default here is
+    /// what produced 158 unauditable literals and served DeepSeek Flash at
+    /// `low` against its own vendor contract (ADR-0279).
+    pub effort_levels: &'static [crate::effort::Effort],
     /// The model's **compiled offline-floor wire-entity table** (ADR-0074).
     ///
     /// `Some` when the vetted baseline carries the per-level PredictionService
@@ -238,8 +239,11 @@ pub struct RemoteModelMetadata {
     pub effort_levels: Option<Vec<crate::effort::EffortLevel>>,
     /// Endpoint-advertised **default** reasoning depth, when the catalogue
     /// states a preference (Kimi and Copilot publish one alongside their
-    /// tiers). Absent means the endpoint expressed none, and the vetted
-    /// baseline's declared default — or the vendor-neutral fallback — stands.
+    /// tiers). This is now the **only** place a route's depth preference can
+    /// be declared: a compiled baseline carries a ladder but no opinion, so an
+    /// absent value here means the framework's vendor-neutral
+    /// [`Effort::DEFAULT_WHEN_UNSPECIFIED`](crate::effort::Effort::DEFAULT_WHEN_UNSPECIFIED)
+    /// applies (ADR-0279).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<crate::effort::Effort>,
     /// The catalog the model came from, as the provider names it — Qoder's
@@ -306,13 +310,14 @@ pub struct ModelCapabilities {
     /// and stamped through (ADR-0068). Built in `for_channel` from the remote
     /// advertisement over the static baseline.
     pub effort_levels: Vec<crate::effort::EffortLevel>,
-    /// The provider's **declared default** reasoning depth for this route, or
-    /// `None` when it expressed no preference. Resolved with the same
-    /// precedence as the ladder (remote advertisement over the static
-    /// baseline) so a live catalog may revise the default alongside the rungs.
+    /// The **declared default** reasoning depth for this route, or `None` when
+    /// nothing declared one. Sourced only from the channel's live catalog
+    /// advertisement ([`RemoteModelMetadata::default_effort`]) — the compiled
+    /// baseline contributes its ladder and nothing else (ADR-0279).
     ///
-    /// The framework's only use of it is to clamp it onto
-    /// [`Self::effort_levels`]; it is never inferred from a family name.
+    /// [`Self::default_effort()`] is the resolved accessor: it snaps this value
+    /// (or the framework's vendor-neutral default) onto
+    /// [`Self::effort_levels`]. It is never inferred from a family name.
     pub default_effort: Option<crate::effort::Effort>,
     /// The concrete per-level wire entities the upstream catalog registered
     /// for this model (ADR-0074). Empty when the canonical id routes
@@ -877,11 +882,14 @@ impl ModelCapabilities {
                     .map(Into::into)
                     .collect()
             }),
-            // The declared default travels with the ladder it belongs to. A
-            // remote advertisement that revises the rungs also revises the
-            // default (its own, when it states one); otherwise the vetted
-            // baseline's declared preference stands.
-            default_effort: remote.default_effort.or(baseline.default_effort),
+            // Only a trusted live catalog can declare a depth preference; the
+            // compiled baseline contributes a ladder, never an opinion
+            // (ADR-0279). An absent remote field falls through to a persisted
+            // discovery result, then to the framework's neutral default inside
+            // `default_effort()`.
+            default_effort: remote
+                .default_effort
+                .or_else(|| resolve_default_effort(model_id)),
             // Wire-entity resolution (ADR-0074): the live observation wins;
             // when it never ran, the vetted baseline's compiled table serves
             // the offline floor. A referenced family's registered entities
@@ -1051,9 +1059,22 @@ pub fn fallback_model(_id: &str) -> Model {
         tool_call: false,
         vision: true,
         effort_levels: &[],
-        default_effort: Some(crate::effort::Effort::High),
         wire_entities: None,
     }
+}
+
+/// The depth a trusted live catalog advertised for `id`, if any.
+///
+/// This is the **only** route by which a model id can carry a depth
+/// preference, and it is deliberately a separate lookup from [`resolve`]:
+/// [`Model`] is a capability record (ladder, window, vision) and a preference
+/// is not a capability. Splitting them is what stops a compiled baseline from
+/// hand-writing 158 defaults again (ADR-0279).
+///
+/// Persisted discovery results feed this through [`register_fitted_models`], so
+/// a restart keeps the catalog's stated default without a network round trip.
+pub fn resolve_default_effort(id: &str) -> Option<crate::effort::Effort> {
+    fitted_entry(id).and_then(|entry| entry.default_effort)
 }
 
 /// Resolve any model id to its metadata: the vetted static registry entry
@@ -1072,7 +1093,6 @@ pub fn resolve(id: &str) -> Model {
         if let Some(overridden) = fitted_entry(model.id) {
             return Model {
                 effort_levels: overridden.model.effort_levels,
-                default_effort: Some(crate::effort::Effort::High),
                 wire_entities: None,
                 ..*model
             };
@@ -1115,6 +1135,10 @@ pub struct FittedModel {
     /// Advertised reasoning-effort levels (any order; stored ascending via
     /// [`Effort::ORDER`](crate::effort::Effort::ORDER)).
     pub effort_levels: Vec<crate::effort::Effort>,
+    /// The endpoint's advertised **default** depth, when its catalog stated
+    /// one. This is the only way a live-discovered model can express a depth
+    /// preference — compiled baselines deliberately carry none (ADR-0279).
+    pub default_effort: Option<crate::effort::Effort>,
 }
 
 /// One entry of the runtime-fitted overlay: the resolved [`Model`] view the
@@ -1133,6 +1157,11 @@ struct FittedEntry {
     /// Image-input declaration: `Some(true)`/`Some(false)` when the endpoint
     /// advertised it, `None` when it did not.
     declared_vision: Option<bool>,
+    /// The endpoint's advertised default depth, when its catalog stated one.
+    /// Carried here rather than on [`Model`] because a depth *preference* is
+    /// never a compiled baseline fact — only a live advertisement can express
+    /// one (ADR-0279). Read through [`resolve_default_effort`].
+    default_effort: Option<crate::effort::Effort>,
 }
 
 /// Process-wide overlay of runtime-fitted models. Populated at startup from
@@ -1157,11 +1186,13 @@ fn fitted_entry(id: &str) -> Option<FittedEntry> {
 }
 
 /// Register (or replace) runtime-fitted models. An id a registered baseline
-/// knows keeps its vetted entry **except** for `effort_levels`: effort tiers
-/// are a live platform knob that can evolve after the baseline shipped (Kimi
-/// K3's ladder went from a single `max` rung to `low`/`high`/`max`), so a
-/// trusted provider's advertised tiers refresh the baseline's ladder while
-/// every other field stays vetted. Strings and slices are interned via
+/// knows keeps its vetted entry **except** for the depth declarations:
+/// `effort_levels` and `default_effort` are live platform knobs that can
+/// evolve after the baseline shipped (Kimi K3's ladder went from a single `max`
+/// rung to `low`/`high`/`max`), so a trusted provider's advertised tiers — and
+/// the default it states alongside them — refresh the baseline's while every
+/// other field stays vetted. These two are the *only* depth facts a compiled
+/// baseline cannot own (ADR-0279). Strings and slices are interned via
 /// `Box::leak` because [`Model`] is `Copy` over `&'static str`; the set of
 /// distinct fitted ids is bounded by what a provider advertises, so the
 /// one-time leak per registration is negligible.
@@ -1188,11 +1219,11 @@ pub fn register_fitted_models(models: impl IntoIterator<Item = FittedModel>) {
                     FittedEntry {
                         model: Model {
                             effort_levels: Box::leak(levels.into_boxed_slice()),
-                            default_effort: Some(crate::effort::Effort::High),
                             wire_entities: None,
                             ..*baseline
                         },
                         declared_vision: Some(baseline.vision),
+                        default_effort: fitted.default_effort,
                     },
                 );
             }
@@ -1219,10 +1250,10 @@ pub fn register_fitted_models(models: impl IntoIterator<Item = FittedModel>) {
                     // `declared_vision` below keeps what was actually said.
                     vision: fitted.vision.unwrap_or(true),
                     effort_levels: Box::leak(levels.into_boxed_slice()),
-                    default_effort: Some(crate::effort::Effort::High),
                     wire_entities: None,
                 },
                 declared_vision: fitted.vision,
+                default_effort: fitted.default_effort,
             },
         );
     }

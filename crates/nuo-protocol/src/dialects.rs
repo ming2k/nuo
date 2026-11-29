@@ -234,6 +234,17 @@ pub struct DiscoveredModel {
     pub tool_call: Option<bool>,
     pub vision: Option<bool>,
     pub effort_levels: Option<Vec<String>>,
+    /// The endpoint's advertised **default** depth, as named by the provider,
+    /// when its catalogue states one (Kimi and Copilot publish one alongside
+    /// their tiers). `None` means it stated none.
+    ///
+    /// This is the only depth *preference* a live catalogue can contribute; it
+    /// is what lets a provider override the framework's neutral default
+    /// without a compiled baseline entry ever carrying a hand-written tier
+    /// (ADR-0279). Parsed leniently: an unrecognised string is preserved as
+    /// `None` rather than failing discovery, because depth is a knob and a
+    /// catalogue is not allowed to make a route unusable over it.
+    pub default_effort: Option<String>,
     pub catalog_source: Option<String>,
     /// Live catalog **observation**: the concrete effort-parameterized wire
     /// entity ids the upstream registered for this canonical model, in the

@@ -61,7 +61,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
     // OpenDesign's slower tier of V4.1 Flash. The vendor has no such id; its
@@ -75,7 +74,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::ALL_EFFORTS_EXCEPT_ULTRA,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
     // Retired V4 Flash ids, still accepted upstream and served by
@@ -88,7 +86,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
     Model {
@@ -99,7 +96,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
     Model {
@@ -110,7 +106,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // Claude Haiku 5.5 — the gateway's id uses a dot. 1M context, 128K output,
@@ -123,7 +118,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::ALL_EFFORTS_EXCEPT_ULTRA,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // GPT-6 Luna — 1,050,000 total context (922K input + 128K output), image
@@ -136,7 +130,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::ALL_EFFORTS,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // GLM-5.3 Flash — shared id; the home baseline's GLM ladder is kept (see
@@ -149,7 +142,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::GLM_5,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // GLM-5.3 Flash-X — the higher-throughput GLM-5.3 variant, unique to this
@@ -162,7 +154,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::LOW_HIGH_MAX,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // Kimi K2.7 Code — shared id; keep the home baseline's row so the global
@@ -176,7 +167,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // MiMo V2.6 — shared ids with the OpenCode Go rows.
@@ -188,7 +178,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -199,7 +188,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: &[],
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // MiniMax M3.1 Flash — always-thinking: the gateway rejects `none` and
@@ -212,7 +200,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::MINIMAL_TO_MAX,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // Hunyuan H4 Preview — shared id; the home baseline's row is retained.
@@ -224,7 +211,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::LOW_HIGH_MAX,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
 ];

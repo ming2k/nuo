@@ -7,12 +7,13 @@ scope: provider/nuo-provider, protocol/nuo-protocol, routing/nuo-model-routing, 
 superseded_by: null
 amended_by:
   - "[ADR-0277](0277-per-thread-model-tunings-and-clean-route-default-separation.md) (adds thread-scoped `TunableSettings` overlay on top of route-level defaults)"
+  - "[ADR-0279](0279-reasoning-depth-default-is-a-framework-rule-not-a-baseline-literal.md) (deletes `Model::default_effort`; the default becomes a framework rule plus a live-catalog declaration, and defaults clamp up rather than down)"
 negative_knowledge: true
 ---
 
 # 0126. Provider-Owned Model Tunables: An Open Knob Envelope With Framework-Owned Depth Semantics
 
-- Status: Accepted; amended by [ADR-0277](0277-per-thread-model-tunings-and-clean-route-default-separation.md)
+- Status: Accepted; amended by [ADR-0277](0277-per-thread-model-tunings-and-clean-route-default-separation.md) and [ADR-0279](0279-reasoning-depth-default-is-a-framework-rule-not-a-baseline-literal.md)
 - Date: 2026-10-29
 - Deciders: Nuo Architecture Working Group
 - Consulted: Provider Integration, Model Routing, Server Core, Presentation

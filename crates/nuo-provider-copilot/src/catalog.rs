@@ -144,6 +144,7 @@ pub fn copilot_model_from_capabilities(
             .and_then(|s| s.get("vision"))
             .and_then(Value::as_bool),
         effort_levels,
+        default_effort: None,
         catalog_source: None,
         wire_entities: None,
     })

@@ -1032,7 +1032,7 @@ async fn execution_policy_rejects_subagent_spawning_when_depth_capped() {
         allow_human_interaction: false,
         lifecycle: nuo_protocol::ContextLifecycle::EphemeralScratchpad,
         tool_policy: None,
-        max_children_budget: 0,
+        max_concurrent_children: 0,
     };
     tool.bind_execution_policy(capped_policy);
 
@@ -1051,6 +1051,103 @@ async fn execution_policy_rejects_subagent_spawning_when_depth_capped() {
     assert!(
         err_msg.contains("Sub-agent spawning is rejected by ExecutionPolicy"),
         "error should mention ExecutionPolicy: {err_msg}"
+    );
+}
+
+/// ADR-0280: the policy's `max_concurrent_children` is an **admission bound**,
+/// not a comment.
+///
+/// Four dispatches fanned out at once under a budget of two must never have
+/// more than two children inside the provider at the same time — and must all
+/// still finish, which is what proves the permits are released rather than
+/// leaked. Before enforcement existed this test observed four.
+#[tokio::test]
+async fn concurrent_subagents_never_exceed_the_admission_budget() {
+    #[derive(Default)]
+    struct GatedProvider {
+        inside: std::sync::atomic::AtomicUsize,
+        peak: std::sync::atomic::AtomicUsize,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for GatedProvider {
+        async fn chat(
+            &self,
+            _request: &nuo_protocol::ModelRequest,
+        ) -> Result<nuo_protocol::ProviderCompletion, nuo_protocol::ProviderError> {
+            Ok(nuo_protocol::ProviderCompletion::message(Message::new(
+                Role::Assistant,
+                "done",
+            )))
+        }
+        async fn stream_chat(
+            &self,
+            _request: &nuo_protocol::ModelRequest,
+            _telemetry: nuo_protocol::TransportTelemetry,
+        ) -> Result<
+            BoxStream<'static, Result<String, nuo_protocol::ProviderError>>,
+            nuo_protocol::ProviderError,
+        > {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.calls.fetch_add(1, SeqCst);
+            let now = self.inside.fetch_add(1, SeqCst) + 1;
+            self.peak.fetch_max(now, SeqCst);
+            // Hold the slot long enough that an unenforced fan-out overlaps.
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            self.inside.fetch_sub(1, SeqCst);
+            Ok(Box::pin(stream::once(async { Ok("done".to_string()) })))
+        }
+    }
+
+    let provider = std::sync::Arc::new(GatedProvider::default());
+    let tool = std::sync::Arc::new(SubagentTool::new(
+        provider.clone(),
+        nuo_protocol::ToolSet::default(),
+        &SubAgentProfile::EXPLORE,
+    ));
+    tool.bind_execution_policy(nuo_protocol::ExecutionPolicy {
+        depth: 0,
+        max_depth: 1,
+        allow_human_interaction: true,
+        lifecycle: nuo_protocol::ContextLifecycle::DurableSession,
+        tool_policy: None,
+        max_concurrent_children: 2,
+    });
+
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let tool = std::sync::Arc::clone(&tool);
+        handles.push(tokio::spawn(async move {
+            tool.execute_text(
+                &nuo_tool::ToolContext::default(),
+                r#"{"description":"fan out","prompt":"look around","role":"explore"}"#,
+            )
+            .await
+        }));
+    }
+    for handle in handles {
+        let result = handle.await.expect("dispatch task must not panic");
+        assert!(
+            result.is_ok(),
+            "a queued child must eventually run, not fail: {result:?}"
+        );
+    }
+
+    use std::sync::atomic::Ordering::SeqCst;
+    assert_eq!(
+        provider.calls.load(SeqCst),
+        4,
+        "every dispatch must reach the provider — permits must be released, not leaked"
+    );
+    let peak = provider.peak.load(SeqCst);
+    assert!(
+        peak <= 2,
+        "at most `max_concurrent_children` (2) children may run at once, observed {peak}"
+    );
+    assert_eq!(
+        peak, 2,
+        "the bound must actually be exercised, otherwise this test proves nothing"
     );
 }
 

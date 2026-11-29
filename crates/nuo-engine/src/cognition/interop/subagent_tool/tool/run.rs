@@ -17,6 +17,14 @@ struct DispatchRequest {
     background: bool,
 }
 
+/// One held child-admission permit (ADR-0280).
+///
+/// A guard, not a token: the permit returns to the semaphore when this value
+/// drops, so every exit path from a dispatch releases it exactly once.
+struct ChildAdmission {
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
 /// The transient-provider-retry budget inherited by one child.
 struct ChildRetryPlan {
     limit: usize,
@@ -26,6 +34,42 @@ struct ChildRetryPlan {
 }
 
 impl SubagentTool {
+    /// Acquire one child-admission permit, waiting when the parent already has
+    /// [`max_concurrent_children`] children running (ADR-0280).
+    ///
+    /// The returned guard releases its permit on drop, which is what makes the
+    /// bound hold across every exit path: normal completion, an error arm, a
+    /// cancelled child, and a dropped (aborted) future all drop the guard. Using
+    /// the permit's own `Drop` rather than a paired release call is deliberate —
+    /// `release_child_call` is a manual pairing, and a manual pairing is exactly
+    /// the shape that leaks a slot when a new exit path is added.
+    ///
+    /// No policy bound (tests, bare `call` paths) means no gate: the tool
+    /// behaves as it did before admission control existed.
+    async fn acquire_child_admission(&self) -> Result<ChildAdmission, String> {
+        let gate = self
+            .child_admission
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(gate) = gate else {
+            return Ok(ChildAdmission { _permit: None });
+        };
+        match gate.acquire_owned().await {
+            Ok(permit) => Ok(ChildAdmission {
+                _permit: Some(permit),
+            }),
+            // The semaphore is closed only if it is dropped mid-acquire, which
+            // means the tool is being torn down. Report it rather than silently
+            // running an unbounded child.
+            Err(_) => Err(
+                "Sub-agent admission gate closed: the session is shutting down, so no new \
+                 child agent can start."
+                    .to_string(),
+            ),
+        }
+    }
+
     /// Run one sub-agent to completion and project its transcript + cost.
     ///
     /// Thin orchestrator. Each phase lives in its own helper: argument
@@ -50,6 +94,10 @@ impl SubagentTool {
                      to run it synchronously and receive its result."
                         .to_string()
                 })?;
+            // A background child holds its permit until the detached task
+            // settles, not until this function returns — otherwise background
+            // dispatch would be an unbounded escape from the admission gate.
+            let admission = self.acquire_child_admission().await?;
 
             let subagent = Arc::new(self.build_child_agent(request.profile));
             self.wire_child_accounting(&subagent, None);
@@ -66,6 +114,10 @@ impl SubagentTool {
             let role = request.profile.name.to_string();
             let description = request.description.clone();
             let task = Box::pin(async move {
+                // Held for the whole detached run: this is what keeps the
+                // background path inside the same admission bound as a
+                // synchronous child.
+                let _admission = admission;
                 let mut noop = |_evt: nuo_tool::SubagentEvent| {};
                 let initial_committed = if child_session.is_some() {
                     messages.len()
@@ -100,6 +152,8 @@ impl SubagentTool {
             });
         }
 
+        // Synchronous dispatch holds the permit for the child's whole run.
+        let _admission = self.acquire_child_admission().await?;
         let outcome = self
             .run_prepared_outcome(call_id, request, &mut on_event)
             .await;
@@ -113,6 +167,7 @@ impl SubagentTool {
         mut on_event: Box<dyn FnMut(nuo_tool::SubagentEvent) + Send + 'a>,
     ) -> Result<SubagentOutcome, String> {
         let request = self.parse_dispatch_request(arguments)?;
+        let _admission = self.acquire_child_admission().await?;
         Ok(self
             .run_prepared_outcome(call_id, request, &mut on_event)
             .await)
@@ -372,7 +427,7 @@ impl SubagentTool {
                 allow_human_interaction: false,
                 lifecycle: nuo_protocol::ContextLifecycle::EphemeralScratchpad,
                 tool_policy: Some(profile.tool_policy),
-                max_children_budget: 0,
+                max_concurrent_children: 0,
             });
         subagent.set_execution_policy(child_policy);
 

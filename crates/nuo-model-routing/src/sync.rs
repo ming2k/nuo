@@ -710,6 +710,10 @@ pub fn sync_fitted_model_registry() {
                                 }
                             })
                             .collect(),
+                        default_effort: info
+                            .default_effort
+                            .as_deref()
+                            .and_then(nuo_protocol::Effort::parse),
                     })
             })
         })
@@ -724,6 +728,7 @@ fn fitted_model_info(model: &nuo_protocol::DiscoveredModel) -> FittedModelInfo {
         reasoning: model.reasoning.unwrap_or(false),
         vision: model.vision,
         efforts: model.effort_levels.clone().unwrap_or_default(),
+        default_effort: model.default_effort.clone(),
     }
 }
 
@@ -748,6 +753,7 @@ mod tests {
             tool_call: Some(true),
             vision: Some(true),
             effort_levels: None,
+            default_effort: None,
             catalog_source: Some("system".to_string()),
             wire_entities: None,
         }

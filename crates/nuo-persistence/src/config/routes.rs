@@ -26,6 +26,11 @@ pub struct FittedModelInfo {
     /// Advertised reasoning-effort tiers, as named by the provider.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
+    /// Advertised **default** depth, as named by the provider. `None` (also
+    /// what an older cache entry without the field deserializes to) means the
+    /// catalogue stated none, and the framework's neutral default applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
 }
 
 /// Per-(instance, model) tuning overrides — the user's own per-route

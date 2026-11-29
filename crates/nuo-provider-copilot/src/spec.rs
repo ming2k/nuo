@@ -28,7 +28,6 @@ pub const MODELS: &[Model] = &[Model {
     tool_call: true,
     vision: true,
     effort_levels: &[],
-    default_effort: Some(nuo_protocol::Effort::Medium),
     wire_entities: None,
 }];
 

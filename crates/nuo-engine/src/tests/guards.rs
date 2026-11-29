@@ -776,7 +776,7 @@ async fn execution_policy_blocks_ask_user_for_child_agents() {
         allow_human_interaction: false,
         lifecycle: nuo_protocol::ContextLifecycle::EphemeralScratchpad,
         tool_policy: None,
-        max_children_budget: 0,
+        max_concurrent_children: 0,
     };
     agent.set_execution_policy(child_policy);
 

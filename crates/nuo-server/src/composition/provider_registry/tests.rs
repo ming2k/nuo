@@ -142,14 +142,13 @@ fn shared_baseline_ids_are_identical_across_provider_tables() {
 
     fn signature(m: &nuo_protocol::Model) -> String {
         format!(
-            "{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}",
+            "{}|{:?}|{:?}|{}|{}|{:?}|{:?}",
             m.family,
             m.context_window,
             m.thinking,
             m.tool_call,
             m.vision,
             m.effort_levels,
-            m.default_effort,
             m.wire_entities.map(|wf| wf.entities.len()),
         )
     }

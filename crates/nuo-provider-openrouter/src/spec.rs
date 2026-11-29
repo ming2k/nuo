@@ -22,7 +22,6 @@ pub const MODELS: &[Model] = &[Model {
     tool_call: true,
     vision: true,
     effort_levels: NEX_N25_EFFORTS,
-    default_effort: Some(nuo_protocol::Effort::High),
     wire_entities: None,
 }];
 

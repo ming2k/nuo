@@ -27,7 +27,7 @@ None < Minimal < Low < Medium < High < Xhigh < Max < Ultra
 | `Minimal` | `minimal` | Minimal reasoning; some providers expose a tier below `low`. |
 | `Low` | `low` | Fastest and cheapest; simple tasks may skip thinking. |
 | `Medium` | `medium` | Middle ground; may omit thinking on simple queries. |
-| `High` | `high` | The default depth; equivalent to omitting `effort`. |
+| `High` | `high` | Deep reasoning; deeper than the framework default. On OpenAI and Anthropic wires it is also the value those vendors serve when the field is omitted. |
 | `Xhigh` | `xhigh` | Deeper-than-high with extended exploration (Fable / Opus-4.7+ tier). |
 | `Max` | `max` | Maximum reasoning, no depth cap. |
 | `Ultra` | `ultra` | Ultra-deep with automatic task delegation (OpenAI GPT-6 / Astra). |
@@ -84,22 +84,38 @@ A dialect may also *decline* a field the specification defines. DeepSeek's Respo
 
 ## 6. Clamping
 
-A model accepts only a subset of the rungs (its `Model::effort_levels`). Callers must **clamp** a requested level down to what the model supports rather than sending an unsupported value, which the upstream rejects with HTTP 400. `EffortLevel::Other` rungs cannot be ranked, so they participate only by exact name match.
+A model accepts only a subset of the rungs (its `Model::effort_levels`). Callers must **clamp** a requested level rather than sending an unsupported value, which the upstream rejects with HTTP 400. `EffortLevel::Other` rungs cannot be ranked, so they participate only by exact name match.
 
-The ladder is therefore the **accepted set**, not the set of rungs a model *distinguishes*. This matters when a provider alias-maps tiers: DeepSeek accepts `minimal`/`medium`/`xhigh`/`ultra` and serves them as `low`/`high`/`high`/`max`. A ladder narrowed to the three distinct rungs would make `none` unreachable (the clamp snaps "no thinking" **up** to `low`) and would clamp an explicit `medium` **down** to `low` — shallower than the `high` upstream would have served. Where a provider advertises only its distinct rungs (`/models` → `effort.supported_levels`, which excludes `none` because it is the off switch), the catalog layer expands the advertisement back to the accepted set; compiled baselines declare the same set so a live refresh never changes the menu (ADR-0083).
+**There are two clamps, and the direction is the whole point** (ADR-0279):
+
+| Input | Question | Clamp |
+| :--- | :--- | :--- |
+| a user's stored choice, or a catalog's explicit declaration | "never send *more* than this" | `Effort::clamp_to` — **down** |
+| a *default* that must land somewhere sensible | "never send *less* than the midpoint" | `Effort::clamp_up_to` — **up** |
+
+A default resolving downward is a silent degradation nobody chose. On a gapped ladder such as `LOW_HIGH_MAX` (no `medium`), `clamp_to` resolves the midpoint to `low` — shallower than the rest of the fleet — while `clamp_up_to` resolves it to `high`. The two clamps agree on every rung actually present in a ladder; they differ only in a gap, in the direction each exists to guarantee.
+
+The ladder is the **accepted set**, not the set of rungs a model *distinguishes*. This matters when a provider alias-maps tiers: DeepSeek accepts `minimal`/`medium`/`xhigh`/`ultra` and serves them as `low`/`high`/`high`/`max`. A ladder narrowed to the three distinct rungs would make `none` unreachable (the clamp snaps "no thinking" **up** to `low`) and would clamp an explicit `medium` **down** to `low` — shallower than the `high` upstream would have served. Where a provider advertises only its distinct rungs (`/models` → `effort.supported_levels`, which excludes `none` because it is the off switch), the catalog layer expands the advertisement back to the accepted set; compiled baselines declare the same set so a live refresh never changes the menu (ADR-0083).
 
 ---
 
 ## 7. Who Decides the Default, and Who Decides the Switch
 
-Depth and the on/off switch are **provider declarations**, not framework rules
-(ADR-0126). Nothing in the framework branches on a vendor or model-family name.
+Depth and the on/off switch are **declarations**, and a declaration lives where the evidence lives
+(ADR-0279). Nothing in the framework branches on a vendor or model-family name.
 
-- **Default depth** — `Model::default_effort`. The framework's entire role is
-  `Effort::channel_default(declared, ladder)`: clamp the provider's declared
-  preference onto the provider's declared ladder. A provider that declares no
-  preference gets the vendor-neutral `High`, still clamped onto its own ladder.
-  A route with no ladder has no default at all, and the request omits the field.
+- **Default depth** resolves through exactly three sources, top to bottom:
+  1. **The user's stored choice** (`TunableSettings` knob `"effort"`) — clamped **down** onto the
+     ladder, because a choice must never over-deliver.
+  2. **A trusted live catalog's declaration** (`RemoteModelMetadata::default_effort`, persisted in
+     `FittedModelInfo::default_effort`) — clamped **up** onto the ladder.
+  3. **`Effort::DEFAULT_WHEN_UNSPECIFIED`** = `Medium`, the neutral midpoint — clamped **up** onto
+     the ladder.
+
+  A **compiled baseline carries no default at all**: `Model` has no such field. It declares a
+  ladder (an observable capability) and stops there. This is structural, not stylistic — it is what
+  prevents the 158 unauditable per-model literals that previously served DeepSeek Flash two rungs
+  below its own vendor contract.
 - **Whether a separate on/off switch exists** —
   `ReasoningSupport::has_thinking_switch()`, derived from the route's already
   declared reasoning encoding. The adaptive and manual encodings take a field
@@ -112,28 +128,35 @@ Depth and the on/off switch are **provider declarations**, not framework rules
   `Channel::thinking_state`), and the wire and the UI both read that result — the
   UI never re-clamps and never infers a knob's presence from a protocol string.
 
+
 ---
 
 ## 8. Baseline Ladders
 
-Specific family ladders are constants in `nuo_provider::effort_ladders`:
+Two kinds of ladder exist, in two places, and the split is deliberate:
 
-| Constant | Rungs |
-| :--- | :--- |
-| `COMMON` | `low`/`medium`/`high` |
-| `CLAUDE_FULL` | `low`/`medium`/`high`/`xhigh`/`max` |
-| `CLAUDE_NO_XHIGH` | `low`/`medium`/`high`/`max` |
-| `OPENAI_GPT` (≤ 5.5) | `none`/`minimal`/`low`/`medium`/`high`/`xhigh` |
-| `OPENAI_GPT_5_6` | adds `max` |
-| `OPENAI_GPT_6` | `low`/`medium`/`high`/`xhigh`/`max`/`ultra` |
-| `XAI_GROK` | `none`/`low`/`medium`/`high` |
-| `LOW_HIGH_MAX` (Kimi K3, CommandCode DeepSeek lanes) | `low`/`high`/`max` |
-| `DEEPSEEK_NATIVE` (DeepSeek platform + pass-through relays) | `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra` |
-| `GLM_5` | `low`/`high`/`xhigh`/`max` |
-| `GEMINI_LEVEL` (3.x) | `minimal`/`low`/`medium`/`high` |
-| `GEMINI_BUDGET` (2.5) | `minimal`/`low`/`medium`/`high`/`max` |
-| `QWEN_MIXED` (QianwenAI) | `none`/`low`/`medium`/`high`/`xhigh`/`max` |
-| `DEEPSEEK_V4_PLAN` (QianwenAI) | `low`/`medium`/`high`/`xhigh`/`max` |
+- **The generic conservative subset** lives with the vocabulary that defines its
+  rungs: `nuo_protocol::COMMON_LADDER` (`low`/`medium`/`high`), for a reasoning
+  model whose accepted set is not known. It is the only spelling of that subset.
+- **Concrete family ladders** live in `nuo_provider::effort_ladders`, one const per
+  vendor contract.
+
+| Constant | Crate | Rungs |
+| :--- | :--- | :--- |
+| `COMMON_LADDER` | `nuo-protocol` | `low`/`medium`/`high` |
+| `CLAUDE_FULL` | `nuo-provider` | `low`/`medium`/`high`/`xhigh`/`max` |
+| `CLAUDE_NO_XHIGH` | `nuo-provider` | `low`/`medium`/`high`/`max` |
+| `OPENAI_GPT` (≤ 5.5) | `nuo-provider` | `none`/`minimal`/`low`/`medium`/`high`/`xhigh` |
+| `OPENAI_GPT_5_6` | `nuo-provider` | adds `max` |
+| `OPENAI_GPT_6` | `nuo-provider` | `low`/`medium`/`high`/`xhigh`/`max`/`ultra` |
+| `XAI_GROK` | `nuo-provider` | `none`/`low`/`medium`/`high` |
+| `LOW_HIGH_MAX` (Kimi K3, CommandCode DeepSeek lanes) | `nuo-provider` | `low`/`high`/`max` |
+| `DEEPSEEK_NATIVE` (DeepSeek platform + pass-through relays) | `nuo-provider` | `none`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra` |
+| `GLM_5` | `nuo-provider` | `low`/`high`/`xhigh`/`max` |
+| `GEMINI_LEVEL` (3.x) | `nuo-provider` | `minimal`/`low`/`medium`/`high` |
+| `GEMINI_BUDGET` (2.5) | `nuo-provider` | `minimal`/`low`/`medium`/`high`/`max` |
+| `QWEN_MIXED` (QianwenAI) | `nuo-provider` | `none`/`low`/`medium`/`high`/`xhigh`/`max` |
+| `DEEPSEEK_V4_PLAN` (QianwenAI) | `nuo-provider` | `low`/`medium`/`high`/`xhigh`/`max` |
 
 Notes on the DeepSeek rungs: the DeepSeek platform accepts the whole closed vocabulary and maps the tiers it does not distinguish — `minimal`→`low`, `medium`/`xhigh`→`high`, `ultra`→`max` — with `none` as the thinking off switch and `high` as the default (integer efforts are rejected upstream with HTTP 400). Its `/models` advertisement lists only the three distinct rungs plus the default, so both the compiled `DEEPSEEK_NATIVE` ladder and the discovered expansion carry the full accepted set. Only surfaces whose accepted strings are *unverified* beyond the three presets — Kimi K3, the CommandCode `provider/v1` DeepSeek lanes — keep `LOW_HIGH_MAX`.
 

@@ -69,7 +69,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
     // DeepSeek V4 Pro — DeepSeek-V4-Pro-0813, the pure-text reasoning
@@ -82,7 +81,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::High),
         wire_entities: None,
     },
     // Retired V4 Flash generation. The name is still accepted upstream and is
@@ -96,7 +94,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
     // The retired experimental vision name, likewise served by V4.1 Flash.
@@ -108,7 +105,6 @@ pub const MODELS: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: effort_ladders::DEEPSEEK_NATIVE,
-        default_effort: Some(nuo_protocol::Effort::Low),
         wire_entities: None,
     },
 ];
@@ -228,22 +224,47 @@ mod tests {
         );
     }
 
+    /// The `low`-default bug this guards against: the baseline used to
+    /// hand-write `default_effort: Low`, which served DeepSeek Flash at *light*
+    /// reasoning while every Claude route served *deep* — a two-rung gap no one
+    /// chose, and one that contradicted the vendor's own
+    /// `docs/reference/openapi/deepseek.yml` (`default_effort: high`).
+    ///
+    /// A compiled baseline now declares only the **ladder**. `DEEPSEEK_NATIVE`
+    /// carries `medium` verbatim (the alias table above shows the server serves
+    /// it *as* `high`), so the neutral midpoint resolves to `medium` here and
+    /// the wire still lands on the vendor's documented `high`. The retired
+    /// CommandCode lanes declare `LOW_HIGH_MAX` instead, where the same neutral
+    /// midpoint snaps **up** to `high` — see the ladder test below.
     #[test]
-    fn flash_models_default_to_low_effort_while_pro_stays_high() {
+    fn baseline_declares_a_ladder_and_the_resolved_default_is_the_vendor_default() {
         for id in [
             "deepseek-flash",
             "deepseek-v4-flash",
             "deepseek-v4-flash-vision-exp",
+            "deepseek-v4-pro",
         ] {
+            let entry = model(id);
+            // The ladder is the baseline's job…
+            assert_eq!(entry.effort_levels, effort_ladders::DEEPSEEK_NATIVE);
+            // …and the resolved default is the framework rule, not a literal.
             assert_eq!(
-                model(id).default_effort,
-                Some(nuo_protocol::Effort::Low),
-                "{id} must default to Low rather than Medium (which server maps to High)"
+                nuo_protocol::Effort::channel_default(None, entry.effort_levels),
+                Some(nuo_protocol::Effort::Medium),
+                "{id}: the neutral midpoint is on this ladder, so it is used \
+                 verbatim — and api.deepseek.com serves `medium` as `high`, \
+                 which is exactly the vendor's documented default. The old \
+                 hand-written `Low` was served as `low`, two rungs below the \
+                 rest of the fleet."
+            );
+            // The gap case: a ladder without `medium` must snap UP, not down.
+            assert_eq!(
+                nuo_protocol::Effort::channel_default(None, effort_ladders::LOW_HIGH_MAX),
+                Some(nuo_protocol::Effort::High),
+                "{id}: on the relay lanes' `low`/`high`/`max` ladder the \
+                 midpoint must resolve to `high`; resolving to `low` is the \
+                 exact degradation this replaced"
             );
         }
-        assert_eq!(
-            model("deepseek-v4-pro").default_effort,
-            Some(nuo_protocol::Effort::High)
-        );
     }
 }

@@ -107,7 +107,6 @@ const FIXTURE_A: &[Model] = &[
         tool_call: true,
         vision: true,
         effort_levels: crate::effort::COMMON_LADDER,
-        default_effort: Some(crate::effort::Effort::High),
         wire_entities: None,
     },
     Model {
@@ -118,7 +117,6 @@ const FIXTURE_A: &[Model] = &[
         tool_call: true,
         vision: false,
         effort_levels: &[],
-        default_effort: Some(crate::effort::Effort::High),
         wire_entities: None,
     },
 ];
@@ -130,7 +128,6 @@ const FIXTURE_B: &[Model] = &[Model {
     tool_call: false,
     vision: false,
     effort_levels: &[],
-    default_effort: Some(crate::effort::Effort::High),
     wire_entities: None,
 }];
 
@@ -219,6 +216,7 @@ fn fitted_overlay_supplies_metadata_for_unregistered_ids() {
             crate::effort::Effort::Low,
             crate::effort::Effort::Low,
         ],
+        default_effort: None,
     }]);
     let m = resolve("fitted-future-k9");
     assert_eq!(m.id, "fitted-future-k9");
@@ -240,6 +238,7 @@ fn fitted_overlay_never_overrides_a_registered_baseline() {
         reasoning: false,
         vision: Some(false),
         effort_levels: vec![crate::effort::Effort::Max],
+        default_effort: None,
     }]);
     // The vetted baseline entry wins on every field except the effort
     // ladder: effort tiers are a live platform knob, so a trusted
@@ -263,6 +262,7 @@ fn fitted_overlay_with_no_advertised_tiers_keeps_the_baseline_ladder() {
         reasoning: false,
         vision: Some(false),
         effort_levels: Vec::new(),
+        default_effort: None,
     }]);
     // fixture-beta's baseline ladder is empty already, so check through
     // the gamma fixture's *sibling* instead: gamma has no fitted entry at
