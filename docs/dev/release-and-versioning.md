@@ -124,6 +124,22 @@ graticule-canvas = { path = "../graticule/crates/graticule-canvas" }
 graticule-tty = { path = "../graticule/crates/graticule-tty" }
 ```
 
+### Local-Only Override for the External `netune` Substrate
+
+`netune` / `netune-trace` are Git-tag dependencies rather than registry ones
+(the crates.io `0.1.x` line is yanked), so their override has its own committed
+template: a linked `dev` worktree copies
+[`.cargo/local-siblings.toml`](../../.cargo/local-siblings.toml) to the ignored
+`.cargo/config.toml`, which patches both entry crates to `../netune/crates/*`.
+The primary `main` worktree never carries that file, so it keeps the canonical
+`Cargo.lock` ([ADR-0281](../adr/0281-local-sibling-repositories-are-co-developed-in-a-linked-worktree.md),
+[Local netune Development](netune-local-development.md)).
+
+Only the two entry crates are patched: netune's own subcrates are `path` +
+`version` dependencies inside its workspace, so they follow the same local
+commit. `[INV-WS-02]` keeps the template's patch table equal to the workspace's
+Git-sourced dependencies.
+
 ---
 
 ## 4. Git Tagging & Release Playbooks
@@ -144,6 +160,26 @@ When a new release of `graticule` is published upstream:
    ```bash
    git commit -am "chore(deps): bump graticule to vX.Y.Z"
    ```
+
+### Playbook 1b: Bumping the External `netune` Substrate
+
+When a new netune release is tagged upstream:
+
+1. Move the tag on **both** `netune` and `netune-trace` in
+   `[workspace.dependencies]` (they are one release) and refresh the
+   pinned-version commentary directly above them.
+2. Regenerate the canonical lockfile in the primary `main` worktree, where no
+   local patch exists:
+
+   ```bash
+   cargo update -p netune -p netune-trace
+   cargo metadata --locked --format-version 1 >/dev/null
+   ```
+
+3. Run the manual pass for the app-visible behavior the release touches
+   ([Local netune Development](netune-local-development.md) §4).
+4. Run the pre-release checklist in §6, then record the bump and the verified
+   surfaces in `CHANGELOG.md`.
 
 ### Playbook 2: Releasing the Unified Host Suite (`vX.Y.Z`)
 
@@ -178,6 +214,11 @@ When releasing a new milestone of the Nuo product and workspace:
 ### 1. In-Tree Crates Are Self-Contained (`[INV-WS-01]`)
 - In-house crates within `crates/*` must never reference relative paths outside the workspace repository root (`../`).
 - A clean checkout must compile and test in a sandboxed CI runner without external sibling directories.
+- A linked `dev` worktree may carry an untracked `[patch]`, and only there
+  ([ADR-0281](../adr/0281-local-sibling-repositories-are-co-developed-in-a-linked-worktree.md)).
+  `[INV-WS-01]` names that mode and skips, because the canonical lockfile it
+  guards is not the one a patched worktree resolves; CI and the primary `main`
+  worktree still enforce it.
 
 ### 2. Flat `crates/*` Workspace Topology (`[INV-ARCH-TIER-01]`)
 - All production crates reside uniformly under `crates/*`:
@@ -198,5 +239,6 @@ Before submitting a version bump PR or pushing a release tag, verify:
 - [ ] All tiers pass: `cargo nextest run --workspace --profile unit`, `cargo nextest run --workspace --profile integration`, and `cargo nextest run -p nuo-tests --profile e2e` (see [Testing](testing.md)).
 - [ ] All architectural firewall tests pass: `cargo nextest run -p nuo-tests --profile integration -E 'test(governance::architecture_firewall::)'`.
 - [ ] Every internal crate in `[workspace.dependencies]` declares matching `version` and `path`.
+- [ ] External Git-sourced crates are pinned to a tag, the canonical `Cargo.lock` carries their commit, and no `.cargo/config.toml` override is active in the checkout that produced it.
 - [ ] Wire surface census matches protocol version (`cargo nextest run -p nuo-tests --profile integration -E 'test(governance::architecture_firewall::test_inv_wire_census_matches_protocol_version)'`).
 - [ ] Changelog has been updated with user-facing and breaking API notes.

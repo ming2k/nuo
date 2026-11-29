@@ -1,0 +1,39 @@
+# Local sibling-repository overrides for cross-repository development.
+#
+# This file is the committed template. Do not edit it to enable a local build:
+# copy it to `.cargo/config.toml` (git-ignored through `/.cargo/*`) inside a
+# linked `dev` worktree only.
+#
+#   git worktree add -b dev ../nuo-dev main
+#   cd ../nuo-dev
+#   cp .cargo/local-siblings.toml .cargo/config.toml
+#   git config core.hooksPath .githooks
+#
+# The primary `main` worktree keeps no `.cargo/config.toml`, so it resolves the
+# pinned releases and owns the canonical `Cargo.lock`. `.githooks/pre-commit`
+# refuses a staged `Cargo.lock` or a release-shaped version bump while a
+# `[patch]` table is active, and the committed lockfile is verified mechanically
+# by `[INV-WS-01]` in CI. The full procedure is
+# `docs/dev/netune-local-development.md`.
+
+# `netune` / `netune-trace` are consumed from the pinned GitHub tag (root
+# `Cargo.toml`, `[workspace.dependencies]`; the crates.io 0.1.x line is yanked).
+# Patching the two entry crates is sufficient: netune's own subcrates are
+# `path` + `version` dependencies inside `../netune`, so they resolve from the
+# same local commit instead of mixing a local `netune` with a tagged
+# `netune-http2` or `netune-tls`.
+[patch."https://github.com/ming2k/netune.git"]
+netune = { path = "../netune/crates/netune" }
+netune-trace = { path = "../netune/crates/netune-trace" }
+
+# `graticule` is consumed from crates.io and is independent of the netune
+# worktree. Uncomment only when `../graticule` exists, and remember that a
+# crates.io patch also rewrites `Cargo.lock` locally.
+# [patch.crates-io]
+# graticule = { path = "../graticule/crates/graticule" }
+# graticule-canvas = { path = "../graticule/crates/graticule-canvas" }
+# graticule-tty = { path = "../graticule/crates/graticule-tty" }
+
+# Local toolchain acceleration is intentionally absent: append your own
+# `[build]` / `[target.*]` block when the worktree needs it. Keeping it out of
+# this template means the `[patch]` contract has one owner.

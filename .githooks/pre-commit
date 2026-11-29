@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+
+# Read-only pre-commit guardrail for the dual-worktree local-sibling workflow.
+#
+# - Never rewrites the Git index.
+# - Always refuses a staged `.cargo/config.toml` (machine-local, git-ignored).
+# - In local-patch mode (`.cargo/config.toml` declares an active `[patch.*]`
+#   table), refuses staged `Cargo.lock` edits and release-shaped version bumps:
+#   that lockfile is a local resolution and can never be the canonical one.
+# - In canonical mode (no active patch), validates `Cargo.lock` with
+#   `cargo metadata --locked` whenever a manifest or the lockfile is staged.
+#
+# The workflow is docs/dev/netune-local-development.md; the binding decision is
+# ADR-0281. CI is the backstop: `[INV-WS-01]` fails there because a clean runner
+# has no `.cargo/config.toml` and no sibling checkouts.
+
+config_path=".cargo/config.toml"
+changed=$(git diff --cached --name-only --diff-filter=ACMR)
+
+# `.cargo/config.toml` is a machine-local override and is git-ignored; guard
+# against a forced add anyway.
+if printf '%s\n' "$changed" | grep -qx '\.cargo/config\.toml'; then
+    printf '%s\n' \
+        "Refusing to commit .cargo/config.toml." \
+        "It is a machine-local sibling override; keep it untracked." >&2
+    exit 1
+fi
+
+if [ -f "$config_path" ] && grep -Eq '^[[:space:]]*\[patch\.' "$config_path"; then
+    if git diff --cached -U0 -- Cargo.toml | grep -Eq '^\+version = "'; then
+        printf '%s\n' \
+            "Local-patch mode: refusing a release-shaped commit." \
+            "The staged Cargo.toml bumps the workspace version, but a patched" \
+            "worktree cannot produce a committable canonical Cargo.lock." \
+            "Perform release version bumps and canonical lockfile generation" \
+            "in the primary main worktree (../nuo/)." >&2
+        exit 1
+    fi
+
+    if printf '%s\n' "$changed" | grep -qx 'Cargo\.lock'; then
+        printf '%s\n' \
+            "Local-patch mode: refusing to commit a locally patched Cargo.lock." \
+            "Unstage it with: git restore --staged -- Cargo.lock" \
+            "Regenerate and commit the canonical Cargo.lock in the primary" \
+            "main worktree (../nuo/) when promoting or changing dependencies." >&2
+        exit 1
+    fi
+
+    exit 0
+fi
+
+if printf '%s\n' "$changed" | grep -Eq '(^|/)(Cargo\.toml|Cargo\.lock)$'; then
+    printf '%s\n' "Canonical mode: validating Cargo.lock."
+    cargo metadata --locked --format-version 1 >/dev/null
+fi

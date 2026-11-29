@@ -104,13 +104,50 @@ fn test_inv_color_purity_firewall() {
     }
 }
 
+/// The committed template a linked `dev` worktree copies to
+/// `.cargo/config.toml` (`[INV-WS-02]`, ADR-0281). The live config is
+/// git-ignored, so the template is the reviewed artifact.
+const LOCAL_SIBLINGS_TEMPLATE: &str = ".cargo/local-siblings.toml";
+
+/// The git source `netune` is pinned to (root `Cargo.toml`,
+/// `[workspace.dependencies]`).
+const NETUNE_GIT_SOURCE: &str = "https://github.com/ming2k/netune.git";
+
+/// True when this checkout carries an active local sibling override.
+///
+/// A `dev` worktree resolves `netune` from `../netune`, so its lockfile is a
+/// local resolution by construction (ADR-0281). CI never has this file, so the
+/// canonical lockfile is still verified there.
+fn local_sibling_patch_active(root: &std::path::Path) -> bool {
+    std::fs::read_to_string(root.join(".cargo/config.toml"))
+        .map(|text| {
+            text.lines()
+                .any(|line| line.trim_start().starts_with("[patch."))
+        })
+        .unwrap_or(false)
+}
+
 /// `[INV-WS-01]` (ADR-0004, release-and-versioning.md §5): every external
 /// package in `Cargo.lock` must resolve to an explicit registry or git source,
 /// never a source-less local `[patch]` path override that would fail on a clean
 /// CI runner without sibling directories.
+///
+/// A linked `dev` worktree is the one place a local `[patch]` is legitimate
+/// (ADR-0281), and it is also the one place a lockfile path entry can appear.
+/// The gate therefore names the local mode and returns; the committed lock is
+/// still checked by every CI run and by the primary `main` worktree, where no
+/// `.cargo/config.toml` exists.
 #[test]
 fn test_inv_ws_01_lockfile_has_no_unpinned_external_path_overrides() {
     let root = nuo_test_support::dev::find_workspace_root();
+    if local_sibling_patch_active(&root) {
+        eprintln!(
+            "[INV-WS-01] local sibling patch active in .cargo/config.toml: skipping the \
+             canonical lockfile check in this worktree; CI and the primary `main` worktree \
+             still enforce it (docs/dev/netune-local-development.md)"
+        );
+        return;
+    }
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock");
     let parsed: toml::Table = toml::from_str(&lock).expect("parse Cargo.lock");
     let packages = parsed
@@ -156,6 +193,66 @@ fn test_inv_ws_01_lockfile_has_no_unpinned_external_path_overrides() {
          (comment out `[patch]` in `.cargo/config.toml` and pin the upstream tag/version before committing) \
          ([INV-WS-01]): {unpinned:?}"
     );
+}
+
+/// `[INV-WS-02]` (ADR-0281): the committed template lists exactly the crates the
+/// workspace resolves from the netune Git source, and the live config stays
+/// untracked.
+///
+/// A `dev` worktree resolves `netune` from a path. If Nuo ever depends on another
+/// netune crate directly and the template is not extended, the worktree would
+/// build a mixed graph (path `netune` beside a tagged `netune-http2`) that no
+/// lockfile diff makes obvious.
+#[test]
+fn test_inv_ws_02_local_sibling_template_matches_git_dependencies() {
+    let root = nuo_test_support::dev::find_workspace_root();
+
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).expect("read Cargo.toml");
+    let manifest: toml::Table = toml::from_str(&manifest).expect("parse Cargo.toml");
+    let mut from_git = std::collections::BTreeSet::new();
+    if let Some(dependencies) = manifest
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(|dependencies| dependencies.as_table())
+    {
+        for (name, spec) in dependencies {
+            let Some(spec) = spec.as_table() else {
+                continue;
+            };
+            if spec.get("git").and_then(|git| git.as_str()) == Some(NETUNE_GIT_SOURCE) {
+                from_git.insert(name.clone());
+            }
+        }
+    }
+    assert!(
+        from_git.contains("netune") && from_git.contains("netune-trace"),
+        "`netune` and `netune-trace` must stay on the pinned Git source (ADR-0085): {from_git:?}"
+    );
+
+    let template = std::fs::read_to_string(root.join(LOCAL_SIBLINGS_TEMPLATE))
+        .expect("read the committed local-siblings template");
+    let template: toml::Table =
+        toml::from_str(&template).expect("parse the local-siblings template");
+    let patched: std::collections::BTreeSet<String> = template
+        .get("patch")
+        .and_then(|patch| patch.get(NETUNE_GIT_SOURCE))
+        .and_then(|table| table.as_table())
+        .map(|table| table.keys().cloned().collect())
+        .unwrap_or_default();
+    assert_eq!(
+        patched, from_git,
+        "the local-siblings template must patch exactly the crates resolved from \
+         {NETUNE_GIT_SOURCE} ([INV-WS-02], ADR-0281)"
+    );
+
+    let ignore = std::fs::read_to_string(root.join(".gitignore")).expect("read .gitignore");
+    for rule in ["/.cargo/*", "!/.cargo/local-siblings.toml"] {
+        assert!(
+            ignore.lines().any(|line| line.trim() == rule),
+            ".gitignore must keep `{rule}` so the template is reviewable and the live config \
+             stays untracked ([INV-WS-02], ADR-0281)"
+        );
+    }
 }
 
 /// `[INV-SEC-15]`, `[INV-SEC-29]`, `[INV-SEC-30]` and friends (RFC-0007, ADR-0274):

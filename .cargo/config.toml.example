@@ -13,11 +13,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 [build]
 rustc-wrapper = "sccache"
 
-# 3. Optional local path overrides for co-development:
-# [patch.crates-io]
-# graticule = { path = "../graticule/crates/graticule" }
-# graticule-canvas = { path = "../graticule/crates/graticule-canvas" }
-# graticule-tty = { path = "../graticule/crates/graticule-tty" }
-# [patch."https://github.com/ming2k/netune.git"]
-# netune = { path = "../netune/crates/netune" }
-# netune-trace = { path = "../netune/crates/netune-trace" }
+# 3. Local sibling-repository overrides for co-development live in their own
+#    committed template: copy `.cargo/local-siblings.toml` to `.cargo/config.toml`
+#    inside a linked `dev` worktree (never in the primary checkout).
+#    See `docs/dev/netune-local-development.md`.
