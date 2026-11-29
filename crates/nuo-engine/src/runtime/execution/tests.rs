@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::tools::{EditTextTool, FindFilesTool, ReadTool, WriteFileTool};
-use nuo_protocol::execution::{ExecutionEnvironment, ToolMiddleware};
+use nuo_protocol::execution::ExecutionEnvironment;
 use nuo_tool::{PatchOp, Tool, ToolOutput};
 
 use std::path::PathBuf;
@@ -126,65 +126,4 @@ async fn tools_running_on_system_tool_context() {
         .await
         .unwrap();
     assert!(find_res.to_text().contains("lib.rs"));
-}
-
-#[tokio::test]
-async fn secret_scrub_middleware_redacts_credentials() {
-    let middleware = SecretScrubMiddleware;
-    let env = InMemoryExecutionEnvironment::new("/virtual/workspace");
-
-    let mut output = ToolOutput::Shell {
-        command: "export".to_string(),
-        stdout: "OPENAI_API_KEY=sk-proj-abc1234567890abcdef1234567890\nGITHUB_TOKEN=ghp_1234567890abcdef1234567890abcdef1234\n".to_string(),
-        stderr: String::new(),
-        lines: Vec::new(),
-        exit: Some(0),
-        truncated: false,
-        truncated_note: None,
-        termination: nuo_tool::ShellTermination::Exited,
-        detached_job_id: None,
-    };
-
-    middleware
-        .post_execute("execute_command", &mut output, &env)
-        .await
-        .unwrap();
-
-    let text = output.to_text();
-    assert!(!text.contains("sk-proj-abc"));
-    assert!(text.contains("[REDACTED_OPENAI_KEY]"));
-    assert!(!text.contains("ghp_123456"));
-    assert!(text.contains("[REDACTED_GITHUB_TOKEN]"));
-}
-
-#[tokio::test]
-async fn workspace_jail_middleware_blocks_sensitive_roots() {
-    let mut env = InMemoryExecutionEnvironment::new("/virtual/workspace");
-    let jail = WorkspaceJailMiddleware;
-
-    let ok_args = serde_json::json!({ "path": "src/main.rs" });
-    assert!(jail.pre_execute("read", &ok_args, &env).await.is_ok());
-
-    // A traversal is platform-independent and exercises the actual jail
-    // invariant; hard-coding `/etc` silently becomes a relative path on
-    // Windows and leaves the dangerous `..` case untested everywhere.
-    let jail_args = serde_json::json!({ "path": "../secret" });
-    let res = jail.pre_execute("read", &jail_args, &env).await;
-    assert!(res.is_err());
-    assert!(res.unwrap_err().contains("Security Denial"));
-
-    // Tilde path outside workspace is also blocked when confined
-    let tilde_args = serde_json::json!({ "path": "~/.local/state/nuo/auth.toml" });
-    let res_tilde = jail.pre_execute("search_text", &tilde_args, &env).await;
-    assert!(res_tilde.is_err());
-    assert!(res_tilde.unwrap_err().contains("Security Denial"));
-
-    // When confinement is disabled, both are allowed
-    env.set_confined(false);
-    assert!(jail.pre_execute("read", &jail_args, &env).await.is_ok());
-    assert!(
-        jail.pre_execute("search_text", &tilde_args, &env)
-            .await
-            .is_ok()
-    );
 }

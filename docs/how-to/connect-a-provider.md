@@ -72,5 +72,5 @@ The provider should appear with a live connection. You can also switch the activ
 
 - [Manage Threads and Sessions](manage-threads.md)
 - [Inspect Token Usage](inspect-usage.md)
-- [CodeBuddy wire reference (per-realm)](../reference/openapi/codebuddy-cn.yml) · [international](../reference/openapi/codebuddy-intl.yml) · [shared payloads](../reference/openapi/codebuddy-common.yml)
+- [CodeBuddy wire reference (per-realm)](../reference/openapi/codebuddy-cn.yml), [international](../reference/openapi/codebuddy-intl.yml), [shared payloads](../reference/openapi/codebuddy-common.yml)
 - [ADR-0094: CodeBuddy Subscription Lane](../adr/0094-codebuddy-browser-web-handoff-oauth-subscription-lane.md)

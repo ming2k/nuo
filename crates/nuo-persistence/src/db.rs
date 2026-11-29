@@ -27,6 +27,7 @@ mod reader;
 pub(crate) mod shards;
 pub mod thread_session;
 pub mod usage_projection;
+pub mod workspace_trust;
 
 pub use handle::{StorageMaintenanceReport, get_persistence_handle, init_global_persistence};
 pub(crate) use migrations::*;
@@ -754,6 +755,20 @@ pub(crate) enum PersistenceCommand {
         key: String,
         value: String,
         ack: oneshot::Sender<Result<(), PersistenceError>>,
+    },
+    /// One workspace-trust decision, one statement (`[INV-SEC-31]`).
+    UpsertWorkspaceTrustGrant {
+        workspace_key: String,
+        domain: String,
+        effect: crate::db::workspace_trust::TrustEffect,
+        digest: String,
+        expires_at_s: u64,
+        decided_at_s: u64,
+        ack: oneshot::Sender<Result<(), PersistenceError>>,
+    },
+    DeleteWorkspaceTrustGrants {
+        workspace_key: String,
+        ack: oneshot::Sender<Result<bool, PersistenceError>>,
     },
     DeleteKV {
         key: String,

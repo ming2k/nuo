@@ -134,7 +134,7 @@ pub(crate) fn build_round_inspector_body(
     if let Some(tps) = round.stream_tps() {
         model_parts.push(fmt_tps(Some(tps)));
     }
-    layout = layout.kv("Model Requests", model_parts.join("  ·  "));
+    layout = layout.kv("Model Requests", model_parts.join("  "));
 
     if recap.tool_duration_ms > 0 {
         layout = layout.kv("Tool Execution", fmt_duration_ms(recap.tool_duration_ms));

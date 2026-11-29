@@ -156,7 +156,7 @@ remaining order:
 - **Shell-only, moves to `nuo` in M4** (never to `nuo-present`): `app`, `event_loop`,
   `render`, `input`, `surfaces`, `views`, `overlays`, `session`, `modal_keys`, `composer*`,
   `chrome`, `transcript`, `step_interaction`, `config`, `terminal`, `client`, `clipboard*`,
-  `headless`, `mouse_mode`, `browser`, `cli`, `runner`, `pre_attach`.
+  `headless`, `mouse_mode`, `browser`, `cli`, `runner`, `trust_review`.
 
 ## Consequences
 - **Positive**: The two presentation invariants become machine-checked; the

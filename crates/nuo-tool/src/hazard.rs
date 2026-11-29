@@ -4,7 +4,14 @@ use serde::{Deserialize, Serialize};
 /// Consequence / threat level of a tool invocation.
 ///
 /// Distinguishes harmless read-only inspection from destructive mutations,
-/// command executions, and process lifecycle operations.
+/// command executions, and external/network operations.
+///
+/// A `ProcessLifecycle` variant lived here and is gone: nothing ever produced
+/// it (cancellation travels through `ToolContext`'s token, not a hazard level),
+/// and a closed classifier with a member that has no producer is the defect
+/// ADR-0232 names — moved from an enum into a review comment that then lies
+/// about what the system can classify. RFC-0007 §13.2 keeps it gone by asking
+/// every variant for a producer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HazardLevel {
@@ -17,25 +24,17 @@ pub enum HazardLevel {
     /// Arbitrary Command Execution / System Process risk (e.g. bash, native shell).
     /// Can execute arbitrary OS processes, open sockets, or mutate environment.
     CommandExecution,
-    /// Process / Task Lifecycle management risk (e.g. kill, cancel, signal).
-    ProcessLifecycle,
     /// Network / External service / MCP connection risk.
     NetworkOrExternal,
 }
 
 impl HazardLevel {
-    /// Whether this hazard level requires permission evaluation from the permission handler.
-    pub fn requires_permission(self) -> bool {
-        !matches!(self, Self::Safe)
-    }
-
     /// User-facing summary label for this threat classification.
     pub fn label(self) -> &'static str {
         match self {
             Self::Safe => "Safe (Read-Only)",
             Self::FileModification => "File Modification Risk",
             Self::CommandExecution => "Command Execution Risk",
-            Self::ProcessLifecycle => "Process Lifecycle Risk",
             Self::NetworkOrExternal => "Network / External Risk",
         }
     }
@@ -53,62 +52,6 @@ impl From<RiskProfile> for HazardLevel {
     }
 }
 
-impl From<HazardLevel> for RiskProfile {
-    fn from(hazard: HazardLevel) -> Self {
-        match hazard {
-            HazardLevel::Safe => Self::ReadOnly,
-            HazardLevel::FileModification => Self::IdempotentMutation,
-            HazardLevel::NetworkOrExternal => Self::NetworkAccess,
-            HazardLevel::CommandExecution => Self::ArbitraryExecution,
-            HazardLevel::ProcessLifecycle => Self::Destructive,
-        }
-    }
-}
-
-/// Four-tier runtime hazard taxonomy for tool invocation and prompt-injection defense.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HazardTier {
-    /// Tier 0: Pure Local Query / Read-Only (silent execution with audit logging).
-    Tier0Query,
-    /// Tier 1: Local Workspace Mutation (sandboxed within workspace; commit journal undo).
-    Tier1Mutation,
-    /// Tier 2: Outbound Egress & Data Exfiltration (interactive consent sheet; blocks confused deputy).
-    Tier2Egress,
-    /// Tier 3: Shell & Arbitrary OS Execution (highest guard; strict approval gates).
-    Tier3Shell,
-}
-
-impl From<HazardLevel> for HazardTier {
-    fn from(level: HazardLevel) -> Self {
-        match level {
-            HazardLevel::Safe => Self::Tier0Query,
-            HazardLevel::FileModification => Self::Tier1Mutation,
-            HazardLevel::NetworkOrExternal => Self::Tier2Egress,
-            HazardLevel::CommandExecution | HazardLevel::ProcessLifecycle => Self::Tier3Shell,
-        }
-    }
-}
-
-impl From<RiskProfile> for HazardTier {
-    fn from(risk: RiskProfile) -> Self {
-        HazardLevel::from(risk).into()
-    }
-}
-
-/// Linux process termination / intercept specification submitted by command execution tools.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProcessKillSpec {
-    /// The base command or binary (e.g. "cargo", "npm", "python", "rm").
-    pub command: String,
-    /// Whether the spawned process runs in its own process group and can be reaped via killpg / -$PGID.
-    pub process_group_killable: bool,
-    /// Standard pkill pattern (e.g. `pkill -P $PID` or `pkill -f <command>`).
-    pub pkill_target: String,
-    /// Working directory where the command will execute.
-    pub cwd: Option<String>,
-}
-
 /// Detailed, tool-specific payload submitted to the permission handler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -121,13 +64,19 @@ pub enum ToolPermissionPayload {
         operation: String,
     },
     /// Command execution submission.
+    ///
+    /// `kill_spec` used to ride here: four fields describing how to reap the
+    /// child (`process_group_killable`, `pkill_target`, …). Nothing consumed it —
+    /// cancellation goes through `ToolContext`'s cancellation token, which is the
+    /// live mechanism, and the one production construction fabricated its
+    /// contents from the command's first word (`[INV-SEC-29]`). A descriptor no
+    /// code can act on is worse than none: it tells a reader that a hung command
+    /// can be reaped by this path, and the answer is no.
     Command {
         /// The full command line to execute.
         command: String,
         /// Working directory.
         cwd: Option<String>,
-        /// Process group / pkill descriptor for emergency or cancellation termination.
-        kill_spec: ProcessKillSpec,
     },
     /// Process lifecycle submission.
     Process { target: String, action: String },

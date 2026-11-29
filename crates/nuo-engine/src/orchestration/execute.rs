@@ -503,7 +503,11 @@ impl AdmittedRound {
                         relief,
                     )),
                 ));
-                let mut reprojected = io.agent.model_request(&self.round_history);
+                // A retry re-materialization is an observation: the request is
+                // about to be sent, but the *dispatch* boundary that owns the
+                // measurement and the baseline is `prepare_request`, not this
+                // relief path (`[INV-CTXEPOCH-04]`, ADR-0273).
+                let mut reprojected = io.agent.observe_model_request(&self.round_history);
                 if streaming_round.withholds_images() {
                     // The payload retry must not undo an armed vision probe:
                     // both withhold attachments, for different reasons.
@@ -943,6 +947,39 @@ fn install_round_persistence(
             let session_id = accounting_session_id.clone();
             let tx = tx_for_turn.clone();
             Box::pin(async move {
+                // The kernel captures the thread's context baseline; only the
+                // host can store it (`[INV-CTXEPOCH-04]`, ADR-0273). Draining it
+                // at the turn boundary means the freeze lands on the same durable
+                // boundary as the messages it froze the context for, and a crash
+                // before this point simply re-captures on the next run.
+                if let Some(baseline) = agent.take_pending_baseline() {
+                    let outcome = if baseline.is_measured() {
+                        match session.complete_context_baseline(baseline.clone()).await {
+                            Ok(true) => Ok(true),
+                            Ok(false) => session.ensure_context_baseline(baseline.clone()).await,
+                            Err(error) => Err(error),
+                        }
+                    } else {
+                        session.ensure_context_baseline(baseline.clone()).await
+                    };
+                    match outcome {
+                        Ok(true) => tracing::debug!(
+                            thread = %session_id,
+                            epoch = baseline.epoch,
+                            origin = baseline.origin.label(),
+                            "stored the thread's context baseline"
+                        ),
+                        Ok(false) => {}
+                        Err(error) => tracing::warn!(
+                            %error,
+                            "could not store the thread's context baseline; \
+                             it will be captured again on the next run"
+                        ),
+                    }
+                }
+                if let Some(notice) = agent.take_pending_baseline_notice() {
+                    let _ = tx.send(round_response(&session_id, RoundEvent::Notice(notice)));
+                }
                 // One lock acquisition, one event batch, at most one journal
                 // write per turn — strictly append-only delta persistence
                 // (`[INV-THREADSSOT-02]`, `[INV-CMP-08]`).
@@ -1089,7 +1126,9 @@ async fn recover_context_overflow(
         // the overflow retry sends the compacted history instead of replaying
         // the oversized request that just failed.
         if streaming_round.pending_request().is_some() {
-            let mut reprojected = io.agent.model_request(round_history);
+            // Same rule as the payload-relief path: this re-materializes the
+            // pending request after compaction; it does not re-freeze the thread.
+            let mut reprojected = io.agent.observe_model_request(round_history);
             if streaming_round.withholds_images() {
                 crate::cognition::agent::strip_images(&mut reprojected.messages);
                 reprojected.recompute_revisions();

@@ -5,12 +5,14 @@ status: accepted
 date: 2026-10-29
 scope: provider/nuo-provider, protocol/nuo-protocol, routing/nuo-model-routing, persistence/nuo-persistence, server/nuo-server, tui/event-loop, presentation/nuo-view, providers/*
 superseded_by: null
+amended_by:
+  - "[ADR-0277](0277-per-thread-model-tunings-and-clean-route-default-separation.md) (adds thread-scoped `TunableSettings` overlay on top of route-level defaults)"
 negative_knowledge: true
 ---
 
 # 0126. Provider-Owned Model Tunables: An Open Knob Envelope With Framework-Owned Depth Semantics
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR-0277](0277-per-thread-model-tunings-and-clean-route-default-separation.md)
 - Date: 2026-10-29
 - Deciders: Nuo Architecture Working Group
 - Consulted: Provider Integration, Model Routing, Server Core, Presentation

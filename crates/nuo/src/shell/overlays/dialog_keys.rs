@@ -34,8 +34,12 @@ fn dialog_keys_area(frame: &Frame, parent: DialogKind, desired_content_rows: u16
         DialogKind::Connections
         | DialogKind::Palette
         | DialogKind::PortShare
-        | DialogKind::Help
         | DialogKind::Notices => modal_area(frame, FixedModalSpec::PROVIDER),
+        DialogKind::Help => {
+            let spec = ContentModalSpec::HELP;
+            let desired = desired_content_rows + modal_chrome_rows(spec.modal_spec());
+            content_modal_area(frame, spec, desired)
+        }
         DialogKind::Tools => {
             let spec = ContentModalSpec::TOOLS;
             let desired = desired_content_rows + modal_chrome_rows(spec.modal_spec());

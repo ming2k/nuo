@@ -244,12 +244,24 @@ pub trait Tool: Send + Sync {
     /// Whether the tool takes a filesystem path that must be confined to the
     /// session's admitted workspace roots.
     ///
-    /// This is a declared capability, not a name list: the dispatcher refuses a
-    /// path-bound call whose model-supplied path escapes the workspace, and
-    /// the architecture tests assert that every tool declaring a file access
-    /// also declares this.
+    /// **Derived, not declared** (`[INV-SEC-28]`). The default reads
+    /// [`Self::accesses`]: a tool that claims any file access at all — read,
+    /// search, write, or read-modify-write — is path-bound, because the engine's
+    /// gate is what confines the path it will touch. A tool that declares no file
+    /// access is not.
+    ///
+    /// This used to default to `false` with an opt-in override on every fs tool,
+    /// which meant a new tool that declared `accesses()` and forgot the flag got
+    /// **no path gate at all** — the opt-in form of a safety property. Deriving
+    /// it from the declaration the tool already had to make is the conservative
+    /// default: forgetting `path_bound` now leaves the gate on instead of off.
+    ///
+    /// A tool may still override this to `true` for a path it does not declare
+    /// through `accesses` (a fixed location it always touches). Overriding to
+    /// `false` to *escape* the gate is not expressible: the default is the union
+    /// of declared access and any override, computed at the gate.
     fn path_bound(&self) -> bool {
-        false
+        !self.accesses(&Value::Null).0.is_empty()
     }
 
     /// Best-effort cooperative cancellation of an in-flight call.
@@ -309,10 +321,14 @@ pub trait Tool: Send + Sync {
     }
 
     /// Build the tool-specific permission submission for a given set of arguments.
+    ///
+    /// **A declaration, not a decision** (`[INV-SEC-24]`). This used to open with
+    /// `if !self.hazard_level().requires_permission() { return None; }`, which let
+    /// a tool exempt itself from the chain by declaring itself safe — the
+    /// authority model deciding its own applicability. `evaluate_permission`
+    /// decides whether this call needs authority; a `Safe` hazard still produces a
+    /// submission whose scope the evaluator is free to fast-path.
     fn permission_submission(&self, arguments: &Value) -> Option<ToolPermissionSubmission> {
-        if !self.hazard_level().requires_permission() {
-            return None;
-        }
         Some(ToolPermissionSubmission {
             hazard_level: self.hazard_level(),
             label: self.permission_label(),
@@ -439,9 +455,7 @@ pub fn function_envelope(name: &str, description: &str, parameters: Value) -> Va
 }
 
 pub mod hazard;
-pub use hazard::{
-    HazardLevel, HazardTier, ProcessKillSpec, ToolPermissionPayload, ToolPermissionSubmission,
-};
+pub use hazard::{HazardLevel, ToolPermissionPayload, ToolPermissionSubmission};
 
 #[cfg(test)]
 mod contract_tests {
@@ -480,7 +494,14 @@ mod contract_tests {
     #[test]
     fn defaults_are_conservative() {
         assert_eq!(EchoTool.exposure(), ToolExposure::Direct);
-        assert!(!EchoTool.path_bound());
+        // `[INV-SEC-28]`: `path_bound` is derived from `accesses`, so a tool with
+        // no file access is not path-bound and one with any file access is. The
+        // conservative direction is the *other* one: forgetting to declare now
+        // leaves the gate on, rather than off.
+        assert!(
+            !EchoTool.path_bound(),
+            "a tool with no access is not path-bound"
+        );
         assert!(EchoTool.timeout().is_none());
         assert!(EchoTool.output_schema().is_none());
         assert_eq!(EchoTool.variant(), "default");

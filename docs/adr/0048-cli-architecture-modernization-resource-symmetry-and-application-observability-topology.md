@@ -141,17 +141,17 @@ nuo thread rm <id> | --all
 Displays high-level health and subsystem readiness for developers:
 
 ```text
-● Nuo [Healthy] · Server PID 39401 (uptime 3h 12m)
-  Transport: Local IPC (0-TCP secure) · Project: /workspace/acme-core
+● Nuo [Healthy]  Server PID 39401 (uptime 3h 12m)
+  Transport: Local IPC (0-TCP secure)  Project: /workspace/acme-core
   Database:  nuo.db (WAL healthy, 4.2 MB)
 
 Providers & Models
-  ✓ Anthropic  claude-3-7-sonnet      [Ready · Latency 142ms]
-  ✓ OpenAI     o3-mini                [Ready · Latency 98ms]
-  ! DeepSeek   deepseek-chat          [Key Expired · Needs Attention]
+  ✓ Anthropic  claude-3-7-sonnet      [Ready  Latency 142ms]
+  ✓ OpenAI     o3-mini                [Ready  Latency 98ms]
+  ! DeepSeek   deepseek-chat          [Key Expired  Needs Attention]
 
 Capabilities & Extensions
-  MCP:    3 servers active (filesystem, git, github) · 24 tools registered
+  MCP:    3 servers active (filesystem, git, github)  24 tools registered
   Skills: 6 discovered (2 project, 4 user)
 
 Active Workflows (1 running / 2 idle)

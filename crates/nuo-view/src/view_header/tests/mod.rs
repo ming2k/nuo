@@ -112,5 +112,6 @@ fn header_tiers_exhibit_distinct_micro_elevation_ladder() {
 }
 
 mod scene_bar;
+mod scene_capability;
 mod tab_bar;
 mod thread_bar;

@@ -31,7 +31,7 @@ Fixed-size modals (`FixedModalSpec(width_percent, height_percent)`):
 | `MODELS` | 84 | 80 |
 | `SESSIONS` | 82 | 78 |
 
-Content-sized modals (`ContentModalSpec(width_percent, min_rows, max_viewport_percent)`):
+Content-sized modals (`ContentModalSpec::new(width_percent, min_rows, max_viewport_percent)`, optionally refined with `max_height_rows`, `max_width_cols`, and `min_width_cols`):
 
 | Preset | width % | min rows | max viewport % |
 | :--- | :--- | :--- | :--- |
@@ -47,6 +47,16 @@ Content-sized modals (`ContentModalSpec(width_percent, min_rows, max_viewport_pe
 | `CUSTOM_PROVIDER` | 72 | 8 | 80 |
 | `PERMISSIONS` | 72 | 7 | 80 |
 | `SKILLS` | 72 | 7 | 80 |
+| `HELP` | 58 | 7 | 90 |
+| `HELP_ALL` | 80 | 9 | 94 |
+
+`HELP` and `HELP_ALL` are the two views of the single `F1` modal: the compact
+contextual card and the expanded full reference. Both are width-capped
+(`max_width_cols` 56 / 92) so a short cheat sheet never sprawls across a wide
+terminal, and both carry a `min_width_cols` floor of 40 — a percentage-only
+width collapses at `MIN_TERMINAL_COLS` (58% of 44 is 25 columns) while a key
+column plus its label does not shrink with it. The declared `width_percent` is
+therefore a *preference* that both the floor and the ceiling clamp.
 
 ---
 
@@ -187,15 +197,18 @@ Modal footers render keycap hints through `render_modal_footer` (`crates/nuo-ui-
 
 ---
 
-## 7. Closed Questions vs. Open Questions
+## 7. One Question Shape
 
-`QuestionModel` has two constructors, and the difference is whether the answer is a subset of a known set:
+`QuestionModel` has one constructor, `open`, and the question it opens always
+carries the synthetic free-text "Other" row: an AI-authored `ask_user` question
+may need an answer the options do not contain, so "none of these, here is my
+answer" has to be typeable.
 
-| Constructor | Free-text "Other" row | Used by |
-| :--- | :--- | :--- |
-| `QuestionModel::open` | present | AI-authored `ask_user` — the model may ask an open question, so "none of these, here is my answer" has to be typeable |
-| `QuestionModel::open_closed` | suppressed | the workspace trust gate — the answer is a selection from the assets on screen ([ADR-0221](../../adr/0221-the-trust-gate-is-composed-from-columns-and-bands.md)) |
+A second, "closed" constructor (`open_closed` + `FreeText::Suppressed`) existed
+only for the workspace-trust gate. The gate is no longer a question — its answer
+is a verb over assets — so the closed shape lost its only producer and was
+deleted rather than kept as a mode nobody selects
+([ADR-0270](../../adr/0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md)).
 
-The suppression is in the **state machine**, not only in the paint: with the row existing for navigation but not for the painter, `↓` could land on an unpainted row and `Enter` there submitted a decision the user could not see. `QuestionModel::free_text()` reports the policy, and it travels through `update_mut`'s take-and-replace.
-
-The trust gate's own composition is in [Trust Gate](trust-gate.md).
+The trust review's own composition is in
+[Workspace Trust Review](trust-gate.md).

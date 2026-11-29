@@ -632,6 +632,7 @@ async fn add_connection_never_hijacks_an_active_session_model() {
         .set_provider_selection(Some(ProviderSelection {
             connection: "existing-conn".to_string(),
             model: Some("existing-model".to_string()),
+            tunings: Default::default(),
         }))
         .await
         .ok();
@@ -791,4 +792,175 @@ async fn query_provider_quotas_emits_immediate_initial_and_streamed_snapshots() 
     } else {
         panic!("expected ProviderQuotas, got {second:?}");
     }
+}
+
+/// ADR-0277 `[INV-THREAD-TUNING-01]` & `[INV-THREAD-TUNING-02]`:
+/// Editing `effort` for a thread's active `(connection, model)` must persist
+/// exclusively on that thread's `ProviderSelection::tunings`, leave global
+/// `RouteSettingsStore` defaults untouched, isolate other threads sharing the
+/// same model, survive reload, and rebuild the live provider when
+/// `reapply_session_selection` switches between two threads on the same model
+/// with different effort depths.
+#[tokio::test]
+async fn edit_active_model_effort_is_thread_scoped_and_never_mutates_route_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = nuo_host::paths::Dirs {
+        config_dir: dir.path().join("config"),
+        data_dir: dir.path().join("data"),
+        state_dir: dir.path().join("state"),
+        cache_dir: dir.path().join("cache"),
+        runtime_dir: None,
+    };
+    let _sandbox = nuo_host::paths::TestDirsGuard::install(dirs);
+    crate::composition::provider_registry::init();
+
+    let mut conns = Connections::default();
+    conns.connections.push(Connection {
+        name: "gemini".to_string(),
+        provider: "google".to_string(),
+        ..Default::default()
+    });
+    conns.save().unwrap();
+
+    // Seed an explicit route default of `high` in `RouteSettingsStore`.
+    {
+        let mut routes = RouteSettingsStore::load();
+        routes
+            .settings_for_mut("gemini", "gemini-3.8-flash")
+            .tunings
+            .set_effort(Some(nuo_protocol::Effort::High));
+        routes.save().unwrap();
+    }
+
+    let mut config = Config {
+        default_connection: "gemini".to_string(),
+        default_model: Some("gemini-3.8-flash".to_string()),
+        ..Default::default()
+    };
+    let mut usage = ConnectionUsage::default();
+    let (resp_tx, mut resp_rx) = mpsc::unbounded_channel();
+
+    // Thread A and Thread B both start on `(gemini, gemini-3.8-flash)`.
+    let path_a = dir.path().join("thread_a.json");
+    let session_a = ThreadSession::for_path(path_a.clone());
+    session_a
+        .replace_messages(vec![nuo_tool::Message::new(nuo_tool::Role::User, "hi a")])
+        .await
+        .unwrap();
+    session_a
+        .set_provider_selection(Some(ProviderSelection {
+            connection: "gemini".to_string(),
+            model: Some("gemini-3.8-flash".to_string()),
+            tunings: Default::default(),
+        }))
+        .await
+        .unwrap();
+
+    let path_b = dir.path().join("thread_b.json");
+    let session_b = ThreadSession::for_path(path_b.clone());
+    session_b
+        .replace_messages(vec![nuo_tool::Message::new(nuo_tool::Role::User, "hi b")])
+        .await
+        .unwrap();
+    session_b
+        .set_provider_selection(Some(ProviderSelection {
+            connection: "gemini".to_string(),
+            model: Some("gemini-3.8-flash".to_string()),
+            tunings: Default::default(),
+        }))
+        .await
+        .unwrap();
+
+    let provider_holder: Arc<RwLock<Arc<dyn nuo_protocol::Provider>>> =
+        Arc::new(RwLock::new(Arc::new(nuo_engine::NoProvider)));
+    let proxy = Arc::new(nuo_engine::orchestration::ProxyProvider::new(
+        provider_holder.clone(),
+    ));
+    let agent =
+        nuo_engine::Agent::builder(proxy, Vec::new(), nuo_engine::AgentIdentity::default()).build();
+
+    // Edit Thread A's active model effort to `low`.
+    edit_model(
+        ProviderEnv {
+            config: &mut config,
+            agent: &agent,
+            provider_for_task: &provider_holder,
+            session: &session_a,
+            resp_tx: &resp_tx,
+            provider_usage: &mut usage,
+        },
+        "gemini".to_string(),
+        "gemini-3.8-flash".to_string(),
+        Some("low".to_string()),
+        None,
+        None,
+    )
+    .await;
+
+    // 1. Thread A's live provider immediately runs at `low`.
+    assert_eq!(
+        provider_holder.read().unwrap().effort(),
+        Some(nuo_protocol::Effort::Low),
+        "Thread A's live provider must activate with effort=low"
+    );
+
+    // 2. Thread A emitted ProviderSwitched carrying authoritative effort="low".
+    let mut switched_effort = None;
+    while let Ok(resp) = resp_rx.try_recv() {
+        if let AgentResponse::ProviderSwitched { effort, .. } = resp {
+            switched_effort = effort;
+        }
+    }
+    assert_eq!(switched_effort.as_deref(), Some("low"));
+
+    // 3. Global RouteSettingsStore default is untouched (still `high`).
+    assert_eq!(
+        RouteSettingsStore::load()
+            .settings_for("gemini", "gemini-3.8-flash")
+            .and_then(|s| s.tunings.effort()),
+        Some(nuo_protocol::Effort::High),
+        "editing an active thread's effort must never mutate global route defaults"
+    );
+
+    // 4. Thread A persists its override across reload.
+    let reloaded_a = ThreadSession::for_path(path_a);
+    let sel_a = reloaded_a.provider_selection().await.unwrap();
+    assert_eq!(sel_a.tunings.effort(), Some(nuo_protocol::Effort::Low));
+
+    // 5. Thread B is completely unaffected and still inherits route default `high`.
+    let sel_b = session_b.provider_selection().await.unwrap();
+    assert!(sel_b.tunings.is_empty());
+
+    // 6. Reapplying Thread B on the same agent/provider holder (same model,
+    // different effort!) must rebuild the live provider back to `high`.
+    reapply_session_selection(
+        &config,
+        &agent,
+        &provider_holder,
+        &session_b,
+        &resp_tx,
+        &mut usage,
+    )
+    .await;
+    assert_eq!(
+        provider_holder.read().unwrap().effort(),
+        Some(nuo_protocol::Effort::High),
+        "reapply_session_selection must rebuild when effort differs on the same model"
+    );
+
+    // 7. Switching back to reloaded Thread A restores `low`.
+    reapply_session_selection(
+        &config,
+        &agent,
+        &provider_holder,
+        &reloaded_a,
+        &resp_tx,
+        &mut usage,
+    )
+    .await;
+    assert_eq!(
+        provider_holder.read().unwrap().effort(),
+        Some(nuo_protocol::Effort::Low),
+        "reapply_session_selection must restore Thread A's persisted effort=low"
+    );
 }

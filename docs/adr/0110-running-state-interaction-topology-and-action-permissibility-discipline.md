@@ -124,10 +124,13 @@ Under no circumstances may `theme.dim()` or darkened surface masks be applied to
 ### 3. Canonical Progress and Status Grammar (`[INV-TUI-RUNNING-03]`)
 
 Component headers in the running state must follow the canonical typography specified in [`docs/reference/tui/visual-language.md`](../reference/tui/visual-language.md):
-- Active header grammar: `{Lead} {Tool/Action} {Target} · {status_token} ({elapsed})`
+- Active header grammar: `{Lead} {Tool/Action} {Target} ({status_token})`, where the
+  status token is the parenthesized in-flight verb and the elapsed time is a
+  same-rank peer joined by two spaces. No separator glyph appears anywhere on
+  the header.
 - Example:
-  - `▼ ⠋ edit_text src/auth.rs · running (1.4s)`
-  - `▶ ⠋ Run cargo test · running (3.2s)`
+  - `▼ ⠋ edit_text src/auth.rs (running)  1.4s`
+  - `▶ ⠋ Run cargo test (running)  3.2s`
   - `⠋ Connecting api.openai.com (2s)`
 - Upon completion, the transient status token transitions cleanly into a static, frozen fact badge:
   - `▼ ✓ edit_text src/auth.rs (+12 -3) (340ms)`

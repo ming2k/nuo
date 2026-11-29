@@ -223,7 +223,7 @@ pub(crate) fn rank_deferred(
     };
 
     // Document frequency is corpus-wide: compute it once per query token, not
-    // once per (document, token) pair. A large MCP catalog must stay O(N·Q).
+    // once per (document, token) pair. A large MCP catalog must stay O(N*Q).
     let inverse_document_frequency: HashMap<&str, f64> = query_tokens
         .iter()
         .map(|token| {

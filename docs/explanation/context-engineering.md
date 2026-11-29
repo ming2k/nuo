@@ -35,11 +35,18 @@ rewriting the prompt every request.
 | **M2 Admit** | before a round, on a durable fact | never | appends a `ThreadFact` |
 | **M3 Relieve** | between ReAct turns | yes, with a notice | persists a projection checkpoint |
 | **M4 Evict** | mid-round | yes; must preserve the uncommitted tail | checkpoint |
-| **M5 Resume** | hydrate, replay, branch switch | rebuilds projections | none — never re-runs M2 |
+| **M5 Resume** | hydrate, replay, branch switch | rebuilds projections | stores the birth baseline; never re-runs M2 |
 
 M1 is the moment the compile-checked policy governs. M3/M4 are the compaction
 ladder (`crates/nuo-engine/src/orchestration/context_gate.rs`) and derive their
 thresholds from `nuo_protocol::CompactionPolicy` only.
+
+M1 has two halves, and only one of them is live. The **frozen** half — every input
+whose stability is `Workspace` — is read from the thread's context baseline
+(ADR-0273); the **live** half (route, session decisions) is read from the running
+agent. `context_inputs_with(.., restore_workspace)` is the one seam: `true` for a
+request, `false` for the drift comparison, which by definition needs the on-disk
+values.
 
 ---
 
@@ -150,7 +157,7 @@ moved.
 ```
 Request
 Instructions        2,431 tokens (1.2% of window)
-Fixed prefix        2,431 tokens · 13 blocks
+Fixed prefix        2,431 tokens  13 blocks
 Model window        200,000 tokens
 Instruction ceiling  16,000 tokens
 Request total       53,738 tokens
@@ -159,22 +166,22 @@ Request total       53,738 tokens
   Tool schemas       9,412 tokens
 Attribution          -6 tokens vs measured region (tokenizers are not additive)
 
-Sources · emission order
-  Route 18 tokens · 1 active
+Sources  emission order
+  Route 18 tokens  1 active
  ▸ agent.identity           identity            directive      18  ▏
-  Frozen 583 tokens · 3 active
+  Frozen 583 tokens  3 active
    agent.precedence         precedence          directive     152  ▊
    agent.coding_baseline    tool_discipline     directive     332  ▊▊▊
    security.secrets         secrets             directive      99  ▏
   …
-  Workspace 524 tokens · 3 active
-   project.rules            project_authority   directive     440  ▊▊▊▊  elided 1204 · read `AGENTS.md` from line 0 for the rest
+  Workspace 524 tokens  3 active
+   project.rules            project_authority   directive     440  ▊▊▊▊  elided 1204  read `AGENTS.md` from line 0 for the rest
    project.instructions     project_instructions directive     45  ▏
    workspace.topology       workspace_topology  reference      39  ▏
    security.web_untrusted   untrusted_policy    untrusted       —  inactive for this request
 
 Cacheable prefix
-Drift  suffix moved · project.rules
+Drift  suffix moved  project.rules
 ```
 
 `Enter` expands the selected block's **rendered body** in place — the exact
@@ -196,14 +203,63 @@ Three details are deliberate and are the reason the surface exists:
   tokens. Showing the difference is the honest alternative to a total that looks
   exact and is not.
 
-`Drift` is where a defect is announced: `DEFECT — a frame/frozen block moved with
-no route change` is impossible by construction, so it always means one of three
-things — an impure source, an unstable ordering, or a workspace value classified
-too stably. It is logged at `warn` every time it happens.
+`Drift` is where a defect is announced, and the row always names what it was
+measured against:
+
+```
+Drift  suffix moved  project.rules  vs previous request
+Drift  head moved  agent.coding_baseline  (the build composes a different
+       frozen contract)  vs thread baseline epoch 0
+```
+
+A `Head` movement against the **previous request in this process** is a defect:
+nothing legitimately moves a frozen block between two consecutive turns, so it
+means an impure source, an unstable ordering, or a workspace value classified too
+stably. The same movement against the thread's **baseline** is an upgraded build —
+the new binary composes a different frozen contract — and calling that a defect is
+how a warning class dies. `ContextPlanView::drift_is_defect` is the only predicate
+a surface may use (`[INV-CTXEPOCH-03]`).
+
+`Context` is the second row in that section, and it answers the question a
+reopened thread actually has:
+
+```
+Context epoch 3 — PROJECT RULES MOVED (project_rules)  frozen copy still
+        assembled; /context rebase adopts the current files
+```
+
+`/context rebase` adopts the current workspace files as the next epoch, and is the
+only act in the command; the bare form stays a reading.
 
 `/context --json` serializes the same view, bodies included. There is exactly
 one machine form: a body-less projection beside it would be a second spelling of
 the same facts and the beginning of a divergence.
+
+### Why a thread freezes its project context
+
+`AGENTS.md`, `.nuo/instructions/**`, and the workspace topology are the
+`Workspace`-stable inputs. They change on disk without anyone deciding anything, so
+re-reading them on every open makes one conversation see two different rule sets —
+turn 1 assembled under one `AGENTS.md`, turn 40 under another, with nothing in the
+transcript to explain it (ADR-0273).
+
+So they are frozen: a `ThreadContextBaseline` captured with the thread's first
+request carries the three inputs, their SHA-256 digests, and the prompt identity
+that epoch produced. Assembly reads the baseline; only the drift comparison reads
+the disk. `Session` and `Route` inputs stay live, because changing them *is* the
+user acting now.
+
+Two remedies, both explicit:
+
+| Situation | Remedy |
+| :--- | :--- |
+| the repository's rules moved and you want them | `/context rebase` — the next epoch |
+| you want to see what moved | `/context` — the `Context` row names the inputs |
+
+A moved rules document also raises exactly one `NoticeKind::ContextBaseline` per
+epoch. Reference data moving (the topology) is shown in the row and never
+announced: a notice class that fires on architecture summaries is a notice class
+the operator dismisses.
 
 ---
 
@@ -297,19 +353,33 @@ crates/nuo-protocol/src/context/
   mod.rs        Stability, Topic, Rank, Position — the declaration vocabulary
   plan.rs       Budget, Overflow, Resume, ContextPlan, PrefixDrift
 
+crates/nuo-protocol/src/context/epoch.rs
+  ThreadContextBaseline, WorkspaceContextSnapshot, BaselineDrift, DriftBasis
+  (the frozen half of a thread's prompt, ADR-0273)
+
 crates/nuo-protocol/src/language.rs
   ResponseLanguage — the validated answer-language tag (ADR-0222)
 
 crates/nuo-engine/src/cognition/context/
   source.rs     ContextSource, SourceOrder, SourceMeta (derived facts)
-  inputs.rs     ContextInputs, InputKey, ToolSurface
+  inputs.rs     ContextInputs, InputKey, ToolSurface, the frozen-half seam
   registry.rs   Policy::compile / plan, ordering, ownership, budgets, ceiling
   builtin.rs    the 14 default sources
   inspect.rs    the operator table and the JSON form
+  workspace.rs  the one loader for AGENTS.md / .nuo/instructions / topology
   tests.rs      the compiler and plan suite
 
 crates/nuo-engine/src/cognition/model_request/
-  mod.rs        ModelRequestAssembler::plan → build (the only request path)
+  mod.rs        `PlanRequest` + `ModelRequestAssembler::plan` → `build`
+                (the only request path; the drift witness is per thread, and
+                `AssemblyPurpose` decides whether an assembly may commit)
+  tests.rs      witness, basis and baseline comparison
+
+crates/nuo-engine/src/cognition/agent/
+  context_inputs.rs  the two readers: `context_inputs` (restores the baseline)
+                     and `live_workspace_snapshot` (does not), plus the one
+                     selector comparator both use
+  baseline.rs        capture / install / disclose the thread's frozen context
 ```
 
 The request path takes a compiled `Policy` and is total: no `Result`, no panic on
@@ -345,6 +415,15 @@ construction with the offending ids.
 | `[INV-CTXPLAN-05]` | one plan, one order (no client-side re-sorting) | `emission_order_is_preserved_verbatim`, `the_rows_follow_the_plans_emission_order_and_name_every_block` |
 | `[INV-CTXPLAN-06]` | a rendered body is live only, never durable | `inv_ctxplan_06_*` governance test |
 | `[INV-CTXPLAN-07]` | one measurement, many readers | `the_context_plan_dialog_queries_the_plan_on_every_open` |
+| `[INV-CTXEPOCH-01]` | the frozen set is derived from stability | `the_frozen_half_is_exactly_the_workspace_band` |
+| `[INV-CTXEPOCH-02]` | assembly reads the baseline, never the disk | `an_installed_baseline_keeps_assembling_its_frozen_rules` |
+| `[INV-CTXEPOCH-03]` | drift names its basis; a baseline head move is not a defect | `a_second_thread_never_sees_the_first_threads_witness`, `a_head_drift_against_a_baseline_is_explained_rather_than_accused` |
+| `[INV-CTXEPOCH-04]` | the kernel captures, the host persists | `take_pending_baseline` + the turn-boundary drain |
+| `[INV-CTXEPOCH-05]` | an unrecorded comparison is not a finding | `a_baseline_without_digests_reports_nothing_rather_than_none` |
+| `[INV-CTXEPOCH-06]` | one disclosure per epoch, rules only | `a_moved_project_context_is_announced_once_per_epoch` |
+| `[INV-CTXEPOCH-07]` | trust outranks the freeze | `revoking_trust_blanks_the_frozen_rules` |
+| `[INV-CTXEPOCH-08]` | a subagent inherits the epoch and never captures one | `a_subagent_inherits_the_threads_epoch_and_never_captures_one` |
+| `[INV-CTXEPOCH-09]` | only a dispatch commits | `an_observation_does_not_capture_or_advance` |
 | `[INV-LANG-01]` | a prompt-bound language is a validated tag | `ResponseLanguage::parse` at load, `config check`, and `/language` |
 | `[INV-LANG-02]` | undeclared is not English | `an_undeclared_language_renders_no_block_at_all` |
 | `[INV-LANG-03]` | the language rule outranks the surrounding context | `a_declared_language_names_itself_and_disarms_the_english_context` |

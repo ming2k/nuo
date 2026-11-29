@@ -64,7 +64,7 @@ pub fn build_context_plan_body(
     };
 
     let mut layout = request_section(DetailLayout::new(theme), plan, theme);
-    layout = layout.section("Sources · emission order");
+    layout = layout.section("Sources  emission order");
 
     let mut row_of_block = Vec::with_capacity(plan.blocks.len());
     // One row per block, plus a band header the first time a band appears.
@@ -107,6 +107,7 @@ pub fn build_context_plan_body(
     }
     tail = tail.section("Cacheable prefix");
     tail = tail.raw_row(drift_row(plan, theme));
+    tail = tail.raw_row(baseline_row(plan, theme));
     rows.append(&mut tail.build());
 
     ContextPlanBody { rows, row_of_block }
@@ -136,7 +137,7 @@ fn request_section<'a>(
     layout = layout.kv_muted(
         "Fixed prefix",
         format!(
-            "{} tokens · {} blocks",
+            "{} tokens  {} blocks",
             plan.fixed_tokens,
             count_active(plan)
         ),
@@ -214,7 +215,7 @@ fn band_header(stability: Stability, plan: &ContextPlanView, theme: &Theme) -> S
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("{tokens} tokens · {blocks} active"),
+                format!("{tokens} tokens  {blocks} active"),
                 Style::default().fg(theme.muted()),
             ),
         ]
@@ -291,7 +292,7 @@ fn block_note(block: &PlannedBlockView, theme: &Theme) -> Option<SelectableRow> 
     let (text, style) = match (&block.elision, &block.inactive_reason) {
         (Some(elision), _) => (
             format!(
-                "elided {} of {} tokens · {}",
+                "elided {} of {} tokens  {}",
                 elision.dropped_tokens(),
                 elision.full_tokens,
                 elision.resume.instruction()
@@ -324,7 +325,7 @@ fn body_rows(block: &PlannedBlockView, theme: &Theme) -> Vec<SelectableRow> {
         return Vec::new();
     };
     let mut rows = vec![SelectableRow::styled(
-        format!("  body of {} · {} tokens", block.id, block.tokens),
+        format!("  body of {}  {} tokens", block.id, block.tokens),
         Style::default()
             .fg(theme.brand())
             .add_modifier(Modifier::BOLD),
@@ -339,36 +340,100 @@ fn body_rows(block: &PlannedBlockView, theme: &Theme) -> Vec<SelectableRow> {
     rows
 }
 
-/// The drift verdict. `Head` is painted as the defect it is: a frame or `Frozen`
-/// block moved with no route change, which is impossible by construction
-/// (`[INV-CTXPLAN-02]`).
+/// The drift verdict, plus what it was measured against.
+///
+/// A `Head` movement is a defect only against the previous request in this
+/// process. Against a thread baseline it is the expected consequence of a new
+/// build, so the row must say which comparison produced it — otherwise the one
+/// warning that catches an impure source is trained away by routine upgrades
+/// (`[INV-CTXEPOCH-03]`, ADR-0273).
 fn drift_row(plan: &ContextPlanView, theme: &Theme) -> SelectableRow {
     use nuo_protocol::PrefixDrift;
+    let defect = plan.drift_is_defect();
     let (text, style) = match &plan.drift {
         PrefixDrift::None => (
             "none — the cacheable prefix is byte-identical".to_string(),
             Style::default().fg(theme.ok()),
         ),
         PrefixDrift::Suffix { blocks } => (
-            format!("suffix moved · {}", blocks.join(", ")),
+            format!("suffix moved  {}", blocks.join(", ")),
             Style::default().fg(theme.muted()),
         ),
-        PrefixDrift::Head { blocks } => (
+        PrefixDrift::Head { blocks } if defect => (
             format!(
-                "DEFECT — a frame/frozen block moved with no route change · {}",
+                "DEFECT — a frame/frozen block moved with no route change  {}",
                 blocks.join(", ")
             ),
             Style::default()
                 .fg(theme.err())
                 .add_modifier(Modifier::BOLD),
         ),
+        PrefixDrift::Head { blocks } => (
+            format!(
+                "head moved  {}  (the build composes a different frozen contract)",
+                blocks.join(", ")
+            ),
+            Style::default().fg(theme.muted()),
+        ),
         PrefixDrift::Route => (
             "route changed (expected: a new prefix is a new context)".to_string(),
             Style::default().fg(theme.muted()),
         ),
     };
+    let basis = match &plan.drift_basis {
+        nuo_protocol::DriftBasis::None => "no comparison (first request here)".to_string(),
+        nuo_protocol::DriftBasis::PreviousRequest => "vs previous request".to_string(),
+        nuo_protocol::DriftBasis::ThreadBaseline { epoch } => {
+            format!("vs thread baseline epoch {epoch}")
+        }
+    };
     SelectableRow::from_segments(vec![
         RowSegment::styled("Drift  ".to_string(), Style::default().fg(theme.dim())),
+        RowSegment::styled(text, style),
+        RowSegment::styled(format!("  {basis}"), Style::default().fg(theme.dim())),
+    ])
+}
+
+/// The frozen-context row: does the workspace on disk still match what this
+/// thread's prompt was frozen from?
+///
+/// This is the row a reopened thread needs and the drift row cannot provide: the
+/// drift row describes a comparison *this process* made, while this one describes
+/// a comparison against durable state that outlives it (ADR-0273).
+fn baseline_row(plan: &ContextPlanView, theme: &Theme) -> SelectableRow {
+    use nuo_protocol::BaselineDrift;
+    let epoch = plan.epoch.map_or_else(
+        || "no baseline".to_string(),
+        |epoch| format!("epoch {epoch}"),
+    );
+    let (text, style) = match &plan.baseline_drift {
+        BaselineDrift::None => (
+            format!("{epoch} — project context matches the frozen copy"),
+            Style::default().fg(theme.ok()),
+        ),
+        BaselineDrift::Moved {
+            inputs,
+            instructions_moved,
+        } if *instructions_moved => (
+            format!(
+                "{epoch} — PROJECT RULES MOVED ({})  frozen copy still assembled; \
+                 /context rebase adopts the current files",
+                inputs.join(", ")
+            ),
+            Style::default()
+                .fg(theme.warn())
+                .add_modifier(Modifier::BOLD),
+        ),
+        BaselineDrift::Moved { inputs, .. } => (
+            format!(
+                "{epoch} — reference data moved ({})  frozen copy still assembled",
+                inputs.join(", ")
+            ),
+            Style::default().fg(theme.muted()),
+        ),
+    };
+    SelectableRow::from_segments(vec![
+        RowSegment::styled("Context ".to_string(), Style::default().fg(theme.dim())),
         RowSegment::styled(text, style),
     ])
 }

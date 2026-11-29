@@ -36,6 +36,7 @@ mod queue;
 pub(crate) mod scroll;
 mod sessions;
 pub(crate) mod tabs;
+mod trust_review;
 
 #[cfg(test)]
 mod test_shims;
@@ -186,6 +187,10 @@ pub(super) async fn dispatch_action<W: std::io::Write>(
         ActionFamily::Navigation => {
             handle_navigation_focus_action(app, runtime, viewed_session_id, action)
         }
+        ActionFamily::TrustReview => {
+            trust_review::handle(app, action);
+            ActionFlow::Handled
+        }
         ActionFamily::Modal => {
             handle_overlay_modal_action(app, runtime, viewed_session_id, action).await
         }
@@ -230,6 +235,10 @@ enum ActionFamily {
     Session,
     Host,
     Navigation,
+    /// The thread-scene workspace-trust review's own keys. Its own family, not
+    /// `Modal`: the review is a scene body, and folding it into the modal family
+    /// is what let a dismissal-shaped verb into a mandatory decision.
+    TrustReview,
     Modal,
     Telemetry,
     Scroll,
@@ -375,6 +384,7 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::FocusedTargetKey(_) => ActionFamily::Navigation,
         input::InputAction::CloseModal
         | input::InputAction::OpenHelp
+        | input::InputAction::HelpSetAll { .. }
         | input::InputAction::ToggleDialogKeys
         | input::InputAction::DialogKeysScroll { .. }
         | input::InputAction::ModalUp
@@ -387,11 +397,6 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::QuestionPrevious
         | input::InputAction::QuestionNext
         | input::InputAction::QuestionCancel
-        | input::InputAction::PreAttachUp
-        | input::InputAction::PreAttachDown
-        | input::InputAction::PreAttachToggle
-        | input::InputAction::PreAttachSubmit
-        | input::InputAction::PreAttachCancel
         | input::InputAction::InputSubmit
         | input::InputAction::InputCancel
         | input::InputAction::QuestionInsertChar(_)
@@ -401,6 +406,12 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::PermissionSubmit
         | input::InputAction::PermissionReject
         | input::InputAction::PermissionBack => ActionFamily::Modal,
+        input::InputAction::TrustReviewUp
+        | input::InputAction::TrustReviewDown
+        | input::InputAction::TrustReviewToggle
+        | input::InputAction::TrustReviewVerbPrev
+        | input::InputAction::TrustReviewVerbNext
+        | input::InputAction::TrustReviewSubmit => ActionFamily::TrustReview,
         input::InputAction::QuotasActivate
         | input::InputAction::RefreshQuotas
         | input::InputAction::QuotasToggleDetail
@@ -1193,6 +1204,16 @@ async fn handle_overlay_modal_action(
                 app.open_dialog(DialogKind::Help);
             }
         }
+        input::InputAction::HelpSetAll { show_all } => {
+            if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
+                let _ = ent.handle_input(
+                    &input::InputAction::HelpSetAll { show_all },
+                    app,
+                    viewed_session_id,
+                );
+                app.surfaces.surfaces.put_active_view(ent);
+            }
+        }
         input::InputAction::ToggleDialogKeys => {
             let open = !app.dialog_keys();
             app.set_dialog_keys(open);
@@ -1231,11 +1252,6 @@ async fn handle_overlay_modal_action(
         | input::InputAction::QuestionPrevious
         | input::InputAction::QuestionNext
         | input::InputAction::QuestionCancel
-        | input::InputAction::PreAttachUp
-        | input::InputAction::PreAttachDown
-        | input::InputAction::PreAttachToggle
-        | input::InputAction::PreAttachSubmit
-        | input::InputAction::PreAttachCancel
         | input::InputAction::InputSubmit
         | input::InputAction::InputCancel
         | input::InputAction::QuestionInsertChar(_)

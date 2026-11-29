@@ -21,11 +21,6 @@
 //!   so the translator can tell the OAuth add-flow (URL shown in the modal)
 //!   from a reconnect (URL shown in the transcript) and avoid duplicating
 //!   the URL into the transcript.
-//! - [`UiRuntime::trust_gate_dismissed`] — per-run latch: the
-//!   server republishes `HarnessState` periodically; without the latch a
-//!   dismissed trust gate would re-open on the next snapshot. The applier
-//!   sets it when the gate is answered; the translator reads it to decide
-//!   whether to republish a quarantined snapshot.
 //! - [`UiRuntime::dirty`] / [`UiRuntime::dirty_notify`] — the redraw
 //!   signal/wakeup pair: translators flip the flag and notify so the loop's
 //!   `select!` wakes immediately; high-frequency stream updates rely on the
@@ -51,8 +46,6 @@ pub struct UiRuntime {
     pub is_responding: Arc<AtomicBool>,
     /// Mirror of `App::awaiting_oauth_add` (loop → translator; see module docs).
     pub awaiting_oauth_add: Arc<AtomicBool>,
-    /// Per-run trust-gate latch (see module docs).
-    pub trust_gate_dismissed: Arc<AtomicBool>,
     /// The session the user is currently viewing (loop → translator;
     /// see module docs).
     pub viewed_session_id: Arc<Mutex<Option<String>>>,
@@ -71,7 +64,6 @@ impl UiRuntime {
             dirty_notify: Arc::new(tokio::sync::Notify::new()),
             is_responding: Arc::new(AtomicBool::new(false)),
             awaiting_oauth_add: Arc::new(AtomicBool::new(false)),
-            trust_gate_dismissed: Arc::new(AtomicBool::new(false)),
             viewed_session_id: Arc::new(Mutex::new(None)),
             mutations: crate::shell::event_loop::mutations::MutationSink::new(tx),
         }

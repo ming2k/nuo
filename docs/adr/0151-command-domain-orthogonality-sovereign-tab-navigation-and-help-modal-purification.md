@@ -5,12 +5,14 @@ status: accepted
 date: 2026-12-23
 scope: presentation/nuo-view, presentation/nuo-ui-primitives, tui/chrome, tui/event-loop, tui/overlays, architecture/taxonomy
 superseded_by: null
+amended_by:
+  - "[ADR-0272](0272-help-is-a-contextual-card-first-progressive-disclosure-two-views-and-the-middle-dot-ban.md) (§2 `[INV-PLANE-02]`: pure read-only modal gains an in-modal Now/All view toggle; §3 `[INV-PLANE-03]`: one canonical chord per action, rendered once per fact)"
 negative_knowledge: true
 ---
 
 # 0151. Command Domain Orthogonality, Sovereign Tab Navigation, and Help Modal Purification
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR-0272](0272-help-is-a-contextual-card-first-progressive-disclosure-two-views-and-the-middle-dot-ban.md)
 - Date: 2026-12-23
 - Deciders: Nuo Architecture Working Group
 - Consulted: Presentation Substrate, TUI Subsystem, Core Protocol

@@ -52,9 +52,9 @@ pub enum Interaction {
     /// The keyboard **owns** this entry (the transcript plane is live and this
     /// entry is its highlighted target). Resolves to the entry marker — the one
     /// cell the row carries in its reserved gutter
-    /// ([`crate::focus_plane::draw_entry_marker`]) — on top of the pane wash that
-    /// says the keyboard is in the transcript at all
-    /// ([`crate::focus_plane::draw_pane_focus`]).
+    /// ([`crate::focus_plane::FramePaint::paint_entry_marker`]) — on top of the focus
+    /// lift that says the keyboard is in the transcript at all
+    /// ([`crate::focus_plane::FramePaint::paint_cue`]).
     Focused,
     /// Both at once: the keyboard owns the entry **and** the pointer is on it.
     ///
@@ -94,7 +94,7 @@ impl Interaction {
 
     /// The transient affordance **hue** for the *hover* question. Keyboard focus
     /// on its own deliberately contributes nothing here: it answers a different
-    /// question and speaks through the pane wash plus the entry marker instead, so
+    /// question and speaks through the frame's focus lift plus the entry marker, so
     /// a focused entry never has to compete with its own pointer cue. A row that is
     /// **both** keeps the pointer's answer, because the pointer being there is
     /// still a live click target.
@@ -111,7 +111,7 @@ impl Interaction {
     ///
     /// The **painting** of the marker is deliberately not a per-row concern: it is
     /// one cell in the pane gutter, drawn once by
-    /// [`crate::focus_plane::draw_entry_marker`] from the entry's registered
+    /// [`crate::focus_plane::FramePaint::paint_entry_marker`] from the entry's registered
     /// header row. Keeping it out of the row renderers is what lets every entry
     /// kind — tool, reasoning, command, compaction card, notice — say the same
     /// thing in the same place without any of them knowing the cue exists, and it

@@ -76,7 +76,7 @@ When a custom `ColorSchemeConfig` or `ThemeFile` omits `running`, `derive_runnin
 ### 6. Invariants
 
 - **`[INV-TUI-COLOR-03]` Palette-Native In-Flight Tone & Chroma Envelope**: Every chromatic theme's `theme.running()` MUST belong to its palette's chroma discipline (no global hardcoded neon constant; built-in and derived tones stay within the palette's saturation envelope and never exceed 0.78 HSL saturation), MUST achieve a WCAG 2.1 contrast ratio of at least `4.5:1` against `app_bg`, `panel()`, and `raised()` on every built-in chromatic theme, and MUST remain perceptually distinct (`color_distance >= 90.0`) from `info`, `brand`, `ok`, `warn`, `err`, and `muted`.
-- **`[INV-TUI-COLOR-04]` Zero Running-Tone Drift**: Every active in-flight indicator across all TUI surfaces (transcript tool steps, subagent peeks, `ActionStatus::Running`, `ActivityStrip`, `TabBar`, `Dashboard` fleet chip and dossier, `SessionsPicker` running badge and loading spinners, `RequestUsageStatus::InFlight` telemetry/usage rows, `McpRow::Connecting`, `PreAttach`, and Appearance Specimen) MUST resolve its hue exclusively through `theme.running()`.
+- **`[INV-TUI-COLOR-04]` Zero Running-Tone Drift**: Every active in-flight indicator across all TUI surfaces (transcript tool steps, subagent peeks, `ActionStatus::Running`, `ActivityStrip`, `TabBar`, `Dashboard` fleet chip and dossier, `SessionsPicker` running badge and loading spinners, `RequestUsageStatus::InFlight` telemetry/usage rows, `McpRow::Connecting`, the workspace-trust review, and Appearance Specimen) MUST resolve its hue exclusively through `theme.running()`.
 
 ---
 

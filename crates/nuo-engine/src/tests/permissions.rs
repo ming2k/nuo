@@ -348,14 +348,34 @@ impl Tool for PathBoundReadTool {
     }
 }
 
-fn cross_workspace_scratch(tag: &str) -> std::path::PathBuf {
-    let base = std::env::current_dir()
-        .unwrap()
-        .join("target/test-scratch/cross-workspace-prompt")
-        .join(format!("{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
-    base
+struct CrossWorkspaceScratch(tempfile::TempDir);
+
+impl std::ops::Deref for CrossWorkspaceScratch {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.path()
+    }
+}
+
+impl AsRef<std::path::Path> for CrossWorkspaceScratch {
+    fn as_ref(&self) -> &std::path::Path {
+        self.0.path()
+    }
+}
+
+fn cross_workspace_scratch(tag: &str) -> CrossWorkspaceScratch {
+    let repo_target = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("manifest has a workspace-root ancestor")
+        .join("target/test-scratch/cross-workspace-prompt");
+    std::fs::create_dir_all(&repo_target).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix(&format!("{tag}-"))
+        .tempdir_in(&repo_target)
+        .unwrap();
+    CrossWorkspaceScratch(dir)
 }
 
 #[tokio::test]
@@ -442,7 +462,7 @@ async fn cross_workspace_prompt_session_admits_without_persisting() {
 }
 
 #[tokio::test]
-async fn cross_workspace_prompt_always_persists_to_dot_nuo_and_reject_refuses() {
+async fn cross_workspace_prompt_always_records_a_grant_without_writing_project_config() {
     let tmp_dirs = tempfile::tempdir().unwrap();
     let _dirs = nuo_host::paths::TestDirsGuard::install(nuo_host::paths::Dirs {
         config_dir: tmp_dirs.path().join("config"),
@@ -473,7 +493,11 @@ async fn cross_workspace_prompt_always_persists_to_dot_nuo_and_reject_refuses() 
     agent.bind_shared_additional_roots(shared_roots.clone());
     let agent = Arc::new(agent);
 
-    // 1. Always -> persists to `<primary>/.nuo/config.toml` and trusts `ExWorkspace`.
+    // 1. Always -> records the grant in the trust plane and admits the root for
+    //    this session. It must **not** rewrite `.nuo/config.toml`
+    //    (`[INV-SEC-10]`): a tool-call handler deciding that a repository file
+    //    should change is the phase inversion RFC-0007 §5.1 forbids, and the
+    //    attestation it used to write described content it had just mutated.
     let call = ToolCall {
         id: "cw-persist".to_string(),
         name: "path_bound_read".to_string(),
@@ -496,11 +520,27 @@ async fn cross_workspace_prompt_always_persists_to_dot_nuo_and_reject_refuses() 
     let output = task.await.unwrap().unwrap().result.unwrap();
     assert!(output.to_text().starts_with("read:"));
 
-    let persisted = nuo_persistence::config::Config::load_project_additional_roots(&primary);
-    assert_eq!(persisted, vec!["../external"]);
+    // The session admits the root, so the tool actually ran…
+    assert!(
+        agent
+            .additional_workspace_roots()
+            .iter()
+            .any(|root| root.ends_with("external")),
+        "the approved root must be admitted for this session"
+    );
+    // …and the durable decision lands in the trust plane…
     assert_eq!(
         agent.workspace_security().ex_workspace,
         nuo_protocol::WorkspaceTrustState::Trusted
+    );
+    // …and no file in the repository was rewritten by a tool-call handler.
+    assert!(
+        !primary.join(".nuo/config.toml").exists(),
+        "the enforcement path must not author project configuration"
+    );
+    assert!(
+        nuo_persistence::config::Config::load_project_additional_roots(&primary).is_empty(),
+        "a durable width is authored by the user, not by the handler"
     );
 
     // 2. Reject -> returns error and does not admit `denied_dir`.
@@ -568,6 +608,112 @@ async fn virtual_prefix_with_parent_traversal_does_not_bypass_workspace_confinem
             "path `{malicious}` must be refused by workspace confinement, got {out:?}"
         );
     }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A tool that declares a file access through `accesses()` and does **not**
+/// override `path_bound()`. Under the old opt-in default this combination got
+/// no path gate at all — the exact hole `[INV-SEC-28]` names.
+struct DeclaredAccessOnlyTool;
+
+#[async_trait]
+impl Tool for DeclaredAccessOnlyTool {
+    fn name(&self) -> &str {
+        "declared_access_only"
+    }
+
+    fn description(&self) -> &str {
+        "declares a file access but no path_bound override"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"]
+        })
+    }
+
+    fn risk_profile(&self) -> nuo_tool::RiskProfile {
+        nuo_tool::RiskProfile::ReadOnly
+    }
+
+    // Deliberately no `path_bound` override: the gate must come from the
+    // declaration below.
+    fn accesses(&self, arguments: &serde_json::Value) -> nuo_tool::ToolAccesses {
+        match arguments.get("path").and_then(|p| p.as_str()) {
+            Some(path) => nuo_tool::ToolAccesses::read_file(path),
+            None => nuo_tool::ToolAccesses::none(),
+        }
+    }
+
+    async fn execute(
+        &self,
+        _ctx: &nuo_tool::ToolContext,
+        args: serde_json::Value,
+    ) -> Result<ToolOutput, nuo_tool::ToolError> {
+        Ok(ToolOutput::Text(format!(
+            "read:{}",
+            args["path"].as_str().unwrap_or_default()
+        )))
+    }
+}
+
+/// `[INV-SEC-28]`: a declared file access is enough to be gated.
+///
+/// The tool below never says `path_bound()`. Before the fix the engine gate read
+/// only that override, so this tool would have reached an outside path with no
+/// prompt and no denial. The assertion is the *denial*, not the shape of the
+/// code: an autonomous posture refuses rather than parking, which is exactly the
+/// fail-closed outcome a missing gate would have skipped.
+#[tokio::test]
+async fn a_declared_access_is_gated_even_without_a_path_bound_override() {
+    assert!(
+        !DeclaredAccessOnlyTool.path_bound(),
+        "the fixture must not override path_bound, or this test proves nothing"
+    );
+
+    let base = cross_workspace_scratch("declared-only");
+    let primary = base.join("primary");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&primary).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let target = outside.join("secret.md");
+    std::fs::write(&target, "no").unwrap();
+
+    let mut agent = Agent::new(
+        Arc::new(TestProvider),
+        vec![Arc::new(DeclaredAccessOnlyTool)],
+        crate::AgentIdentity::default(),
+    );
+    agent.set_permission_scope("developer", Some(primary.clone()));
+    agent.bind_shared_additional_roots(nuo_protocol::SharedAdditionalRoots::empty());
+    // No human reachable: the boundary check must fail closed rather than park.
+    // Without this the call would park on a broker nobody answers, and the test
+    // would time out instead of asserting the refusal.
+    agent.set_unattended(false);
+    agent.set_human_posture(nuo_protocol::human_request::HumanChannelPosture::Autonomous);
+    let agent = Arc::new(agent);
+
+    let call = ToolCall {
+        id: "declared-only".to_string(),
+        name: "declared_access_only".to_string(),
+        arguments: serde_json::json!({ "path": target.to_string_lossy() }).to_string(),
+    };
+    let output = agent
+        .execute_tool_evented(&call, &CancellationToken::new(), &mut |_| {})
+        .await
+        .expect("dispatch should not fail")
+        .result
+        .expect("non-interrupted outcome carries a result");
+
+    let text = output.to_text();
+    assert!(
+        text.contains("outside this session's admitted workspace")
+            || text.contains("admitted workspace roots"),
+        "an undeclared-but-unbound path tool must be refused, got: {text}"
+    );
 
     let _ = std::fs::remove_dir_all(&base);
 }

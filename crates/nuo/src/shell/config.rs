@@ -47,37 +47,14 @@ pub fn save_tui_config(config: &TuiConfig) -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
-/// Discover all candidate theme directories: project-local `.nuo/themes` (and
-/// a plain `themes/`) for the workspace and current directory, then the
-/// unified user directory `$XDG_CONFIG_HOME/nuo/themes`.
-pub fn candidate_theme_dirs(workspace: Option<&Path>) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-
-    // 1. Project-local: `.nuo/themes`, then a plain `themes/` directory.
-    let push_project = |base: &Path, dirs: &mut Vec<PathBuf>| {
-        for rel in [Path::new(".nuo").join("themes"), PathBuf::from("themes")] {
-            let p = base.join(rel);
-            if !dirs.contains(&p) {
-                dirs.push(p);
-            }
-        }
-    };
-    if let Some(ws) = workspace
-        && !ws.as_os_str().is_empty()
-    {
-        push_project(ws, &mut dirs);
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        push_project(&cwd, &mut dirs);
-    }
-
-    // 2. The unified user theme directory: `$XDG_CONFIG_HOME/nuo/themes`.
-    let nuo_themes = nuo_host::paths::get().themes_dir();
-    if !dirs.contains(&nuo_themes) {
-        dirs.push(nuo_themes);
-    }
-
-    dirs
+/// Discover candidate theme directories.
+///
+/// Themes are user-plane presentation preferences loaded exclusively from
+/// `$XDG_CONFIG_HOME/nuo/themes` (parallel to ADR-0254 for user roles). Project
+/// repositories must not silently inject un-attested `.nuo/themes` or `themes/`
+/// files into the user's terminal.
+pub fn candidate_theme_dirs() -> Vec<PathBuf> {
+    vec![nuo_host::paths::get().themes_dir()]
 }
 
 /// Load custom theme files from a single directory.
@@ -124,10 +101,10 @@ pub fn load_theme_files(themes_dir: &Path) -> Vec<ThemeFile> {
     themes
 }
 
-/// Load all custom theme files from all candidate theme directories, deduplicating by id.
-pub fn load_all_theme_files(workspace: Option<&Path>) -> Vec<ThemeFile> {
+/// Load all custom theme files from the user theme directory, deduplicating by id.
+pub fn load_all_theme_files() -> Vec<ThemeFile> {
     let mut all_themes = Vec::new();
-    for dir in candidate_theme_dirs(workspace) {
+    for dir in candidate_theme_dirs() {
         let loaded = load_theme_files(&dir);
         for theme in loaded {
             if !all_themes
@@ -142,56 +119,44 @@ pub fn load_all_theme_files(workspace: Option<&Path>) -> Vec<ThemeFile> {
     all_themes
 }
 
-/// Available color schemes for a workspace: load theme files (IO), then project
-/// them purely via `Theme::available_color_schemes_from`.
-pub fn available_color_schemes(
-    workspace: Option<&Path>,
-) -> Vec<nuo_ui_primitives::theme::ColorSchemePreset> {
-    nuo_ui_primitives::theme::Theme::available_color_schemes_from(&load_all_theme_files(workspace))
+/// Available color schemes: load user theme files (IO), then project purely.
+pub fn available_color_schemes() -> Vec<nuo_ui_primitives::theme::ColorSchemePreset> {
+    nuo_ui_primitives::theme::Theme::available_color_schemes_from(&load_all_theme_files())
 }
 
-/// Canonicalize a persisted scheme id against the workspace's theme files.
-pub fn normalize_color_scheme(name: &str, workspace: Option<&Path>) -> String {
-    nuo_ui_primitives::theme::Theme::normalize_color_scheme_from(
-        name,
-        &load_all_theme_files(workspace),
-    )
+/// Canonicalize a persisted scheme id against the user's theme files.
+pub fn normalize_color_scheme(name: &str) -> String {
+    nuo_ui_primitives::theme::Theme::normalize_color_scheme_from(name, &load_all_theme_files())
 }
 
-/// Index of a scheme id within the workspace's available schemes.
-pub fn color_scheme_index(name: &str, workspace: Option<&Path>) -> usize {
-    nuo_ui_primitives::theme::Theme::color_scheme_index_from(name, &load_all_theme_files(workspace))
+/// Index of a scheme id within the available schemes.
+pub fn color_scheme_index(name: &str) -> usize {
+    nuo_ui_primitives::theme::Theme::color_scheme_index_from(name, &load_all_theme_files())
 }
 
-/// Human label for a scheme id within the workspace's available schemes.
-pub fn color_scheme_label(name: &str, workspace: Option<&Path>) -> String {
-    nuo_ui_primitives::theme::Theme::color_scheme_label_from(name, &load_all_theme_files(workspace))
+/// Human label for a scheme id within the available schemes.
+pub fn color_scheme_label(name: &str) -> String {
+    nuo_ui_primitives::theme::Theme::color_scheme_label_from(name, &load_all_theme_files())
 }
 
-/// Build a renderer theme for a scheme id with workspace theme files.
+/// Build a renderer theme for a scheme id with user theme files.
 pub fn theme_from_color_scheme(
     name: &str,
     custom: &ColorSchemeConfig,
-    workspace: Option<&Path>,
 ) -> nuo_ui_primitives::theme::Theme {
-    nuo_ui_primitives::theme::Theme::from_color_scheme_from(
-        name,
-        custom,
-        &load_all_theme_files(workspace),
-    )
+    nuo_ui_primitives::theme::Theme::from_color_scheme_from(name, custom, &load_all_theme_files())
 }
 
-/// Resolve a theme with adaptive profile fallback and workspace theme files.
+/// Resolve a theme with adaptive profile fallback and user theme files.
 pub fn resolve_theme_with_profile(
     name: &str,
     custom: &ColorSchemeConfig,
-    workspace: Option<&Path>,
     profile: &graticule::TerminalProfile,
 ) -> nuo_ui_primitives::theme::Theme {
     nuo_ui_primitives::theme::Theme::resolve_with_profile(
         name,
         custom,
-        &load_all_theme_files(workspace),
+        &load_all_theme_files(),
         profile,
     )
 }
@@ -424,13 +389,18 @@ caret = "#00ffff"
     }
 
     #[test]
-    fn load_all_theme_files_discovers_workspace_themes_and_deduplicates() {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let ws_dir = temp.path().join("my-project");
-        let ws_themes = ws_dir.join(".nuo").join("themes");
-        std::fs::create_dir_all(&ws_themes).unwrap();
+    fn candidate_theme_dirs_only_reads_user_plane() {
+        let dirs = candidate_theme_dirs();
+        assert_eq!(dirs, vec![nuo_host::paths::get().themes_dir()]);
+    }
 
-        let theme_proj = r##"
+    #[test]
+    fn load_theme_files_parses_custom_toml_from_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let themes_dir = temp.path().join("themes");
+        std::fs::create_dir_all(&themes_dir).unwrap();
+
+        let theme_toml = r##"
 name = "Solarized Dark"
 description = "Precision colors for machines and people"
 [colors]
@@ -443,9 +413,9 @@ success = "#859900"
 warning = "#b58900"
 error = "#dc322f"
 "##;
-        std::fs::write(ws_themes.join("solarized-dark.toml"), theme_proj).unwrap();
+        std::fs::write(themes_dir.join("solarized-dark.toml"), theme_toml).unwrap();
 
-        let loaded = load_all_theme_files(Some(&ws_dir));
+        let loaded = load_theme_files(&themes_dir);
         assert!(
             loaded
                 .iter()

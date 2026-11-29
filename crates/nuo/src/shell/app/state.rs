@@ -51,8 +51,6 @@ pub struct SessionState {
         std::collections::HashMap<String, crate::shell::app::workspaces::UnseenOutcome>,
     /// Sessions whose outbox pause is on.
     pub queue_blocked_sessions: std::collections::HashSet<String>,
-    /// The latest harness workspace-security snapshot (trust-gate state).
-    pub workspace_security: nuo_protocol::WorkspaceSecuritySnapshot,
     /// Rows shown in the threads picker (`/threads` or `nuo attach`).
     pub sessions_overview: Vec<nuo_protocol::ThreadOverview>,
     /// Live monitor snapshot for the thread fleet orchestrator dashboard.
@@ -435,8 +433,6 @@ pub struct SurfacesState {
     /// `/host` Enter on a hosted session: the id to switch to, read by the
     /// caller after the TUI exits to re-attach.
     pub switch_to_target: Option<String>,
-    /// Pending action requested by clicking a row in the Help dialog.
-    pub pending_help_action: Option<crate::shell::overlays::help::HelpActionKind>,
     /// Entries recently run from the command palette (RFC-0005).
     pub(crate) palette_recents: crate::shell::palette::Recents,
     /// Pending "copy the rows this fold hides" request, published by a click on
@@ -459,14 +455,6 @@ pub struct SurfacesState {
     /// session is opened from the picker. Always `None` for the in-session
     /// `/sessions` modal, which just dismisses on Esc/click-out.
     pub startup_overlay: crate::shell::StartupOverlay,
-    /// The PreAttach interstitial state, mounted when the attaching
-    /// workspace's first-contact trust snapshot is `Quarantined`
-    /// `Some` means the chat surface is gated and the
-    /// per-frame render paints a full-screen black interstitial
-    /// instead of chat; the per-frame sync clears it once a
-    /// subsequent `HarnessState` reports `aggregate() == Trusted`.
-    /// Force-mounted by `NUO_FORCE_PRE_ATTACH=1` for acceptance.
-    pub pre_attach: Option<crate::shell::PreAttachState>,
     /// Lowercase provider name → whether a usable API key is configured.
     pub key_status: HashMap<String, bool>,
     /// Live model-picker snapshot (default id + per-model favorite / key-ready
@@ -595,12 +583,6 @@ pub struct ProviderEditorState {
     /// channel settings only (for example OpenAI effort or Anthropic
     /// effort/thinking), not the provider API key or active provider.
     pub editor_model_settings_only: bool,
-    /// When `editor_model_settings_only` is true, whether the edited model is
-    /// **built-in** (served by a built-in provider like `anthropic`). A built-in
-    /// model's per-model reasoning knobs persist to the `[model_reasoning]`
-    /// table via `EditModelReasoning`; a user-defined model's knobs persist to
-    /// its channel via `EditConnectionModel` (ADR-0045).
-    pub editor_target_is_builtin: bool,
     /// Current reasoning-effort selection in the key editor, as a lowercase wire
     /// string. Defaults to `"high"`; cycled with ←/→ over the selected model's
     /// supported levels.

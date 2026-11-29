@@ -2073,13 +2073,13 @@ dependencies = [
  "inventory",
  "jiff",
  "netune",
- "nuo-guardrails",
  "nuo-host",
  "nuo-inference-wire",
  "nuo-model-routing",
  "nuo-persistence",
  "nuo-protocol",
  "nuo-provider",
+ "nuo-security",
  "nuo-tool",
  "nuo-tool-ast",
  "nuo-tool-exec",
@@ -2097,20 +2097,6 @@ dependencies = [
  "uuid",
  "walkdir",
  "yaml_serde",
-]
-
-[[package]]
-name = "nuo-guardrails"
-version = "0.0.106"
-dependencies = [
- "async-trait",
- "nuo-protocol",
- "nuo-tool",
- "regex",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2493,6 +2479,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuo-security"
+version = "0.0.106"
+dependencies = [
+ "async-trait",
+ "nuo-protocol",
+ "nuo-tool",
+ "regex",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "nuo-server"
 version = "0.0.106"
 dependencies = [
@@ -2546,7 +2545,6 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "uuid",
- "yaml_serde",
 ]
 
 [[package]]
@@ -2577,7 +2575,6 @@ dependencies = [
  "nuo",
  "nuo-acp",
  "nuo-engine",
- "nuo-guardrails",
  "nuo-host",
  "nuo-inference-wire",
  "nuo-model-routing",
@@ -2590,6 +2587,7 @@ dependencies = [
  "nuo-provider-google-antigravity",
  "nuo-provider-openai",
  "nuo-provider-qoder",
+ "nuo-security",
  "nuo-server",
  "nuo-test-support",
  "nuo-tool",

@@ -156,18 +156,171 @@ pub const PROJECT_RULE_FILES: &[&str] = &["AGENTS.md", ".cursorrules", ".windsur
 /// Repository-owned scoped instruction directory.
 pub const PROJECT_INSTRUCTIONS_DIR: &str = ".nuo/instructions";
 
-/// Every workspace path whose contents are injected as project instructions.
+/// One admitted source: a [`TrustDomain`] and the project-relative paths it reads.
 ///
-/// This is the attestation surface: the flat rule files plus the scoped
-/// instruction directory. The loader reads the rule files directly and walks
-/// the directory; the digest must cover exactly the same set, or a trusted
-/// workspace could inject un-attested prompt content.
-pub const PROJECT_INSTRUCTION_PATHS: &[&str] = &[
-    "AGENTS.md",
-    ".cursorrules",
-    ".windsurfrules",
-    PROJECT_INSTRUCTIONS_DIR,
+/// The inventory is data rather than a `match` arm so the governance check can
+/// walk it and compare it against what the build actually reads
+/// (`[INV-SEC-18]`). Editing one table entry is the only change that can change
+/// what a domain covers. Every [`TrustDomain`] has exactly one entry (1:1).
+#[derive(Debug, Clone, Copy)]
+pub struct AssetSource {
+    /// Which trust domain this entry belongs to.
+    pub domain: TrustDomain,
+    /// Paths relative to the workspace root. A directory is walked.
+    pub paths: &'static [&'static str],
+    /// The `.nuo/config.toml` table this domain also digests.
+    ///
+    /// A domain that lives partially in a shared config file needs the *table*
+    /// projected into its digest, not the whole file — otherwise editing `[mcp]`
+    /// would invalidate the hooks grant. Keeping the key here means the digest
+    /// pipeline reads one inventory instead of a `match` that can drift.
+    pub projection: Projection,
+}
+
+/// A domain's contribution from the shared project configuration file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Projection {
+    /// The domain is file-tree only.
+    None,
+    /// The domain digests one top-level table of `.nuo/config.toml`.
+    ConfigTable(&'static str),
+    /// The domain lives under the user's XDG directory, not the workspace, so it
+    /// has no project-relative path to declare.
+    UserPlane,
+}
+
+/// The shared project configuration file whose tables [`ASSET_SOURCES`] projects.
+///
+/// It is read, but it is not an asset: each *table* is admitted by its domain's
+/// digest, so the file appears in the inventory as a [`Projection`], not as a
+/// path. Naming it once lets the governance scan recognize the literal instead
+/// of treating it as an unrecorded project path.
+pub const PROJECT_CONFIG_FILE: &str = ".nuo/config.toml";
+
+/// Every project surface the shipped build reads, 1:1 with [`TrustDomain::ALL`].
+///
+/// `nuo-persistence`'s digest projection derives its path sets from this table
+/// instead of keeping four constants of its own; the two used to drift, and a
+/// drift meant trusted content that was never attested.
+pub const ASSET_SOURCES: &[AssetSource] = &[
+    AssetSource {
+        domain: TrustDomain::Instructions,
+        paths: &[
+            "AGENTS.md",
+            ".cursorrules",
+            ".windsurfrules",
+            PROJECT_INSTRUCTIONS_DIR,
+        ],
+        projection: Projection::None,
+    },
+    AssetSource {
+        domain: TrustDomain::Skills,
+        paths: &[".nuo/skills", "skills"],
+        projection: Projection::None,
+    },
+    AssetSource {
+        domain: TrustDomain::Hooks,
+        paths: &[".nuo/hooks"],
+        projection: Projection::ConfigTable("hooks"),
+    },
+    AssetSource {
+        domain: TrustDomain::Mcp,
+        paths: &[".nuo/mcp.json"],
+        projection: Projection::ConfigTable("mcp"),
+    },
+    // The root list is a `[workspace]` table, not a file tree.
+    AssetSource {
+        domain: TrustDomain::ExWorkspace,
+        paths: &[],
+        projection: Projection::ConfigTable("workspace"),
+    },
+    // User-plane assets live under the XDG config dir, not the workspace.
+    AssetSource {
+        domain: TrustDomain::UserAssets,
+        paths: &[],
+        projection: Projection::UserPlane,
+    },
 ];
+
+/// A project path or namespace the build deliberately does **not** read, with
+/// the reason.
+///
+/// Without this table, a doc comment describing a loader that does not exist is
+/// indistinguishable from documentation. With it, the claim is checkable: a
+/// comment that names a reader the census cannot find is a defect (D10).
+#[derive(Debug, Clone, Copy)]
+pub struct ExcludedSource {
+    /// The project-relative path that is not read.
+    pub path: &'static str,
+    /// Why it is not read, and what would end the exclusion.
+    pub reason: &'static str,
+}
+
+/// Project surfaces that are deliberately not admitted.
+pub const EXCLUDED_SOURCES: &[ExcludedSource] = &[
+    ExcludedSource {
+        path: ".nuo/commands",
+        reason: "no loader ships; the markdown-template claims in slash_handler.rs, \
+                 thread_driver/driver/mod.rs, project.rs, bootstrap.rs and paths.rs were false \
+                 (D10). A domain and its loader land in the same change that justifies both",
+    },
+    ExcludedSource {
+        path: ".nuo/roles",
+        reason: "roles come from `~/.config/nuo/roles.toml`, not the project (ADR-0254)",
+    },
+    ExcludedSource {
+        path: ".nuo/themes",
+        reason: "themes come from `$XDG_CONFIG_HOME/nuo/themes`, not the project \
+                 (user presentation preference, parallel to ADR-0254 for roles)",
+    },
+    ExcludedSource {
+        path: ".nuo/agents",
+        reason: "no reader in this build; subagents are declared per call, not per project",
+    },
+    ExcludedSource {
+        path: ".nuo/virtual",
+        reason: "in-memory spool namespace, not on-disk project content",
+    },
+    ExcludedSource {
+        path: ".nuo/sessions",
+        reason: "session transcripts are durable state this build writes, not admitted content",
+    },
+    ExcludedSource {
+        path: ".nuo/session.json",
+        reason: "legacy single-session file: written by older builds, never read as an asset",
+    },
+];
+
+/// The paths one [`TrustDomain`] covers, from the asset inventory.
+///
+/// This is the projection `nuo-persistence` digests. A domain with no paths and
+/// no config projection has nothing to attest, which is why the function returns
+/// an empty set for `UserAssets` and `ExWorkspace` rather than inventing one.
+#[must_use]
+pub fn domain_paths(domain: TrustDomain) -> Vec<&'static str> {
+    ASSET_SOURCES
+        .iter()
+        .filter(|source| source.domain == domain)
+        .flat_map(|source| source.paths.iter().copied())
+        .collect()
+}
+
+/// The `.nuo/config.toml` table one [`TrustDomain`] digests, if any.
+///
+/// `None` means "this domain is not represented in the shared config file", not
+/// "not yet implemented": a domain that gains a table adds it to its
+/// [`AssetSource`] entry, which is the only change that can make the digest see
+/// it.
+#[must_use]
+pub fn config_projection_key(domain: TrustDomain) -> Option<&'static str> {
+    ASSET_SOURCES
+        .iter()
+        .filter(|source| source.domain == domain)
+        .find_map(|source| match source.projection {
+            Projection::ConfigTable(key) => Some(key),
+            Projection::None | Projection::UserPlane => None,
+        })
+}
 
 /// First-class security state attached to every harness snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,42 +396,41 @@ impl WorkspaceSecuritySnapshot {
     }
 
     /// Aggregate state for display only. It never participates in admission.
+    ///
+    /// Reads as one sentence: *if anything needs review, say which; otherwise if
+    /// anything was refused, say so; otherwise everything present was trusted.*
+    /// The first version of this function was four branches with a nested
+    /// `all()` inside an `all()` arm — correct, and impossible to check by
+    /// reading. This is the same total function in the order of escalation.
     pub fn aggregate(&self) -> WorkspaceTrustState {
-        let states = [
+        let present: Vec<WorkspaceTrustState> = [
             self.mcp,
             self.skills,
             self.hooks,
             self.instructions,
             self.ex_workspace,
             self.user_assets,
-        ];
-        let present = states
-            .into_iter()
-            .filter(|state| *state != WorkspaceTrustState::Absent)
-            .collect::<Vec<_>>();
+        ]
+        .into_iter()
+        .filter(|state| *state != WorkspaceTrustState::Absent)
+        .collect();
+
         if present.is_empty() {
-            WorkspaceTrustState::Absent
-        } else if present.contains(&WorkspaceTrustState::Changed) {
-            WorkspaceTrustState::Changed
-        } else if present.contains(&WorkspaceTrustState::Expired) {
-            WorkspaceTrustState::Expired
-        } else if present.iter().all(|state| {
-            matches!(
-                *state,
-                WorkspaceTrustState::Trusted | WorkspaceTrustState::Denied
-            )
-        }) {
-            if present
-                .iter()
-                .all(|state| *state == WorkspaceTrustState::Trusted)
-            {
-                WorkspaceTrustState::Trusted
-            } else {
-                WorkspaceTrustState::Denied
-            }
-        } else {
-            WorkspaceTrustState::Quarantined
+            return WorkspaceTrustState::Absent;
         }
+        if present.contains(&WorkspaceTrustState::Changed) {
+            return WorkspaceTrustState::Changed;
+        }
+        if present.contains(&WorkspaceTrustState::Expired) {
+            return WorkspaceTrustState::Expired;
+        }
+        if present.contains(&WorkspaceTrustState::Quarantined) {
+            return WorkspaceTrustState::Quarantined;
+        }
+        if present.contains(&WorkspaceTrustState::Denied) {
+            return WorkspaceTrustState::Denied;
+        }
+        WorkspaceTrustState::Trusted
     }
 }
 
@@ -343,144 +495,69 @@ impl AssetSpec {
     }
 }
 
-/// Canonical locator identifying an external capability unit.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AssetLocator {
-    /// User-level MCP server declared in global config.toml.
-    UserMcp { name: String },
-    /// User-level custom skill in ~/.config/nuo/skills or global paths.
-    UserSkill { name: String },
-    /// User-level lifecycle hook in global configuration.
-    UserHook { event: String },
-    /// Role-scoped MCP server declared in role bundle.
-    RoleMcp { role: String, name: String },
-    /// Role-scoped custom skill.
-    RoleSkill { role: String, name: String },
-    /// Workspace-scoped MCP server declared in workspace configuration.
-    WorkspaceMcp {
-        workspace_root: String,
-        name: String,
-    },
-    /// Project-level custom skill.
-    WorkspaceSkill {
-        workspace_root: String,
-        name: String,
-    },
-    /// Project-level lifecycle hook.
-    WorkspaceHook {
-        workspace_root: String,
-        event: String,
-    },
-    /// Project instructions and rules (`AGENTS.md`, `.nuo/instructions/`).
-    WorkspaceInstructions { workspace_root: String },
-    /// Project-declared external workspace roots.
-    WorkspaceExRoots { workspace_root: String },
-    /// Standalone external script or executable referenced by absolute path.
-    ExternalPath { path: String },
-}
-
-impl AssetLocator {
-    /// Deterministic string key for persistence lookup.
-    pub fn to_key_string(&self) -> String {
-        match self {
-            Self::UserMcp { name } => format!("user:mcp:{name}"),
-            Self::UserSkill { name } => format!("user:skill:{name}"),
-            Self::UserHook { event } => format!("user:hook:{event}"),
-            Self::RoleMcp { role, name } => format!("role:{role}:mcp:{name}"),
-            Self::RoleSkill { role, name } => format!("role:{role}:skill:{name}"),
-            Self::WorkspaceMcp {
-                workspace_root,
-                name,
-            } => {
-                format!("ws:{}:mcp:{name}", canonical_root_prefix(workspace_root))
-            }
-            Self::WorkspaceSkill {
-                workspace_root,
-                name,
-            } => {
-                format!("ws:{}:skill:{name}", canonical_root_prefix(workspace_root))
-            }
-            Self::WorkspaceHook {
-                workspace_root,
-                event,
-            } => {
-                format!("ws:{}:hook:{event}", canonical_root_prefix(workspace_root))
-            }
-            Self::WorkspaceInstructions { workspace_root } => {
-                format!("ws:{}:instructions", canonical_root_prefix(workspace_root))
-            }
-            Self::WorkspaceExRoots { workspace_root } => {
-                format!("ws:{}:ex_roots", canonical_root_prefix(workspace_root))
-            }
-            Self::ExternalPath { path } => format!("ext:{path}"),
-        }
-    }
-
-    /// User-friendly label for UI presentation.
-    pub fn label(&self) -> String {
-        match self {
-            Self::UserMcp { name } => format!("User MCP: {name}"),
-            Self::UserSkill { name } => format!("User Skill: {name}"),
-            Self::UserHook { event } => format!("User Hook: {event}"),
-            Self::RoleMcp { role, name } => format!("Role ({role}) MCP: {name}"),
-            Self::RoleSkill { role, name } => format!("Role ({role}) Skill: {name}"),
-            Self::WorkspaceMcp { name, .. } => format!("Project MCP: {name}"),
-            Self::WorkspaceSkill { name, .. } => format!("Project Skill: {name}"),
-            Self::WorkspaceHook { event, .. } => format!("Project Hook: {event}"),
-            Self::WorkspaceInstructions { .. } => "Project Instructions".to_string(),
-            Self::WorkspaceExRoots { .. } => "External Workspace Roots".to_string(),
-            Self::ExternalPath { path } => format!("External Executable: {path}"),
-        }
-    }
-}
-
-fn canonical_root_prefix(root: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(root.as_bytes());
-    let hex = format!("{:x}", hasher.finalize());
-    hex[..16].to_string()
-}
-
-/// Attestation status for an asset in the universal ledger.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Which kind of user-authored external asset a decision is about.
+///
+/// One axis per asset family, and the axis is **data** rather than a variant of
+/// a locator enum, so the durable key stays `<axis>:<name>` and the table does
+/// not need a column per kind. `UserMcp`/`UserSkill`/`UserHook` used to be three
+/// `AssetLocator` variants for exactly this distinction; the distinction is real
+/// and the three-variant encoding was not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AttestationStatus {
-    /// Asset is quarantined and blocked from physical execution until user attestation.
-    #[default]
-    Quarantined,
-    /// Exact asset fingerprint has been attested and trusted by the user.
-    Trusted,
-    /// Asset is temporarily allowed for the active session lifetime only.
-    SessionEphemeral,
-    /// Asset was explicitly rejected / denied by human review.
-    /// Silently quarantined; does not re-trigger trust gate unless content hash changes.
-    Denied,
-    /// Asset content has changed compared to previously trusted or denied fingerprint.
-    Changed,
-    /// Asset lease has expired (> 30 days) and requires re-attestation.
-    Expired,
+pub enum UserAssetAxis {
+    /// A user-level Model Context Protocol server declared in the global config.
+    Mcp,
+    /// A user-level custom skill.
+    Skill,
+    /// A user-level lifecycle hook.
+    Hook,
 }
 
-impl AttestationStatus {
-    pub fn is_trusted(self) -> bool {
-        matches!(self, Self::Trusted | Self::SessionEphemeral)
-    }
-
-    pub fn is_denied(self) -> bool {
-        matches!(self, Self::Denied)
-    }
-
+impl UserAssetAxis {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Quarantined => "quarantined",
-            Self::Trusted => "trusted",
-            Self::SessionEphemeral => "session_ephemeral",
-            Self::Denied => "denied",
-            Self::Changed => "changed",
-            Self::Expired => "expired",
+            Self::Mcp => "mcp",
+            Self::Skill => "skill",
+            Self::Hook => "hook",
         }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mcp => "User MCP server",
+            Self::Skill => "User skill",
+            Self::Hook => "User hook",
+        }
+    }
+}
+
+/// One user-authored external asset awaiting (or holding) a decision.
+///
+/// The pair is the durable identity; the `AssetSpec` fingerprint is the content
+/// the decision was made against, so a changed command line or endpoint turns a
+/// grant into `Changed` exactly as a changed file turns a project grant into
+/// `Changed`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct UserAsset {
+    pub axis: UserAssetAxis,
+    pub name: String,
+}
+
+impl UserAsset {
+    pub fn new(axis: UserAssetAxis, name: impl Into<String>) -> Self {
+        Self {
+            axis,
+            name: name.into(),
+        }
+    }
+
+    /// The `domain` column this asset occupies in the one ledger.
+    pub fn domain(&self) -> String {
+        format!("{}:{}", self.axis.as_str(), self.name)
+    }
+
+    pub fn label(&self) -> String {
+        format!("{}: {}", self.axis.label(), self.name)
     }
 }
 
@@ -577,6 +654,79 @@ mod tests {
                 settled.as_str()
             );
             assert!(snap.domains_needing_review().is_empty());
+        }
+    }
+
+    #[test]
+    fn every_trust_domain_has_exactly_one_inventory_entry() {
+        assert_eq!(ASSET_SOURCES.len(), TrustDomain::ALL.len());
+        for domain in TrustDomain::ALL {
+            let count = ASSET_SOURCES
+                .iter()
+                .filter(|source| source.domain == domain)
+                .count();
+            assert_eq!(
+                count,
+                1,
+                "TrustDomain::{} must have exactly one ASSET_SOURCES entry; a variant with no \
+                 entry is a classifier with a dead member (ADR-0232)",
+                domain.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn every_excluded_source_states_a_reason() {
+        for excluded in EXCLUDED_SOURCES {
+            assert!(
+                !excluded.reason.trim().is_empty(),
+                "{} is excluded with no reason, which is indistinguishable from forgotten",
+                excluded.path
+            );
+        }
+    }
+
+    #[test]
+    fn the_instructions_domain_covers_the_loaded_rule_surface() {
+        // The loader reads the flat rule files and walks the instruction dir;
+        // the digest must cover exactly that set, or a trusted workspace could
+        // inject un-attested prompt content.
+        let paths = domain_paths(TrustDomain::Instructions);
+        let mut expected: Vec<&str> = PROJECT_RULE_FILES.to_vec();
+        expected.push(PROJECT_INSTRUCTIONS_DIR);
+        assert_eq!(
+            paths, expected,
+            "the attested instruction surface must be exactly what the loader reads"
+        );
+    }
+
+    #[test]
+    fn config_projections_come_from_the_inventory_not_a_second_match() {
+        assert_eq!(config_projection_key(TrustDomain::Mcp), Some("mcp"));
+        assert_eq!(config_projection_key(TrustDomain::Hooks), Some("hooks"));
+        assert_eq!(
+            config_projection_key(TrustDomain::ExWorkspace),
+            Some("workspace")
+        );
+        assert_eq!(config_projection_key(TrustDomain::Skills), None);
+        assert_eq!(config_projection_key(TrustDomain::Instructions), None);
+        for source in ASSET_SOURCES {
+            if let Projection::ConfigTable(key) = source.projection {
+                assert!(
+                    !key.is_empty(),
+                    "TrustDomain::{} names an empty config table",
+                    source.domain.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn domains_without_paths_are_config_projections_not_forgotten_entries() {
+        // A domain entry with no paths is honest only when its content is a
+        // config table rather than a file tree.
+        for domain in [TrustDomain::ExWorkspace, TrustDomain::UserAssets] {
+            assert!(domain_paths(domain).is_empty());
         }
     }
 }

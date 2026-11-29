@@ -23,7 +23,7 @@ negative_knowledge: true
 The daily-driver model switcher dialog (`/models`, `Ctrl+M`) flattens every ready provider connection and its served models into a unified, sectioned list (`Favorites` → `Recent` → `All models`). Each rendered model row exposes three distinct visual and semantic columns:
 1. **Model Name**: The human-readable display label (or wire ID fallback when no distinct marketing name exists);
 2. **Model Wire ID**: The literal technical identity sent over the wire;
-3. **Connection Name**: The configured provider instance label (`· <provider_label>`).
+3. **Connection Name**: The configured provider instance label, drawn as a peer suffix (`JOIN_ENUMERATE_COLS` whitespace before `<provider_label>`).
 
 In multi-provider environments, identical or overlapping model IDs frequently exist across different connections (e.g., `gpt-4o` served simultaneously by `OpenAI Official` and `Azure (Corporate)`, or `deepseek-chat` served by `DeepSeek Official`, `OpenRouter`, and `SiliconFlow`).
 

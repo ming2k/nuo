@@ -1,5 +1,5 @@
 //! User interaction interstitials: question sheets, input injection, and permission gates.
-use super::modals::{apply_pre_attach_decision, handle_permission_submit, question_effects};
+use super::modals::{handle_permission_submit, question_effects};
 use crate::shell::App;
 use crate::shell::event_loop::runtime::UiRuntime;
 use crate::shell::input::InputAction;
@@ -104,33 +104,6 @@ pub(super) async fn handle_question_action(
                 // Cancel discards the model immediately; the Closed
                 // effect drives the (empty-answers) reply + drain.
                 question_effects::apply(&effects, app, runtime).await;
-            }
-        }
-        InputAction::PreAttachUp => {
-            if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-                let _ = pa.apply(crate::shell::question_model::QuestionAction::Up);
-            }
-        }
-        InputAction::PreAttachDown => {
-            if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-                let _ = pa.apply(crate::shell::question_model::QuestionAction::Down);
-            }
-        }
-        InputAction::PreAttachToggle => {
-            if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-                let _ = pa.apply(crate::shell::question_model::QuestionAction::Toggle);
-            }
-        }
-        InputAction::PreAttachSubmit => {
-            if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-                let decision = pa.apply(crate::shell::question_model::QuestionAction::Submit);
-                apply_pre_attach_decision(decision, app, runtime).await;
-            }
-        }
-        InputAction::PreAttachCancel => {
-            if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-                let decision = pa.apply(crate::shell::question_model::QuestionAction::Cancel);
-                apply_pre_attach_decision(decision, app, runtime).await;
             }
         }
         InputAction::InputSubmit => {

@@ -436,11 +436,18 @@ define_builtin_commands! {
     },
     Context = "/context" : {
         summary: "Show the measured context plan: every block, its cost, and prefix drift",
-        usage: ["/context", "/context --json"],
-        examples: [("/context", "Show the context plan table"), ("/context --json", "Emit the plan as JSON")],
-        intent_keywords: ["context", "prompt", "blocks", "tokens", "drift", "cache", "prefix", "instructions"],
+        usage: ["/context", "/context --json", "/context rebase"],
+        examples: [
+            ("/context", "Show the context plan table"),
+            ("/context --json", "Emit the plan as JSON"),
+            ("/context rebase", "Adopt the current workspace files as the thread's next frozen context epoch"),
+        ],
+        intent_keywords: ["context", "prompt", "blocks", "tokens", "drift", "cache", "prefix", "instructions", "baseline", "rebase"],
         effect: { bare: Reading, verb: Reading },
         category: Session,
+        subcommands: [
+            ("rebase", "Adopt the current workspace files as the thread's next frozen context epoch", Mutation),
+        ],
     },
     Trace = "/trace" : {
         summary: "Inspect session execution trace and latency waterfall",

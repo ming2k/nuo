@@ -7,7 +7,7 @@ use super::*;
 use crate::shell::client::ClientOutbound;
 use crate::shell::surfaces::ClientTab;
 
-/// All five trigger families that reach "create a thread" (ADR-0252 §1).
+/// All four trigger families that reach "create a thread" (ADR-0252 §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trigger {
     /// `actions::tabs::handle_add_tab` — the TabBar's `+` (ADR-0235).
@@ -16,27 +16,18 @@ enum Trigger {
     AltT,
     /// `actions::palette::execute_command_by_id(..., CommandId::NewTab)`.
     Palette,
-    /// `actions::mouse::execute_help_action(..., HelpActionKind::NewTab)`.
-    HelpPortal,
     /// `handle_send_slash("/new")` — the composer.
     Composer,
 }
 
 impl Trigger {
-    const ALL: [Self; 5] = [
-        Self::TabBar,
-        Self::AltT,
-        Self::Palette,
-        Self::HelpPortal,
-        Self::Composer,
-    ];
+    const ALL: [Self; 4] = [Self::TabBar, Self::AltT, Self::Palette, Self::Composer];
 
     fn label(self) -> &'static str {
         match self {
             Self::TabBar => "TabBar +",
             Self::AltT => "Alt-t",
             Self::Palette => "Palette NewTab",
-            Self::HelpPortal => "HelpPortal NewTab",
             Self::Composer => "composer /new",
         }
     }
@@ -137,15 +128,6 @@ async fn drive(app: &mut App, trigger: Trigger, session_id: &str) -> Outcome {
                 app,
                 &ctx,
                 crate::shell::keymap::CommandId::NewTab,
-            )
-            .await;
-        }
-        Trigger::HelpPortal => {
-            crate::shell::event_loop::actions::mouse::execute_help_action(
-                app,
-                &runtime,
-                crate::shell::overlays::help::HelpActionKind::NewTab,
-                session_id,
             )
             .await;
         }

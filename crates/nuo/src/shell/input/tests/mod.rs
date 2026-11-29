@@ -527,10 +527,15 @@ fn multiline_arrow(seed: &str, cursor: usize, code: KeyCode) -> (InputAction, us
     (action, cur)
 }
 
+/// The review's own keys, and the deliberate absence of a dismissal key.
+///
+/// The defect this pins: every key the old surface did not name fell through a
+/// `_ => Cancel` arm and *durably denied every offered asset*. A review whose
+/// unbound keys are answers is a review a user can answer by accident.
 #[test]
-fn pre_attach_keys_including_space_toggle() {
+fn trust_review_owns_its_keys_and_swallows_everything_else() {
     let dispatch = Dispatch {
-        pre_attach: true,
+        trust_review: true,
         ..Default::default()
     };
     let mut input = String::new();
@@ -550,11 +555,40 @@ fn pre_attach_keys_including_space_toggle() {
         )
     };
 
-    assert_eq!(route(KeyCode::Up), InputAction::PreAttachUp);
-    assert_eq!(route(KeyCode::Down), InputAction::PreAttachDown);
-    assert_eq!(route(KeyCode::Char(' ')), InputAction::PreAttachToggle);
-    assert_eq!(route(KeyCode::Enter), InputAction::PreAttachSubmit);
-    assert_eq!(route(KeyCode::Esc), InputAction::PreAttachCancel);
+    assert_eq!(route(KeyCode::Up), InputAction::TrustReviewUp);
+    assert_eq!(route(KeyCode::Down), InputAction::TrustReviewDown);
+    assert_eq!(route(KeyCode::Char(' ')), InputAction::TrustReviewToggle);
+    assert_eq!(route(KeyCode::Left), InputAction::TrustReviewVerbPrev);
+    assert_eq!(route(KeyCode::Right), InputAction::TrustReviewVerbNext);
+    assert_eq!(route(KeyCode::Tab), InputAction::TrustReviewVerbNext);
+    assert_eq!(route(KeyCode::BackTab), InputAction::TrustReviewVerbPrev);
+    assert_eq!(route(KeyCode::Enter), InputAction::TrustReviewSubmit);
+
+    // Help stays sovereign: it renders above the review and cannot answer it.
+    assert_eq!(
+        route(KeyCode::F(1)),
+        InputAction::OpenHelp,
+        "a user may read the key reference while a decision pends"
+    );
+
+    // No exit that is not an answer: `Esc` and every unbound key are inert.
+    for code in [
+        KeyCode::Esc,
+        KeyCode::Char('q'),
+        KeyCode::Char('j'),
+        KeyCode::Char('y'),
+        KeyCode::Backspace,
+        KeyCode::Delete,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+    ] {
+        assert_eq!(
+            route(code),
+            InputAction::None,
+            "{code:?} must not answer the review"
+        );
+    }
 }
 
 mod editing;

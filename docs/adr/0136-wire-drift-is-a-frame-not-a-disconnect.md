@@ -147,6 +147,14 @@ An in-window protocol number can always be outrun by an in-window wire change, s
 
 - **`[INV-WIRE-10]` The Census Gates the Protocol Number** — a wire-surface change and a protocol-number change ship together; a census that disagrees with the checked-in number fails `test_inv_wire_census_matches_protocol_version`.
 
+  **Amended by [ADR-0275](0275-a-transited-enum-is-a-wire-type-and-the-notice-vocabulary-enters-the-census.md)**:
+  membership is *transit*, not a hand-kept list. A type reachable inside a wire
+  frame — the notice vocabulary carried by `RoundEvent::Notice` was the case that
+  proved it — is a census member (`[INV-WIRE-11]`). Between them,
+  `ImageInputWithheld` and `PayloadRelief` had been added without moving the
+  number, because the census saw the word `Notice` and nothing about what a
+  `Notice` is.
+
 `crates/nuo/src/dev/wire_census.rs` recomputes the surface of `Wire`, `AgentRequest`, `AgentResponse`, and `RoundEvent` from source and compares it against the checked-in `wire-census.txt`, which records the protocol number it was taken at:
 
 | Observed | Verdict |

@@ -251,7 +251,7 @@ fn scope_label(filter: &ThreadFilter) -> String {
         None => "all workspaces".to_string(),
         Some(path) => path.display().to_string(),
     };
-    format!("role {role} · workspace {workspace}")
+    format!("role {role}  workspace {workspace}")
 }
 
 fn print_purge_preview(rows: &[MonitoredThread], filter: &ThreadFilter) {

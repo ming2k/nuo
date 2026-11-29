@@ -55,6 +55,13 @@ pub struct SubagentTool {
     /// narrow this through the subagent's operation scope, never widen it.
     parent_workspace_security:
         std::sync::Mutex<Option<Arc<std::sync::Mutex<nuo_protocol::WorkspaceSecuritySnapshot>>>>,
+    /// The parent thread's frozen project context (ADR-0273). Shared by handle, so
+    /// a child assembles the same rules and reference data as the thread it
+    /// reports into — and a `/context rebase` reaches it live
+    /// (`[INV-CTXEPOCH-08]`).
+    parent_context_baseline: std::sync::Mutex<
+        Option<Arc<std::sync::Mutex<Option<nuo_protocol::ThreadContextBaseline>>>>,
+    >,
     /// The parent's human-channel accountant, inherited by every
     /// spawned subagent so a child's posture tracks the session's live OR over
     /// attached clients (an interactive session's subagent can ask the user;
@@ -196,6 +203,7 @@ impl SubagentTool {
             parent_response_language: std::sync::Mutex::new(None),
             parent_project_rules: std::sync::Mutex::new(None),
             parent_workspace_security: std::sync::Mutex::new(None),
+            parent_context_baseline: std::sync::Mutex::new(None),
             parent_human_channel: std::sync::Mutex::new(None),
             registry: Arc::new(SubagentRegistry::default()),
             accounting: std::sync::Mutex::new(None),
@@ -234,6 +242,7 @@ impl SubagentTool {
             parent_response_language: std::sync::Mutex::new(None),
             parent_project_rules: std::sync::Mutex::new(None),
             parent_workspace_security: std::sync::Mutex::new(None),
+            parent_context_baseline: std::sync::Mutex::new(None),
             parent_human_channel: std::sync::Mutex::new(None),
             registry,
             accounting: std::sync::Mutex::new(None),
@@ -419,6 +428,17 @@ impl SubagentTool {
     ) {
         *self
             .parent_workspace_security
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(handle);
+    }
+
+    /// Share the parent thread's frozen context cell with every child (ADR-0273).
+    pub fn bind_context_baseline(
+        &self,
+        handle: Arc<std::sync::Mutex<Option<nuo_protocol::ThreadContextBaseline>>>,
+    ) {
+        *self
+            .parent_context_baseline
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(handle);
     }

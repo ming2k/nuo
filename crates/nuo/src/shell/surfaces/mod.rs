@@ -158,7 +158,9 @@ impl DialogKind {
     /// dialogs are retained per session; everything else is retained globally.
     pub fn retention_policy(self) -> RetentionPolicy {
         match self {
-            DialogKind::Palette | DialogKind::PortShare => RetentionPolicy::Ephemeral,
+            DialogKind::Palette | DialogKind::PortShare | DialogKind::Help => {
+                RetentionPolicy::Ephemeral
+            }
             _ => match self.scope() {
                 DialogScope::Session => RetentionPolicy::SessionScoped,
                 _ => RetentionPolicy::Retained,

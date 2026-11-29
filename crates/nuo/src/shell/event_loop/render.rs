@@ -52,8 +52,8 @@ fn compose_frame(
 ) {
     ui.begin(f.area());
     // The TabBar's hover reveal is a *draw-reported* live state; clear it at the
-    // start of every frame so an early-returning surface (the PreAttach gate, the
-    // startup picker) cannot inherit a heartbeat from the frame before it
+    // start of every frame so an early-returning surface (the startup picker)
+    // cannot inherit a heartbeat from the frame before it
     // (ADR-0235 `[INV-TAB-15]`).
     app.surfaces.tab_reveal_active = false;
     app.surfaces.tab_shimmer_active = false;
@@ -73,18 +73,19 @@ fn compose_frame(
         return;
     }
 
-    let is_fullscreen_scene = matches!(
-        app.current_scene(),
-        SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog | SceneKind::Diff
-    );
-    if is_fullscreen_scene {
-        // Fullscreen scenes own the entire terminal directly — never paint the
-        // project landing or thread transcript pass underneath them, and never
+    if !app.current_scene().is_chat_pane() {
+        // A non-chat scene owns the entire terminal directly — never paint the
+        // project landing or thread transcript pass underneath it, and never
         // mutate thread layout measurements (`content_lines` / `max_scroll`).
+        // The predicate is the scene's own capability, not a literal set here:
+        // a scene that is not the chat pane *is* its own whole viewport.
         let mut surface = draw_scene(app, f, viewed_session_id, ui, &mut layout_map);
         if let Some(overlay) = app.surfaces.surfaces.active_overlay() {
             ui.mount(UiKey::Backdrop, f.area());
-            render::recess_backdrop(f, Recess::Dim, &app.surfaces.theme);
+            // A fullscreen scene owns the whole terminal directly, so its overlay
+            // floats on the scene's own page — never on a thread frame's lifted one.
+            let scene_theme = app.surfaces.theme;
+            render::recess_backdrop(f, Recess::Dim, &scene_theme);
             surface = SurfaceDraw {
                 modal_rect: draw_active_overlay(
                     app,
@@ -95,21 +96,35 @@ fn compose_frame(
                     overlay,
                     None,
                     0,
+                    &scene_theme,
                 ),
                 dashboard_list_body_height: None,
             };
         }
-        draw_provider_delete_confirm(app, f, ui);
-        draw_toasts(app, f);
+        draw_provider_delete_confirm(app, f, ui, &app.surfaces.theme);
+        draw_toasts(app, f, &app.surfaces.theme);
         finish_frame(app, ui, &mut layout_map, surface);
         return;
     }
 
     let stage = draw_stage_surface(app, f, viewed_session_id, ui, &mut layout_map);
     let slot = ComposerSlot {
+        paint: stage.paint,
         input_rect: stage.input_rect,
         hint_rect: stage.hint_rect,
     };
+
+    if app.trust_review_open() {
+        // The review owns the body **and** the bottom slot: there is no composer
+        // behind it to fall through to, so the composer, its hint bar, the
+        // interaction sheets, and the completion menu are all absent rather than
+        // mounted at a zero-height rect. A draft field behind a security decision
+        // is a surface the keyboard could reach — which is exactly what this
+        // surface exists to prevent.
+        persist_transcript_layout(app, ui, &stage);
+        draw_recess_and_overlays(app, f, viewed_session_id, ui, &mut layout_map, &stage);
+        return;
+    }
 
     draw_model_bar_surface(app, f, viewed_session_id, ui, slot);
     draw_composer_surface(app, f, viewed_session_id, ui, &mut layout_map, slot);
@@ -117,17 +132,35 @@ fn compose_frame(
     draw_interaction_sheets(app, f, ui, slot);
     draw_completion_popup(app, f, ui, &mut layout_map, slot);
 
-    let surface = draw_recessed_surface(app, f, viewed_session_id, ui, &mut layout_map, &stage);
+    draw_recess_and_overlays(app, f, viewed_session_id, ui, &mut layout_map, &stage);
+}
 
-    draw_provider_delete_confirm(app, f, ui);
-    draw_toasts(app, f);
-    finish_frame(app, ui, &mut layout_map, surface);
+/// Paint the recess pass, the active overlay (if any), the provider-delete
+/// confirm, and the toasts — the frame tail shared by every thread-scene body.
+fn draw_recess_and_overlays(
+    app: &mut App,
+    f: &mut graticule::Frame<'_>,
+    viewed_session_id: &str,
+    ui: &mut crate::shell::ui::ComponentTree,
+    layout_map: &mut LayoutMap,
+    stage: &render::StageRender,
+) {
+    let surface = draw_recessed_surface(app, f, viewed_session_id, ui, layout_map, stage);
+    // The confirm sheet and the toasts are the last things on the frame, so they
+    // float on its page — not the palette's base page (ADR-0145, amended).
+    draw_provider_delete_confirm(app, f, ui, stage.paint.theme());
+    draw_toasts(app, f, stage.paint.theme());
+    finish_frame(app, ui, layout_map, surface);
 }
 
 /// The composer/hint slot resolved by the transcript pass and shared by every
 /// bottom-anchored surface drawn after it.
 #[derive(Clone, Copy)]
 struct ComposerSlot {
+    /// The frame's paint contract, resolved once by the stage. Every surface
+    /// drawn into the footer slot sits on the same page as the frame around it, so
+    /// it must paint through this theme (ADR-0145, amended).
+    paint: render::FramePaint,
     input_rect: graticule::Rect,
     hint_rect: graticule::Rect,
 }
@@ -138,32 +171,21 @@ struct SurfaceDraw {
     dashboard_list_body_height: Option<u16>,
 }
 
-/// Startup guards. The PreAttach interstitial and the isolated `nuo attach`
-/// sessions picker both own the whole frame and suppress chat chrome.
-/// Returns `true` when one of them painted, in which case the frame is done.
+/// Startup guard: the isolated `nuo attach` sessions picker owns the whole
+/// frame and suppresses chat chrome.
+///
+/// The workspace-trust review is deliberately *not* here: it is a thread-scene
+/// body drawn beneath the head band (see [`draw_stage_surface`]), because a
+/// process-level whole-frame guard is what made the tab strip and every global
+/// navigation chord unreachable while a decision was pending.
+///
+/// Returns `true` when it painted, in which case the frame is done.
 fn draw_startup_surface(
     app: &mut App,
     f: &mut graticule::Frame<'_>,
     ui: &mut crate::shell::ui::ComponentTree,
     layout_map: &mut LayoutMap,
 ) -> bool {
-    // PreAttach interstitial takes over the terminal before
-    // any chat/composer/transcript chrome is painted. The render
-    // early-returns, exactly like the SessionsPicker guard below, so
-    // nothing downstream (chrome, composer, panels) runs while the
-    // workspace trust decision is still pending. The only interactive
-    // surface on this frame is the trust prompt rendered by
-    // `draw_pre_attach`.
-    if let Some(pre_attach_state) = app.surfaces.pre_attach.as_ref() {
-        crate::shell::pre_attach::draw_pre_attach(f, pre_attach_state, &app.surfaces.theme);
-        ui.mount(crate::shell::ui::UiKey::PreAttach, f.area());
-        // Layout map / modal rect / modal hit map stay empty — there
-        // is no chrome to interact with, and the PreAttach surface
-        // owns its own hit-testing (it does not consume LayoutMap).
-        ui.stage_document(std::mem::take(layout_map));
-        return true;
-    }
-
     if app.surfaces.startup_overlay == crate::shell::StartupOverlay::SessionsPicker
         && app.active_dialog() == Some(DialogKind::Threads)
     {
@@ -233,6 +255,45 @@ fn draw_startup_surface(
     false
 }
 
+/// The activity label the stage paints: the system lifecycle first, then the
+/// round's own phase (with a pending permission forcing the attention phase),
+/// then the MCP bootstrap progress while the round is otherwise idle.
+///
+/// One function, one precedence order, so the status ring beside the body can
+/// never disagree with the TabBar pill about the same session.
+fn stage_status(app: &App, viewed_chrome: &crate::shell::app::SessionChrome) -> String {
+    let gate_phase = app
+        .human
+        .pending_permission
+        .is_some()
+        .then_some(nuo_view::phase::Phase::AwaitingUser);
+    if let Some(lifecycle) = select_lifecycle_status(
+        app.link.link_down,
+        &app.link.phase,
+        app.link.phase_since.elapsed(),
+        &app.session.server_phase,
+        app.session.server_phase_since.elapsed(),
+        app.session.switching_session.as_deref(),
+        &app.threads.session_phase,
+        app.session.thread_phase_since.elapsed(),
+    ) {
+        return lifecycle;
+    }
+    let base_status = display_status(
+        app.threads.loop_status,
+        gate_phase.as_ref().or(viewed_chrome.phase.as_ref()),
+    );
+    // Prioritize system lifecycle (e.g. MCP connecting progress) when the round
+    // is idle.
+    if (base_status.is_empty() || base_status == "idle")
+        && gate_phase.is_none()
+        && let Some(mcp_progress) = mcp_connecting_status(app)
+    {
+        return mcp_progress;
+    }
+    base_status
+}
+
 /// Workspace stage family: paints either the **project-level landing hero**
 /// (when on `SceneKind::Thread` with no dialogue yet) or the **thread/subagent
 /// transcript stream**, sharing one head-band and footer geometry contract.
@@ -254,38 +315,7 @@ fn draw_stage_surface(
     // global blend. A pending permission
     // sheet overrides the phase with its gate label (warning hue downstream).
     let viewed_chrome = app.viewed_chrome();
-    let gate_phase = app
-        .human
-        .pending_permission
-        .is_some()
-        .then_some(nuo_view::phase::Phase::AwaitingUser);
-    let status = if let Some(lifecycle) = select_lifecycle_status(
-        app.link.link_down,
-        &app.link.phase,
-        app.link.phase_since.elapsed(),
-        &app.session.server_phase,
-        app.session.server_phase_since.elapsed(),
-        app.session.switching_session.as_deref(),
-        &app.threads.session_phase,
-        app.session.thread_phase_since.elapsed(),
-    ) {
-        lifecycle
-    } else {
-        let base_status = display_status(
-            app.threads.loop_status,
-            gate_phase.as_ref().or(viewed_chrome.phase.as_ref()),
-        );
-        // Prioritize system lifecycle (e.g. MCP connecting progress) when round is idle.
-        if (base_status.is_empty() || base_status == "idle") && gate_phase.is_none() {
-            if let Some(mcp_progress) = mcp_connecting_status(app) {
-                mcp_progress
-            } else {
-                base_status
-            }
-        } else {
-            base_status
-        }
-    };
+    let status = stage_status(app, &viewed_chrome);
     // Transport-setback clause: rides beside the status label (never in its
     // slot), counting down while a provider retry backs off.
     //
@@ -311,11 +341,7 @@ fn draw_stage_surface(
     } else {
         app.composer.input.clone()
     };
-    let is_fullscreen_scene = matches!(
-        app.current_scene(),
-        SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog | SceneKind::Diff
-    );
-    let chrome_hidden = is_fullscreen_scene;
+    let chrome_hidden = !app.current_scene().is_chat_pane();
     // When zoomed into a Subagent, render its child messages and
     // show a contextual first-row header; otherwise render the
     // root thread.
@@ -453,88 +479,99 @@ fn draw_stage_surface(
         .key_overrides
         .effective_binding(crate::shell::keymap::CommandId::CancelOrBack);
     let spinner_phase = (app.viewport.spinner_epoch.elapsed().as_millis() / 100) as usize;
-    let transcript_render = ui.paint(f, UiKey::Root, |f| {
-        if show_project_landing {
-            render::draw_project_landing(
-                f,
-                render::ProjectLandingProps {
-                    activity: &status,
-                    backoff,
-                    awaiting_permission: app.human.pending_permission.is_some(),
-                    spinner_phase,
-                    input: &masked_input,
-                    queue_bar: queue_bar_props,
-                    tasks_bar: tasks_bar_props,
-                    interrupt_key,
-                    page_hints: Some(page_hints),
-                    tab_bar: Some(tab_bar_props),
-                    thread_context: Some(thread_context_props),
-                    round_started_at: viewed_chrome.round_started_at,
-                    logo: app.surfaces.logo.as_deref(),
-                    guidance,
-                    carousel_index: nuo_view::landing::carousel_page_for(
-                        app.viewport.carousel_epoch.elapsed().as_millis(),
-                        &carousel_keys,
-                    ),
-                    carousel_keys: &carousel_keys,
-                    theme: &app.surfaces.theme,
-                },
-            )
-        } else {
-            render::draw_transcript(
-                f,
-                layout_map,
-                render::TranscriptProps {
-                    messages: view_messages,
-                    scroll: app.threads.scroll,
-                    selection: &app.threads.selection,
-                    cell_selection: app.viewport.drag.cell_info.as_ref(),
-                    activity: &status,
-                    backoff,
-                    // A pending permission request forces the activity bar on (and
-                    // tints it warning) so it stays the visible anchor above the
-                    // permission sheet even if the loop has gone idle.
-                    awaiting_permission: app.human.pending_permission.is_some(),
-                    // ~100ms per phase keeps one breathing cycle near 1.2s
-                    // (SPINNER_PHASES steps); `breathing_color` wraps modulo.
-                    spinner_phase,
-                    input: &masked_input,
-                    chrome_hidden,
-                    queue_bar: queue_bar_props,
-                    tasks_bar: tasks_bar_props,
-                    // The armed interrupt repeats the *resolved* chord, so remapping
-                    // `CancelOrBack` moves the keycap rather than leaving a stale one.
-                    interrupt_key,
-                    subagent_bar,
-                    page_hints: Some(page_hints),
-                    tab_bar: Some(tab_bar_props),
-                    thread_context: Some(thread_context_props),
-                    // View-scoped: the elapsed-timer origin belongs to the viewed
-                    // session's round (a background view times its own round, not
-                    // the primary's).
-                    round_started_at: viewed_chrome.round_started_at,
-                    hovered_step: chrome_interactive
-                        .then_some(app.viewport.hovered_step)
-                        .flatten(),
-                    focused_entry: chrome_interactive
-                        .then_some(app.threads.focus.entry())
-                        .flatten(),
-                    focus_plane: if app.threads.focus.is_transcript() {
-                        render::FocusPlane::Transcript
-                    } else {
-                        render::FocusPlane::Composer
-                    },
-                    theme: &app.surfaces.theme,
-                    layout: app.viewport.transcript_layout,
-                    height_cache: Some(&mut height_cache),
-                },
-            )
+    let focus_plane = if app.threads.focus.is_transcript() {
+        render::FocusPlane::Transcript
+    } else {
+        render::FocusPlane::Composer
+    };
+    // The shared stage chrome, built once. A body renderer says only what it
+    // paints between the head band and the footer; the chrome itself is not the
+    // body's business.
+    let stage_props = render::StageProps {
+        activity: &status,
+        backoff,
+        // A pending permission request forces the activity bar on (and tints it
+        // warning) so it stays the visible anchor above the permission sheet
+        // even if the loop has gone idle.
+        awaiting_permission: app.human.pending_permission.is_some(),
+        // ~100ms per phase keeps one breathing cycle near 1.2s
+        // (SPINNER_PHASES steps); `breathing_color` wraps modulo.
+        spinner_phase,
+        input: &masked_input,
+        chrome_hidden,
+        queue_bar: queue_bar_props,
+        tasks_bar: tasks_bar_props,
+        // The armed interrupt repeats the *resolved* chord, so remapping
+        // `CancelOrBack` moves the keycap rather than leaving a stale one.
+        interrupt_key,
+        page_hints: Some(page_hints),
+        tab_bar: Some(tab_bar_props),
+        thread_context: Some(thread_context_props),
+        // View-scoped: the elapsed-timer origin belongs to the viewed session's
+        // round (a background view times its own round, not the primary's).
+        round_started_at: viewed_chrome.round_started_at,
+        focus_plane,
+        theme: &app.surfaces.theme,
+    };
+    // Three bodies share this one pass, and the review wins while it is mounted:
+    // it replaces the transcript *and* the landing hero, and it paints beneath the
+    // same head band. Read by reference so the closure's borrows of `app` stay
+    // unambiguous.
+    let review = app.threads.trust_review.as_ref();
+    let mut review_body = None;
+    let transcript_render = ui.paint(f, UiKey::Root, |f| match review {
+        Some(review) => {
+            let (render, body) = render::draw_trust_review_body(f, &stage_props, review);
+            review_body = Some(body);
+            render
         }
+        None if show_project_landing => render::draw_project_landing(
+            f,
+            render::ProjectLandingProps {
+                stage: stage_props,
+                logo: app.surfaces.logo.as_deref(),
+                guidance,
+                carousel_index: nuo_view::landing::carousel_page_for(
+                    app.viewport.carousel_epoch.elapsed().as_millis(),
+                    &carousel_keys,
+                ),
+                carousel_keys: &carousel_keys,
+            },
+        ),
+        None => render::draw_transcript(
+            f,
+            layout_map,
+            render::TranscriptProps {
+                stage: stage_props,
+                messages: view_messages,
+                scroll: app.threads.scroll,
+                selection: &app.threads.selection,
+                cell_selection: app.viewport.drag.cell_info.as_ref(),
+                subagent_bar,
+                hovered_step: chrome_interactive
+                    .then_some(app.viewport.hovered_step)
+                    .flatten(),
+                focused_entry: chrome_interactive
+                    .then_some(app.threads.focus.entry())
+                    .flatten(),
+                layout: app.viewport.transcript_layout,
+                height_cache: Some(&mut height_cache),
+            },
+        ),
     });
+    if let Some(body) = review_body {
+        // The pointer barrier covers the whole body, not just the card: the
+        // transcript's blank margins are still where a click would otherwise
+        // land, and a click is not an answer.
+        ui.mount(UiKey::TrustReview, body);
+    }
     // The transcript draw is the only consumer of the height cache; restore
     // it immediately so the rest of the frame sees the refreshed entries.
     app.threads.layout_height_cache = height_cache;
     if app.threads.search.active && transcript_render.input_rect.y > 0 {
+        // The find bar replaces the hint line's row, so it too must sit on the
+        // frame's page rather than the palette's base page.
+        let theme = transcript_render.paint.theme();
         let bar_rect = graticule::layout::Rect::new(
             transcript_render.input_rect.x,
             transcript_render.input_rect.y.saturating_sub(1),
@@ -556,25 +593,22 @@ fn draw_stage_surface(
             graticule::Span::styled(
                 " Find: ",
                 graticule::Style::default()
-                    .fg(app.surfaces.theme.affordance_fg)
+                    .fg(theme.affordance_fg)
                     .add_modifier(graticule::Modifier::BOLD),
             ),
             graticule::Span::styled(
                 format!("{}█", app.threads.search.query),
-                graticule::Style::default().fg(app.surfaces.theme.user_fg),
+                graticule::Style::default().fg(theme.user_fg),
             ),
+            graticule::Span::styled(match_info, graticule::Style::default().fg(theme.muted())),
             graticule::Span::styled(
-                match_info,
-                graticule::Style::default().fg(app.surfaces.theme.muted()),
-            ),
-            graticule::Span::styled(
-                "   Enter next · Shift+Enter prev · Esc close",
-                graticule::Style::default().fg(app.surfaces.theme.muted()),
+                "   Enter next  Shift-Enter prev  Esc close",
+                graticule::Style::default().fg(theme.muted()),
             ),
         ]);
         f.render_widget(
             &mut graticule::Paragraph::new(line)
-                .style(graticule::Style::default().bg(app.surfaces.theme.panel())),
+                .style(graticule::Style::default().bg(theme.panel())),
             bar_rect,
         );
     }
@@ -663,12 +697,13 @@ fn draw_model_bar_surface(
     slot: ComposerSlot,
 ) {
     let hint_rect = slot.hint_rect;
+    // The bar is the last row of the frame, so it sits on the frame's page — not on
+    // the palette's base page. Painting it from `app.surfaces.theme` while the
+    // transcript plane owns the keyboard would draw an unlifted strip along the
+    // bottom edge, which is a hard edge with nothing to explain it.
+    let theme = slot.paint.theme();
     let viewed_chrome = app.viewed_chrome();
-    let is_fullscreen_scene = matches!(
-        app.current_scene(),
-        SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog | SceneKind::Diff
-    );
-    let chrome_hidden = is_fullscreen_scene;
+    let chrome_hidden = !app.current_scene().is_chat_pane();
     // The input-action hint bar (with model/context metadata on
     // the right) lives directly below the input box. It is drawn
     // before the composer because it borrows `view_messages` (an
@@ -680,15 +715,11 @@ fn draw_model_bar_surface(
         && hint_rect.height > 0
         && app.active_sheet() != Some(crate::shell::sheet::SheetKind::Permission)
     {
-        // Resolve the active model's effective reasoning effort for
-        // the hint bar's `◆ {effort}` tag. Reads the same per-model
-        // channel info the `/models` picker uses
-        // (`ProviderModelInfo { effort, thinking }`), then applies
-        // the ADR-0046 per-protocol gating: Anthropic effort shows
-        // only while thinking is opted in; OpenAI effort (a
-        // standalone knob with no separate thinking field) shows
-        // whenever the model exposes one; Google never. `None`
-        // otherwise — non-reasoning models keep the bar quiet.
+        // Resolve the active thread's effective reasoning effort for the hint
+        // bar's `◆ {effort}` tag from the thread's own server-projected
+        // `(current_effort, current_thinking)` (ADR-0277 `[INV-THREAD-TUNING-03]`).
+        // Never derived from the global `/models` picker so concurrent threads
+        // sharing the same model stay visually independent.
         let active_provider_row = app
             .surfaces
             .provider_picker
@@ -739,7 +770,7 @@ fn draw_model_bar_surface(
                     context_window: app.active_model_context_window(),
                     cost_nano_usd: Some(app.viewed_chrome().session_cost_nano_usd),
                 },
-                &app.surfaces.theme,
+                theme,
                 render::ModelBarKeys {
                     telemetry: app
                         .surfaces
@@ -775,13 +806,15 @@ fn draw_composer_surface(
 ) {
     let input_rect = slot.input_rect;
     let hint_rect = slot.hint_rect;
+    // The composer panel, the permission sheet, and the interaction sheets all
+    // occupy the footer slot of the same frame, so they paint on its page. The
+    // panel's active/inactive pair is defined *relative to the page*; drawing it
+    // from the base palette would put the recessed (inactive) panel above the lifted
+    // page — the exact inversion this amendment removes.
+    let theme = slot.paint.theme();
     let viewed_chrome = app.viewed_chrome();
-    let is_fullscreen_scene = matches!(
-        app.current_scene(),
-        SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog | SceneKind::Diff
-    );
     let has_overlay = app.surfaces.surfaces.active_overlay().is_some();
-    let chrome_hidden = is_fullscreen_scene;
+    let chrome_hidden = !app.current_scene().is_chat_pane();
     let scene_owns_caret =
         app.caret_visible() && app.caret_owner() == crate::shell::CaretOwner::Composer;
     // The input box is only shown when no overlay modal is open. The
@@ -814,7 +847,11 @@ fn draw_composer_surface(
                     app.human.permission_scroll,
                     app.human.pending_permission_depth,
                     permission_rect,
-                    &app.surfaces.theme,
+                    // The sheet replaces the composer *in the footer slot of this
+                    // frame*, so it paints on the frame's page. Handing it the base
+                    // palette would draw one unlifted panel inside a lifted frame —
+                    // the same seam, one surface smaller.
+                    theme,
                     &app.threads.selection,
                     layout_map,
                 );
@@ -939,7 +976,7 @@ fn draw_composer_surface(
                     ComposerProps {
                         frame: f,
                         input_rect,
-                        theme: &app.surfaces.theme,
+                        theme,
                         layout_map,
                         input_scroll: &mut app.composer.input_scroll,
                         selection: &app.threads.selection,
@@ -955,7 +992,7 @@ fn draw_composer_surface(
                     ComposerProps {
                         frame: f,
                         input_rect,
-                        theme: &app.surfaces.theme,
+                        theme,
                         layout_map,
                         input_scroll: &mut app.composer.input_scroll,
                         selection: &app.threads.selection,
@@ -975,7 +1012,7 @@ fn draw_composer_surface(
                     ComposerProps {
                         frame: f,
                         input_rect,
-                        theme: &app.surfaces.theme,
+                        theme,
                         layout_map,
                         input_scroll: &mut app.composer.input_scroll,
                         selection: &app.threads.selection,
@@ -1039,11 +1076,10 @@ fn draw_interaction_sheets(
 ) {
     let input_rect = slot.input_rect;
     let hint_rect = slot.hint_rect;
-    let is_fullscreen_scene = matches!(
-        app.current_scene(),
-        SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog | SceneKind::Diff
-    );
-    let chrome_hidden = is_fullscreen_scene;
+    // The interaction sheets replace the composer in the same slot, on the same
+    // page as the frame around them.
+    let theme = slot.paint.theme();
+    let chrome_hidden = !app.current_scene().is_chat_pane();
     let overlay_owns_caret =
         app.caret_visible() && app.caret_owner() == crate::shell::CaretOwner::Overlay;
     // Interaction sheets: the AI-initiated sheets occupy the
@@ -1079,7 +1115,7 @@ fn draw_interaction_sheets(
                         f,
                         ui,
                         question_rect,
-                        &app.surfaces.theme,
+                        theme,
                     );
                 }
             }
@@ -1095,7 +1131,7 @@ fn draw_interaction_sheets(
                         &app.composer.input,
                         app.composer.cursor_position,
                         input_rect,
-                        &app.surfaces.theme,
+                        theme,
                     );
                 }
             }
@@ -1159,7 +1195,7 @@ fn draw_completion_popup(
                 &completions,
                 app.composer.suggestion_index,
                 anchor,
-                &app.surfaces.theme,
+                slot.paint.theme(),
             );
         }
     }
@@ -1185,7 +1221,11 @@ fn draw_recessed_surface(
         Recess::None
     };
     ui.mount(UiKey::Backdrop, f.area());
-    render::recess_backdrop(f, recess, &app.surfaces.theme);
+    // The recess pass operates on the frame that is already painted, so it takes the
+    // frame's own contract: on a lifted frame the dim factor is unchanged (it is not a
+    // colour) but a takeover fills with the lifted backdrop, so the two never disagree
+    // about which page level the modal replaced.
+    render::recess_backdrop(f, recess, transcript.paint.theme());
 
     if let Some(overlay) = app.surfaces.surfaces.active_overlay() {
         let activity_height =
@@ -1201,6 +1241,7 @@ fn draw_recessed_surface(
                 overlay,
                 Some(transcript.input_rect),
                 activity_height,
+                transcript.paint.theme(),
             ),
             dashboard_list_body_height: None,
         }
@@ -1225,6 +1266,7 @@ fn draw_active_overlay(
     overlay: OverlaySurface,
     input_rect: Option<graticule::Rect>,
     activity_height: u16,
+    theme: &render::Theme,
 ) -> Option<graticule::Rect> {
     let overlay_owns_caret =
         app.caret_visible() && app.caret_owner() == crate::shell::CaretOwner::Overlay;
@@ -1238,7 +1280,7 @@ fn draw_active_overlay(
                 d,
                 app.surfaces.surfaces.dialogs.keys_scroll_mut(d),
                 &app_ctx,
-                &app.surfaces.theme,
+                theme,
                 &app.threads.selection,
                 layout_map,
             ))
@@ -1255,7 +1297,7 @@ fn draw_active_overlay(
                         app,
                         layout_map,
                         selection: &app.threads.selection,
-                        theme: &app.surfaces.theme,
+                        theme,
                         spinner_phase,
                         viewed_session_id,
                         startup_picker,
@@ -1286,7 +1328,7 @@ fn draw_active_overlay(
                         app.composer.cursor_position,
                         !endpoint,
                         overlay_owns_caret,
-                        &app.surfaces.theme,
+                        theme,
                     ))
                 } else {
                     let title = if app.provider_editor.editor_model_settings_only {
@@ -1344,14 +1386,14 @@ fn draw_active_overlay(
                         &effort_levels,
                         thinking,
                         overrides,
-                        &app.surfaces.theme,
+                        theme,
                     ))
                 }
             }
             SheetKind::ProviderPreset => Some(render::draw_preset_chooser(
                 app.provider_editor.preset_choice,
                 f,
-                &app.surfaces.theme,
+                theme,
                 &mut app.provider_editor.preset_scroll,
             )),
             SheetKind::OAuthPending => {
@@ -1376,7 +1418,7 @@ fn draw_active_overlay(
                     app.provider_editor.oauth_pending_error.as_deref(),
                     app.provider_editor.oauth_selected_item,
                     f,
-                    &app.surfaces.theme,
+                    theme,
                     &mut app.provider_editor.oauth_scroll,
                     Some(&mut ui),
                     &app.threads.selection,
@@ -1421,7 +1463,7 @@ fn draw_active_overlay(
                         cursor_position: app.composer.cursor_position,
                     },
                     f,
-                    &app.surfaces.theme,
+                    theme,
                     &mut app.provider_editor.custom_scroll,
                     overlay_owns_caret,
                 ))
@@ -1734,6 +1776,7 @@ fn draw_provider_delete_confirm(
     app: &App,
     f: &mut graticule::Frame<'_>,
     ui: &mut crate::shell::ui::ComponentTree,
+    theme: &render::Theme,
 ) {
     if app.active_dialog() == Some(DialogKind::Connections)
         && let Some(ref pending_id) = app.surfaces.pending_provider_delete
@@ -1753,7 +1796,7 @@ fn draw_provider_delete_confirm(
                 ProviderDeleteChoice::Cancel => ConfirmChoice::Cancel,
                 ProviderDeleteChoice::Delete => ConfirmChoice::Delete,
             },
-            &app.surfaces.theme,
+            theme,
         );
         ui.mount(UiKey::ProviderDelete, rect);
     }
@@ -1761,17 +1804,21 @@ fn draw_provider_delete_confirm(
 
 /// Toast family: urgent confirmation toasts take precedence over
 /// informational toasts, since they share one top-right slot.
-fn draw_toasts(app: &App, f: &mut graticule::Frame<'_>) {
+///
+/// They float on top of the frame that is already painted, so they take that
+/// frame's paint contract: a lifted frame with an unlifted toast would leave one
+/// card of the old page level in the corner.
+fn draw_toasts(app: &App, f: &mut graticule::Frame<'_>, theme: &render::Theme) {
     if app.esc_armed() {
-        render::draw_armed_toast(f, "Esc again interrupts", &app.surfaces.theme);
+        render::draw_armed_toast(f, "Esc again interrupts", theme);
     } else if app.ctrl_c_armed() {
-        render::draw_armed_toast(f, "press Ctrl-c again to detach", &app.surfaces.theme);
+        render::draw_armed_toast(f, "press Ctrl-c again to detach", theme);
     } else if app.surfaces.copy_toast_until.is_some() {
         render::draw_copy_toast(
             f,
             &app.surfaces.copy_toast_message,
             app.surfaces.copy_toast_failed,
-            &app.surfaces.theme,
+            theme,
         );
     } else if app.surfaces.notice_toast_until.is_some() {
         // A fault bubble, or a command acknowledgment. Rendered only when no
@@ -1783,7 +1830,7 @@ fn draw_toasts(app: &App, f: &mut graticule::Frame<'_>) {
             f,
             &app.surfaces.notice_toast_message,
             app.surfaces.notice_toast_severity,
-            &app.surfaces.theme,
+            theme,
             hint.as_deref(),
         );
     }

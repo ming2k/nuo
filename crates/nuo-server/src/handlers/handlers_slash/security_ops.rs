@@ -46,12 +46,13 @@ pub(crate) async fn reload_trusted_assets(
         agent,
     ));
     skills_registry.reload().await;
-    let rules = if snapshot.instructions.is_trusted() {
-        crate::product::project::load_project_rules(project_root)?
-    } else {
-        String::new()
-    };
-    agent.set_project_rules(rules);
+    // One loader, one gate (ADR-0273). The trusted content this reload installs is
+    // the *live* half of the context; the thread's frozen baseline is untouched,
+    // because a `/trust` grant changes what may be loaded, not what the running
+    // prompt was assembled from.
+    let context = crate::product::project::load_workspace_context(Some(project_root), &snapshot)?;
+    agent.set_project_rules(context.project_rules);
+    agent.set_project_instructions(context.project_instructions);
     agent.set_workspace_security(snapshot.clone());
 
     Ok(AssetReloadReport {
@@ -65,131 +66,89 @@ pub(crate) async fn reload_trusted_assets(
     })
 }
 
+/// Build the delivery table for the user plane: what is declared, and the
+/// content fingerprint each decision was made against.
+///
+/// The ledger decides nothing here; it is handed the same `(domain, fingerprint)`
+/// pairs the project plane hands itself, so one projection serves both.
+fn declared_user_assets(
+    config: &Config,
+) -> Vec<(nuo_protocol::UserAsset, nuo_protocol::security::AssetSpec)> {
+    let mut out = Vec::new();
+    for (name, server_cfg) in &config.mcp {
+        // A sandboxed server is governed by its workspace root's trust, not by
+        // the user plane; only host-wide executables need a user decision.
+        if server_cfg.sandbox_root.is_some() || !server_cfg.enabled {
+            continue;
+        }
+        let asset = nuo_protocol::UserAsset::new(nuo_protocol::UserAssetAxis::Mcp, name.clone());
+        let spec = if let Some(url) = &server_cfg.url {
+            nuo_protocol::security::AssetSpec::RemoteEndpoint {
+                url: url.clone(),
+                headers: server_cfg
+                    .environment
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            }
+        } else {
+            nuo_protocol::security::AssetSpec::Process {
+                command: server_cfg.command.clone(),
+                env: server_cfg
+                    .environment
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            }
+        };
+        out.push((asset, spec));
+    }
+    out
+}
+
 pub(crate) fn compute_user_assets_trust() -> nuo_protocol::WorkspaceTrustState {
     let config = Config::load();
-    let ledger = nuo_persistence::AssetAttestationLedger::load();
-    let mut user_asset_count = 0;
-    let mut user_untrusted_count = 0;
-    let mut user_changed_count = 0;
-    let mut user_expired_count = 0;
-    for (name, server_cfg) in &config.mcp {
-        if server_cfg.sandbox_root.is_none() && server_cfg.enabled {
-            user_asset_count += 1;
-            let locator = nuo_protocol::security::AssetLocator::UserMcp { name: name.clone() };
-            let spec = if let Some(url) = &server_cfg.url {
-                nuo_protocol::security::AssetSpec::RemoteEndpoint {
-                    url: url.clone(),
-                    headers: server_cfg
-                        .environment
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                }
-            } else {
-                nuo_protocol::security::AssetSpec::Process {
-                    command: server_cfg.command.clone(),
-                    env: server_cfg
-                        .environment
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                }
-            };
-            match ledger.status(&locator, &spec) {
-                nuo_protocol::security::AttestationStatus::Trusted
-                | nuo_protocol::security::AttestationStatus::SessionEphemeral
-                | nuo_protocol::security::AttestationStatus::Denied => {}
-                nuo_protocol::security::AttestationStatus::Changed => {
-                    user_changed_count += 1;
-                    user_untrusted_count += 1;
-                }
-                nuo_protocol::security::AttestationStatus::Expired => {
-                    user_expired_count += 1;
-                    user_untrusted_count += 1;
-                }
-                nuo_protocol::security::AttestationStatus::Quarantined => {
-                    user_untrusted_count += 1;
-                }
-            }
-        }
-    }
-    if user_asset_count == 0 {
-        nuo_protocol::WorkspaceTrustState::Absent
-    } else if user_untrusted_count == 0 {
-        nuo_protocol::WorkspaceTrustState::Trusted
-    } else if user_changed_count > 0 || user_expired_count > 0 {
-        nuo_protocol::WorkspaceTrustState::Changed
-    } else {
-        nuo_protocol::WorkspaceTrustState::Quarantined
-    }
+    let ledger = nuo_persistence::user_assets::UserAssetLedger::load();
+    let declared = declared_user_assets(&config);
+    let decisions = ledger.decisions().unwrap_or_else(|error| {
+        tracing::warn!(%error, "cannot read user asset decisions; failing closed");
+        Vec::new()
+    });
+    let pairs: Vec<(String, String)> = declared
+        .iter()
+        .map(|(asset, spec)| (asset.domain(), spec.fingerprint()))
+        .collect();
+    nuo_persistence::workspace_security::aggregate_user_assets(&pairs, &decisions, now_s())
 }
 
 pub(crate) fn trust_user_assets() -> Vec<String> {
-    let config = Config::load();
-    let ledger = nuo_persistence::AssetAttestationLedger::load();
-    let mut trusted = Vec::new();
-    for (name, server_cfg) in &config.mcp {
-        if server_cfg.sandbox_root.is_none() {
-            let locator = nuo_protocol::security::AssetLocator::UserMcp { name: name.clone() };
-            let spec = if let Some(url) = &server_cfg.url {
-                nuo_protocol::security::AssetSpec::RemoteEndpoint {
-                    url: url.clone(),
-                    headers: server_cfg
-                        .environment
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                }
-            } else {
-                nuo_protocol::security::AssetSpec::Process {
-                    command: server_cfg.command.clone(),
-                    env: server_cfg
-                        .environment
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                }
-            };
-            if let Ok(()) = ledger.trust_asset(&locator, &spec) {
-                trusted.push(format!("user:mcp:{name}"));
-            }
-        }
-    }
-    trusted
+    decide_user_assets(nuo_persistence::db::workspace_trust::TrustEffect::Granted)
 }
 
 pub(crate) fn deny_user_assets() -> Vec<String> {
+    decide_user_assets(nuo_persistence::db::workspace_trust::TrustEffect::Denied)
+}
+
+/// One granting path for both answers, mirroring the project plane's `decide`.
+fn decide_user_assets(effect: nuo_persistence::db::workspace_trust::TrustEffect) -> Vec<String> {
     let config = Config::load();
-    let ledger = nuo_persistence::AssetAttestationLedger::load();
-    let mut denied = Vec::new();
-    for (name, server_cfg) in &config.mcp {
-        if server_cfg.sandbox_root.is_none() {
-            let locator = nuo_protocol::security::AssetLocator::UserMcp { name: name.clone() };
-            let spec = if let Some(url) = &server_cfg.url {
-                nuo_protocol::security::AssetSpec::RemoteEndpoint {
-                    url: url.clone(),
-                    headers: server_cfg
-                        .environment
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                }
-            } else {
-                nuo_protocol::security::AssetSpec::Process {
-                    command: server_cfg.command.clone(),
-                    env: server_cfg
-                        .environment
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                }
-            };
-            if let Ok(()) = ledger.deny_asset(&locator, &spec) {
-                denied.push(format!("user:mcp:{name}"));
-            }
+    let ledger = nuo_persistence::user_assets::UserAssetLedger::load();
+    let mut decided = Vec::new();
+    for (asset, spec) in declared_user_assets(&config) {
+        let domain = asset.domain();
+        match ledger.decide(&asset, &spec, effect) {
+            Ok(()) => decided.push(domain),
+            Err(error) => tracing::warn!(%error, %domain, "cannot record user asset decision"),
         }
     }
-    denied
+    decided
+}
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }
 
 /// Parse a trust-domain name from user input.
@@ -241,7 +200,7 @@ pub(crate) fn trust_route(name: &str, parts: &[&str]) -> Result<TrustRoute, Stri
     // `deny` is a distinct verb, not a modifier of `trust`: it records a human
     // refusal so the workspace stops asking until the content changes. It used
     // to have no command at all — `deny_domains()` existed and was reachable
-    // only from the pre-attach gate's unselected rows — so the attach banner
+    // only from the trust review's unselected rows — so the attach banner
     // could tell the user to "ignore" the escalation and then point at
     // `/untrust`, which revokes *every* grant and re-arms the gate as
     // `Quarantined`. The exit the message named did not exist.

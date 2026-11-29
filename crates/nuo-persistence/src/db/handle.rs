@@ -1118,6 +1118,60 @@ impl PersistenceHandle {
         )
     }
 
+    /// Record one workspace-trust decision in **one statement** (`[INV-SEC-31]`).
+    ///
+    /// The verb is deliberately not `save(state)`: a whole-state write is the
+    /// shape that loses a concurrent update, and the point of this API is that a
+    /// caller cannot express one. See `db::workspace_trust` for the hazard.
+    pub fn upsert_workspace_trust_grant_blocking(
+        &self,
+        workspace_key: String,
+        domain: String,
+        effect: crate::db::workspace_trust::TrustEffect,
+        digest: String,
+        expires_at_s: u64,
+    ) -> Result<(), PersistenceError> {
+        let (ack_tx, ack_rx) = oneshot::channel();
+        let now_s = unix_ms() / 1000;
+        self.run_blocking(
+            PersistenceCommand::UpsertWorkspaceTrustGrant {
+                workspace_key,
+                domain,
+                effect,
+                digest,
+                expires_at_s,
+                decided_at_s: now_s,
+                ack: ack_tx,
+            },
+            ack_rx,
+        )
+    }
+
+    /// Read every trust decision for a workspace. A single `SELECT` that never
+    /// writes (`[INV-SEC-21]`).
+    pub fn load_workspace_trust_grants_blocking(
+        &self,
+        workspace_key: &str,
+    ) -> Result<Vec<crate::db::workspace_trust::StoredTrustGrant>, PersistenceError> {
+        self.with_reader(|reader| reader.load_workspace_trust_grants(workspace_key))
+            .map_err(PersistenceError::Engine)
+    }
+
+    /// Revoke every decision for a workspace in **one statement**.
+    pub fn delete_workspace_trust_grants_blocking(
+        &self,
+        workspace_key: String,
+    ) -> Result<bool, PersistenceError> {
+        let (ack_tx, ack_rx) = oneshot::channel();
+        self.run_blocking(
+            PersistenceCommand::DeleteWorkspaceTrustGrants {
+                workspace_key,
+                ack: ack_tx,
+            },
+            ack_rx,
+        )
+    }
+
     /// Unified storage maintenance (ADR-0090, ADR-0255):
     /// 1. Catches up all derived projections from authoritative journals
     ///    (fail-closed prerequisite for CAS GC).

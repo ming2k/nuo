@@ -1,18 +1,18 @@
 use super::color_math::*;
 use super::*;
 
-/// Whether shifting `band` by the per-channel delta from `page` to `wash` stays
-/// inside the channel range — i.e. whether the additive pane lift can preserve
-/// this surface's elevation without clamping it.
+/// Whether shifting `band` by the per-channel delta from `page` to `lifted` stays
+/// inside the channel range — i.e. whether the additive focus lift can preserve this
+/// surface's elevation without clamping it.
 #[cfg(test)]
-fn survives_the_lift(page: Color, wash: Color, band: Color) -> bool {
-    let (Some((wr, wg, wb)), Some((pr, pg, pb)), Some((br, bgc, bb))) =
-        (rgb_opt(wash), rgb_opt(page), rgb_opt(band))
+fn survives_the_lift(page: Color, lifted: Color, band: Color) -> bool {
+    let (Some((lr, lg, lb)), Some((pr, pg, pb)), Some((br, bg, bb))) =
+        (rgb_opt(lifted), rgb_opt(page), rgb_opt(band))
     else {
         return true;
     };
-    let ok = |w: u8, p: u8, b: u8| (0..=255).contains(&(b as i16 + (w as i16 - p as i16)));
-    ok(wr, pr, br) && ok(wg, pg, bgc) && ok(wb, pb, bb)
+    let ok = |l: u8, p: u8, b: u8| (0..=255).contains(&(b as i16 + (l as i16 - p as i16)));
+    ok(lr, pr, br) && ok(lg, pg, bg) && ok(lb, pb, bb)
 }
 
 #[test]
@@ -23,65 +23,64 @@ fn unknown_scheme_falls_back_to_zen() {
     assert_eq!(Theme::normalize_color_scheme(""), "zen");
 }
 
-/// Keyboard ownership of the transcript is carried by **area**, not by
-/// per-cell contrast: the pane wash must be visible in every colour-capable
-/// scheme but must stay a small step, because it lands on every cell of the
-/// viewport (ADR-0145, amended).
+/// Keyboard ownership of the transcript plane is carried by **area**, not by
+/// per-cell contrast: the focus lift must be visible in every colour-capable scheme
+/// but must stay a small step, because it lands on every background of the frame
+/// (ADR-0145, amended).
 ///
 /// Both halves are load-bearing and they pull in opposite directions:
 ///
-/// - a wash a couple of luminance units off the page is *nominal* — the
-///   crossing looks like nothing happened, which is the original defect;
-/// - a wash as large as a selection band blinds the transcript, which is the
-///   other failure the first band shipped.
+/// - a lift a couple of luminance units off the page is *nominal* — the crossing
+///   looks like nothing happened, which is the original defect;
+/// - a lift as large as a selection band blinds the frame, which is the other
+///   failure the first band shipped.
 ///
-/// So the step is bounded on both sides: a visible floor and a ceiling well
-/// below the `selected` tone.
+/// So the step is bounded on both sides: a visible floor and a ceiling well below
+/// the `selected` tone.
 #[test]
-fn pane_focus_is_a_small_but_visible_wash_in_every_color_scheme() {
+fn focus_lift_is_a_small_but_visible_step_in_every_color_scheme() {
     for name in ["zen", "midnight", "nord", "catppuccin", "paper"] {
         let theme = Theme::from_color_scheme(name, &ColorSchemeConfig::default());
-        let wash = theme.pane_focus();
+        let lifted = theme.focus_lift();
         assert_ne!(
-            wash,
+            lifted,
             theme.surface(),
-            "{name}: the pane wash must not melt into the page"
+            "{name}: the focus lift must not melt into the page"
         );
-        let step = (luminance(wash) - luminance(theme.surface())).abs();
+        let step = (luminance(lifted) - luminance(theme.surface())).abs();
         assert!(
             step >= 4.0,
-            "{name}: a {step:.1}-unit step is not a visible wash (wash {wash:?}, page {:?})",
+            "{name}: a {step:.1}-unit step is not a visible lift (lifted {lifted:?}, page {:?})",
             theme.surface()
         );
         assert!(
             step <= 20.0,
-            "{name}: a {step:.1}-unit wash is a highlight, not a page state — it would \
+            "{name}: a {step:.1}-unit lift is a highlight, not a page state — it would \
                  wash out every tone resolved for the page"
         );
         // A keyboard-ownership cue must never read as a text selection.
         assert_ne!(
-            wash,
+            lifted,
             theme.selected(),
-            "{name}: the pane wash must not equal the selection tone"
+            "{name}: the focus lift must not equal the selection tone"
         );
-        // The lift is applied **additively** to every background in the pane, so
-        // each band keeps its elevation above the page and the document's ladder
-        // survives. The condition for that is headroom, and the token layer
-        // *enforces* it rather than assuming it: `pane_focus()` scales the
-        // declared wish back to the largest step this palette can absorb, so no
-        // band can clamp. (Asserted structurally below, over hostile palettes as
-        // well as the built-ins.)
+        // The lift is applied **additively** to every background on the frame, so each
+        // band keeps its elevation above the page and the frame's ladder survives. The
+        // condition for that is headroom, and the token layer *enforces* it rather than
+        // assuming it: `focus_lift()` scales the declared wish back to the largest step
+        // this palette can absorb, so no band can clamp. (Asserted structurally below,
+        // over hostile palettes as well as the built-ins.)
         let delta = theme
-            .pane_focus_delta()
-            .unwrap_or_else(|| panic!("{name}: the built-in schemes must carry a pane wash"));
-        for band in theme.pane_bands() {
+            .focus_lift_delta()
+            .unwrap_or_else(|| panic!("{name}: the built-in schemes must carry a focus lift"));
+        for band in theme.lift_bands() {
             assert!(
-                survives_the_lift(theme.surface(), theme.pane_focus(), band),
-                "{name}: the derived wash must never clamp {band:?}"
+                survives_the_lift(theme.surface(), theme.focus_lift(), band),
+                "{name}: the derived lift must never clamp {band:?}"
             );
         }
-        // And the derived delta is the declared wish, unclamped, on a palette that
-        // has room — the clamp must not quietly shrink every scheme.
+        // And the derived delta is the declared wish, unclamped, on a palette that has
+        // room — the clamp must not quietly shrink every scheme.
         let wished = |w: Color, p: Color| -> i16 {
             let (wr, _, _) = rgb(w);
             let (pr, _, _) = rgb(p);
@@ -90,26 +89,26 @@ fn pane_focus_is_a_small_but_visible_wash_in_every_color_scheme() {
         if name != "paper" {
             assert_eq!(
                 delta[0],
-                wished(theme.pane_focus_bg, theme.surface()),
+                wished(theme.focus_lift_bg, theme.surface()),
                 "{name}: a palette with headroom keeps the declared step exactly"
             );
         }
-        // The page's own foreground must stay legible on it without any
-        // re-seat, because the wash covers prose the renderers never touch.
-        let text_step = (luminance(theme.fg()) - luminance(wash)).abs();
+        // The page's own foreground must stay legible on it without any re-seat,
+        // because the lift covers prose the renderers never touch.
+        let text_step = (luminance(theme.fg()) - luminance(lifted)).abs();
         assert!(
             text_step >= 100.0,
-            "{name}: body text must stay legible on the pane wash ({text_step:.0})"
+            "{name}: body text must stay legible on the focus lift ({text_step:.0})"
         );
     }
 }
 
-/// `pane_lifted()` must lift **exactly** the fields the headroom classification
+/// `frame_lifted()` must lift **exactly** the fields the headroom classification
 /// calls backgrounds — no more, no less.
 ///
-/// This is the test that closes the drift between the two lists. It is *derived*
-/// from `background_fields()` rather than enumerating a handful of fields, because a
-/// hand-picked list is precisely how the original bug survived: a field was added,
+/// This is the test that closes the drift between the two lists. It is *derived* from
+/// `background_fields()` rather than enumerating a handful of fields, because a
+/// hand-picked list is precisely how the original defect survived: a field was added,
 /// classified, and never lifted, and a nine-field assertion had no way to notice the
 /// tenth.
 ///
@@ -121,10 +120,10 @@ fn pane_focus_is_a_small_but_visible_wash_in_every_color_scheme() {
 /// page would change the document's *meaning* (a running hue means the same thing at
 /// either page level), which is a worse failure than a flattened band.
 #[test]
-fn pane_lifted_lifts_exactly_the_classified_backgrounds() {
+fn frame_lifted_lifts_exactly_the_classified_backgrounds() {
     let theme = Theme::default();
-    let lifted = theme.pane_lifted();
-    let delta = theme.pane_focus_delta().expect("zen carries a wash");
+    let lifted = theme.frame_lifted();
+    let delta = theme.focus_lift_delta().expect("zen carries a lift");
     let shift = |c: Color| -> Color {
         match rgb_opt(c) {
             Some((r, g, b)) => {
@@ -135,8 +134,11 @@ fn pane_lifted_lifts_exactly_the_classified_backgrounds() {
         }
     };
 
-    let before = theme.background_fields();
-    let after = lifted.background_fields();
+    // Both sides are iterators (the classification is walked, never allocated), so the
+    // pair is collected once here for the pairwise assertion below. The production path
+    // pays no allocation; this test pays one, once.
+    let before: Vec<_> = theme.background_fields().collect();
+    let after: Vec<_> = lifted.background_fields().collect();
     assert_eq!(before.len(), after.len(), "the field sets must correspond");
 
     for ((field, was, is_background), (_, now, _)) in before.iter().zip(after.iter()) {
@@ -145,32 +147,31 @@ fn pane_lifted_lifts_exactly_the_classified_backgrounds() {
             assert_eq!(
                 now,
                 &shift(*was),
-                "{field}: classified as a pane background but not lifted — its \
+                "{field}: classified as a frame background but not lifted — its \
                      elevation above the page would be truncated"
             );
         } else {
             assert_eq!(
                 now, was,
-                "{field}: classified as NOT a pane background but it moved — \
-                     foregrounds and foreign surfaces must not drift with the page"
+                "{field}: classified as NOT a frame background but it moved — \
+                     foregrounds and non-surfaces must not drift with the page"
             );
         }
     }
 }
 
 /// Lifting the *theme* must be exactly equivalent to restyling every cell of the
-/// painted pane — that equivalence is what lets the renderer take the cheap path
-/// (`Theme::pane_lifted`) instead of the per-cell one, and it is what keeps the
-/// field list in `pane_lifted` honest: a background that is not lifted there
-/// fails here.
+/// painted frame — that equivalence is what lets the renderer take the cheap path
+/// (`Theme::frame_lifted`) instead of the per-cell one, and it is what keeps the field
+/// list in `frame_lifted` honest: a background that is not lifted there fails here.
 ///
-/// "Background" is the operative word: foregrounds are semantic and must not
-/// move, or a running hue would change meaning with the keyboard's location.
+/// "Background" is the operative word: foregrounds are semantic and must not move, or
+/// a running hue would change meaning with the keyboard's location.
 #[test]
-fn pane_lifted_theme_matches_a_cell_wise_restyle() {
+fn frame_lifted_theme_matches_a_cell_wise_restyle() {
     let theme = Theme::default();
-    let lifted = theme.pane_lifted();
-    let delta = theme.pane_focus_delta().expect("zen carries a wash");
+    let lifted = theme.frame_lifted();
+    let delta = theme.focus_lift_delta().expect("zen carries a lift");
     let shift = |c: Color| match rgb_opt(c) {
         Some((r, g, b)) => {
             let f = |c: u8, d: i16| (c as i16 + d).clamp(0, 255) as u8;
@@ -179,12 +180,28 @@ fn pane_lifted_theme_matches_a_cell_wise_restyle() {
         None => c,
     };
 
-    // Every background the transcript reaches for moves by exactly the delta.
+    // Every background the frame reaches for moves by exactly the delta — including
+    // the chrome the band-scoped revision left behind (the composer panel above all:
+    // left unlifted it reads *brighter* than the page it sits on).
     for (label, before, after) in [
         ("page", theme.app_bg, lifted.app_bg),
         ("body", theme.menu_bg, lifted.menu_bg),
         ("code", theme.code_bg, lifted.code_bg),
         ("raised", theme.element_bg, lifted.element_bg),
+        ("panel", theme.panel_bg, lifted.panel_bg),
+        (
+            "input active",
+            theme.input_bg_active,
+            lifted.input_bg_active,
+        ),
+        (
+            "input inactive",
+            theme.input_bg_inactive,
+            lifted.input_bg_inactive,
+        ),
+        ("toast", theme.toast_bg, lifted.toast_bg),
+        ("which-key", theme.which_key_bg, lifted.which_key_bg),
+        ("backdrop", theme.backdrop, lifted.backdrop),
         (
             "command card",
             theme.command_band_bg,
@@ -203,10 +220,10 @@ fn pane_lifted_theme_matches_a_cell_wise_restyle() {
     assert_eq!(lifted.text_muted, theme.text_muted);
     assert_eq!(lifted.running_fg, theme.running_fg);
     assert_eq!(lifted.info, theme.info);
-    assert_eq!(lifted.pane_marker_fg, theme.pane_marker_fg);
+    assert_eq!(lifted.entry_marker_fg, theme.entry_marker_fg);
 
     // And the lift is a translation: every separation is invariant.
-    for band in theme.pane_bands() {
+    for band in theme.lift_bands() {
         let before = luminance(band) - luminance(theme.surface());
         let after = luminance(shift(band)) - luminance(lifted.surface());
         assert!(
@@ -216,17 +233,16 @@ fn pane_lifted_theme_matches_a_cell_wise_restyle() {
     }
 }
 
-/// Every reachable palette must land on **one** of the two correct answers, and
-/// never on a third: either a wash that preserves the whole ladder, or the gutter
-/// fallback. This is the sweep the earlier design never ran — it only checked the
-/// five built-in schemes, so a hand-authored theme could produce a wash that
-/// clamped its own bands.
+/// Every reachable palette must land on **one** of the two correct answers, and never
+/// on a third: either a lift that preserves the whole ladder, or the rail fallback.
+/// This is the sweep the earlier design never ran — it only checked the five built-in
+/// schemes, so a hand-authored theme could produce a lift that clamped its own bands.
 ///
-/// The palettes covered are exactly the ones a user can reach: the built-ins
-/// through the scheme table (already swept elsewhere), the custom palettes built
-/// from arbitrary hex semantics, and the two `Reset` archetypes.
+/// The palettes covered are exactly the ones a user can reach: the built-ins through
+/// the scheme table (already swept elsewhere), the custom palettes built from
+/// arbitrary hex semantics, and the two `Reset` archetypes.
 #[test]
-fn every_reachable_palette_lands_on_a_correct_pane_cue() {
+fn every_reachable_palette_lands_on_a_correct_focus_cue() {
     let custom = ColorSchemeConfig::default();
     let mut palettes: Vec<(String, Theme)> = Vec::new();
     for scheme in Theme::available_color_schemes() {
@@ -235,8 +251,8 @@ fn every_reachable_palette_lands_on_a_correct_pane_cue() {
             Theme::from_color_scheme(&scheme.id, &custom),
         ));
     }
-    // Extremes a custom `colors` block can actually produce: near-white paper, near
-    // -black ink, and a page that sits above and below its own surfaces.
+    // Extremes a custom `colors` block can actually produce: near-white paper,
+    // near-black ink, and a page that sits above and below its own surfaces.
     for (label, background, surface, text) in [
         ("near-white", "#fefefe", "#ffffff", "#101010"),
         ("near-black", "#010101", "#050505", "#e0e0e0"),
@@ -256,112 +272,111 @@ fn every_reachable_palette_lands_on_a_correct_pane_cue() {
     }
 
     for (label, theme) in palettes {
-        if !theme.has_pane_wash() {
+        if !theme.has_focus_lift() {
             // The fallback must still be a real cue.
             assert_ne!(
-                theme.pane_focus_edge_style(),
+                theme.focus_rail_style(),
                 Style::default(),
-                "{label}: a palette without a wash needs a fallback cue"
+                "{label}: a palette without a lift needs a fallback cue"
             );
             continue;
         }
         assert!(
-            theme.pane_focus_delta().is_some(),
-            "{label}: has_pane_wash must imply a delta"
+            theme.focus_lift_delta().is_some(),
+            "{label}: has_focus_lift must imply a delta"
         );
-        for band in theme.pane_bands() {
+        for band in theme.lift_bands() {
             assert!(
-                survives_the_lift(theme.surface(), theme.pane_focus(), band),
-                "{label}: the derived wash would clamp {band:?}"
+                survives_the_lift(theme.surface(), theme.focus_lift(), band),
+                "{label}: the derived lift would clamp {band:?}"
             );
         }
         // And the cue is a *visible* step, or it is not a cue.
-        let step = (luminance(theme.pane_focus()) - luminance(theme.surface())).abs();
-        assert!(step >= 1.0, "{label}: a {step:.2}-unit wash is nominal");
+        let step = (luminance(theme.focus_lift()) - luminance(theme.surface())).abs();
+        assert!(step >= 1.0, "{label}: a {step:.2}-unit lift is nominal");
     }
 }
 
-/// A palette with **no headroom** must lose the wash, not flatten its own
-/// document.
+/// A palette with **no headroom** must lose the lift, not flatten its own frame.
 ///
-/// This is the case the earlier design could not express: it declared the wash
-/// per *archetype* and trusted the literal, so a `Chromatic` theme whose bands
-/// sat at the pole the lift travels toward had no way to say "this palette cannot
-/// carry a whole-pane cue". The clamp now measures the palette and answers
-/// honestly — the transcript takes the gutter form instead of a washed-out page.
+/// This is the case the earlier design could not express: it declared the cue per
+/// *archetype* and trusted the literal, so a `Chromatic` theme whose bands sat at the
+/// pole the lift travels toward had no way to say "this palette cannot carry a
+/// whole-frame cue". The clamp now measures the palette and answers honestly — the
+/// transcript takes the rail form instead of a washed-out page.
 #[test]
-fn a_palette_without_headroom_refuses_the_wash() {
-    // A band already sitting on the ceiling the lift travels toward: shifting it
-    // would clamp, and clamping it is exactly the flattening this design exists to
-    // avoid. There is no legal step, so there is no wash.
+fn a_palette_without_headroom_refuses_the_lift() {
+    // A band already sitting on the ceiling the lift travels toward: shifting it would
+    // clamp, and clamping it is exactly the flattening this design exists to avoid.
+    // There is no legal step, so there is no lift.
     let pinned = Theme {
         app_bg: Color::Rgb(250, 250, 250),
-        pane_focus_bg: Color::Rgb(255, 255, 255),
+        focus_lift_bg: Color::Rgb(255, 255, 255),
         code_bg: Color::Rgb(255, 255, 255),
         ..Default::default()
     };
     assert!(
-        !pinned.has_pane_wash(),
+        !pinned.has_focus_lift(),
         "a band pinned at the pole leaves no room for the lift"
     );
-    assert_eq!(pinned.pane_focus(), Color::Reset);
-    // …and the fallback still names a pane-scoped background, so the crossing is
-    // not silent on that palette either.
-    assert_ne!(pinned.pane_focus_edge_style(), Style::default());
+    assert_eq!(pinned.focus_lift(), Color::Reset);
+    // …and the fallback still names a frame-scoped background, so the crossing is not
+    // silent on that palette either.
+    assert_ne!(pinned.focus_rail_style(), Style::default());
 
-    // The same palette becomes usable the moment the band gives back one unit —
-    // the refusal is a measurement, not a blacklist.
+    // The same palette becomes usable the moment the band gives back one unit — the
+    // refusal is a measurement, not a blacklist.
     let one_unit = Theme {
         code_bg: Color::Rgb(254, 254, 254),
         ..pinned
     };
-    assert!(one_unit.has_pane_wash());
-    assert_eq!(one_unit.pane_focus(), Color::Rgb(251, 251, 251));
+    assert!(one_unit.has_focus_lift());
+    assert_eq!(one_unit.focus_lift(), Color::Rgb(251, 251, 251));
 }
 
-/// A wash that *would* clamp is **scaled back**, not clamped. The distinction is
-/// the whole point: clamping truncates the step (and silently flattens the
-/// band it truncated), while scaling preserves the ladder at a smaller
-/// magnitude — the cue stays honest about how much room there is.
+/// A lift that *would* clamp is **scaled back**, not clamped. The distinction is the
+/// whole point: clamping truncates the step (and silently flattens the band it
+/// truncated), while scaling preserves the ladder at a smaller magnitude — the cue
+/// stays honest about how much room there is.
 #[test]
-fn an_oversized_wash_is_scaled_back_to_the_headroom() {
-    // One band pinned at the top of the range: the lift may travel at most as far
-    // as that band's headroom allows.
+fn an_oversized_lift_is_scaled_back_to_the_headroom() {
+    // One band pinned at the top of the range: the lift may travel at most as far as
+    // that band's headroom allows.
     let theme = Theme {
         app_bg: Color::Rgb(10, 10, 10),
         code_bg: Color::Rgb(250, 250, 250),
-        pane_focus_bg: Color::Rgb(200, 200, 200),
+        focus_lift_bg: Color::Rgb(200, 200, 200),
         ..Default::default()
     };
     let delta = theme
-        .pane_focus_delta()
+        .focus_lift_delta()
         .expect("there is headroom, just little");
     assert_eq!(
         delta[0], 5,
         "the lift is bounded by the band's 5 units of room, not by the declared 190"
     );
     assert!(
-        survives_the_lift(theme.surface(), theme.pane_focus(), theme.code_surface()),
-        "the derived wash must not clamp the band"
+        survives_the_lift(theme.surface(), theme.focus_lift(), theme.code_surface()),
+        "the derived lift must not clamp the band"
     );
     // The derived tone is the *scaled* step, not the declared wish.
-    assert_eq!(theme.pane_focus(), Color::Rgb(15, 15, 15));
+    assert_eq!(theme.focus_lift(), Color::Rgb(15, 15, 15));
 }
 
 /// A hand-authored override moves the **wish**, never the invariant.
 ///
-/// The configuration surface exists so a theme can state these two tones. It must
-/// not exist as a way to flatten a transcript: an override that lands inside a
-/// band's headroom is scaled like any other wish, and one that points back at the
-/// page is refused outright.
+/// The configuration surface exists so a theme can state these two tones. It must not
+/// exist as a way to flatten a frame: an override that lands inside a band's headroom
+/// is scaled like any other wish, and one that points back at the page is refused
+/// outright.
 #[test]
-fn a_theme_override_cannot_flatten_the_pane() {
+fn a_theme_override_cannot_flatten_the_frame() {
     use crate::color_scheme::ThemeFile;
 
     let file = ThemeFile {
         components: Some(crate::color_scheme::ComponentThemesConfig {
-            pane: Some(crate::color_scheme::PaneThemeConfig {
-                wash_bg: Some("#ffffff".to_string()),
+            frame: Some(crate::color_scheme::FrameThemeConfig {
+                lift_bg: Some("#ffffff".to_string()),
                 marker_fg: Some("#888888".to_string()),
             }),
             ..Default::default()
@@ -369,19 +384,19 @@ fn a_theme_override_cannot_flatten_the_pane() {
         ..Default::default()
     };
     let theme = Theme::from_theme_file(&file);
-    assert_eq!(theme.pane_marker_fg, Color::Rgb(136, 136, 136));
-    for band in theme.pane_bands() {
+    assert_eq!(theme.entry_marker_fg, Color::Rgb(136, 136, 136));
+    for band in theme.lift_bands() {
         assert!(
-            survives_the_lift(theme.surface(), theme.pane_focus(), band),
+            survives_the_lift(theme.surface(), theme.focus_lift(), band),
             "an override must not clamp {band:?}"
         );
     }
 
-    // An override that names the page itself is a no-op, not a silent wash.
+    // An override that names the page itself is a no-op, not a silent lift.
     let flat = ThemeFile {
         components: Some(crate::color_scheme::ComponentThemesConfig {
-            pane: Some(crate::color_scheme::PaneThemeConfig {
-                wash_bg: Some("#070808".to_string()),
+            frame: Some(crate::color_scheme::FrameThemeConfig {
+                lift_bg: Some("#070808".to_string()),
                 marker_fg: None,
             }),
             ..Default::default()
@@ -389,8 +404,8 @@ fn a_theme_override_cannot_flatten_the_pane() {
         ..Default::default()
     };
     let flat = Theme::from_theme_file(&flat);
-    assert!(!flat.has_pane_wash(), "a zero-step wash is not a cue");
-    assert_eq!(flat.pane_focus(), Color::Reset);
+    assert!(!flat.has_focus_lift(), "a zero-step lift is not a cue");
+    assert_eq!(flat.focus_lift(), Color::Reset);
 }
 
 /// The entry marker holds a **fixed absolute tone**, so it must stay distinguishable
@@ -405,8 +420,8 @@ fn the_entry_marker_stays_distinguishable_from_the_lifted_page() {
     let custom = ColorSchemeConfig::default();
     for scheme in Theme::available_color_schemes() {
         let theme = Theme::from_color_scheme(&scheme.id, &custom);
-        let marker = theme.pane_marker_fg;
-        for (state, page) in [("blurred", theme.surface()), ("lifted", theme.pane_focus())] {
+        let marker = theme.entry_marker_fg;
+        for (state, page) in [("blurred", theme.surface()), ("lifted", theme.focus_lift())] {
             if page == Color::Reset || marker == Color::Reset {
                 continue;
             }
@@ -429,7 +444,7 @@ fn the_entry_marker_stays_distinguishable_from_the_lifted_page() {
 fn entry_focus_marker_is_neutral_and_visible() {
     for name in ["zen", "midnight", "nord", "catppuccin", "paper"] {
         let theme = Theme::from_color_scheme(name, &ColorSchemeConfig::default());
-        let marker = theme.pane_marker_fg;
+        let marker = theme.entry_marker_fg;
         let (r, g, b) = rgb(marker);
         // Neutral: no channel may dominate, so the marker cannot be mistaken
         // for a hue-coded lifecycle state.
@@ -634,23 +649,23 @@ fn custom_running_override_and_wcag_specimen_ratio() {
 fn entry_focus_is_reverse_video_on_a_structured_profile() {
     // VT100 / getty: no colour latitude at all, so the cue is the modifier.
     let mono = Theme::monochrome();
-    assert_eq!(mono.pane_marker_fg, Color::Reset);
-    assert_eq!(mono.pane_focus(), Color::Reset);
+    assert_eq!(mono.entry_marker_fg, Color::Reset);
+    assert_eq!(mono.focus_lift(), Color::Reset);
     assert!(
-        mono.pane_marker_style()
+        mono.entry_marker_style()
             .add
             .contains(graticule_canvas::Modifier::REVERSE),
         "a VT100 says \"the keyboard is on this entry\" with reverse video"
     );
 
-    // ANSI-16 keeps the named slots: the pane cannot be lifted (its page is
-    // the terminal's own background) and the marker uses the brightest
-    // discrete slot rather than an RGB the console would quantize away.
+    // ANSI-16 keeps the named slots: the page cannot be lifted (it *is* the
+    // terminal's own background) and the marker uses the brightest discrete slot
+    // rather than an RGB the console would quantize away.
     let hybrid = Theme::ansi16();
-    assert_eq!(hybrid.pane_focus(), Color::Reset);
-    assert_eq!(hybrid.pane_marker_fg, Color::White);
-    assert!(!matches!(hybrid.pane_marker_fg, Color::Rgb(..)));
-    assert_eq!(hybrid.pane_marker_style().fg, Color::White);
+    assert_eq!(hybrid.focus_lift(), Color::Reset);
+    assert_eq!(hybrid.entry_marker_fg, Color::White);
+    assert!(!matches!(hybrid.entry_marker_fg, Color::Rgb(..)));
+    assert_eq!(hybrid.entry_marker_style().fg, Color::White);
     // Liveness is a named slot too — never an RGB.
     assert!(!matches!(hybrid.running(), Color::Rgb(..)));
 }

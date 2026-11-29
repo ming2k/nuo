@@ -100,7 +100,7 @@ fn thread_bar_posture_tokens_join_with_pure_whitespace_no_punctuation_soup() {
         row.contains("DEVELOPER  auto  open  Audit auth"),
         "peer tokens use a plain two-column gap, no glyph: {row}"
     );
-    assert!(!row.contains('·') && !row.contains('|'), "{row}");
+    assert!(!row.contains('\u{00B7}') && !row.contains('|'), "{row}");
 }
 
 #[test]

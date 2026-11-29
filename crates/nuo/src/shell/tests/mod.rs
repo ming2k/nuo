@@ -122,7 +122,6 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             initial_init_options: nuo_protocol::ThreadInitOptions::default(),
             project_scope: None,
             live_session_id: "session-test".to_string(),
-            workspace_security: nuo_protocol::WorkspaceSecuritySnapshot::default(),
             tui_config: nuo_view::tui_config::TuiConfig::default(),
             sessions_overview: Vec::new(),
             switching_session: None,
@@ -221,7 +220,6 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             websearch_config: None,
             config_dropdown: None,
             config_selected_rect: None,
-            pre_attach: None,
             dashboard_filter: String::new(),
             dashboard_filtering: false,
             dashboard_view_usage: false,
@@ -236,7 +234,6 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             host_kill_confirm: None,
             host_kill_confirm_id: None,
             switch_to_target: None,
-            pending_help_action: None,
             palette_recents: Default::default(),
             pending_fold_copy: None,
             command_log_scroll: 0,
@@ -272,7 +269,6 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             editor_key: String::new(),
             editor_model: String::new(),
             editor_model_settings_only: false,
-            editor_target_is_builtin: false,
             editor_effort: "high".to_string(),
             editor_effort_levels: Vec::new(),
             editor_thinking_available: false,
@@ -477,13 +473,13 @@ mod input;
 mod link_resilience;
 mod modal;
 mod notices;
-mod pre_attach_gate;
 mod provider_routes;
 mod runtime_views;
 mod steering_admission;
 mod stream_discard;
 mod transcript;
 mod transport_setback;
+mod trust_review;
 mod turn_header_time;
 mod verb_and_instance_baseline;
 mod view_state;

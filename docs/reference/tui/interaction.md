@@ -66,24 +66,25 @@ A printable key pressed while the transcript owns the keyboard is inert — it i
 
 #### How the crossing reads on screen
 
-Both planes announce ownership in the **background** channel, because exactly one of them owns the keyboard (`[INV-FOCUS-04]`). They differ in *scale*, not in channel: the composer's panel is a four-row block, the transcript is the whole viewport, so the transcript's step is small and the cue is carried by area.
+Both planes announce ownership in the **background** channel, because exactly one of them owns the keyboard (`[INV-FOCUS-04]`). They differ in *scale*, not in channel: the composer's panel is a four-row block, the transcript plane owns the whole frame, so the transcript's step is small and the cue is carried by area.
 
 | Plane state | Cue |
 | --- | --- |
-| `Composer` | the input panel is lit (`input_surface()`); the transcript stays on the page tone |
-| `Transcript(Browse)` | the **pane wash**: the whole transcript surface lifted one quiet step (`Theme::pane_lifted()`, the effective tone from `pane_focus()`) |
-| `Transcript(Entry)` | the wash, plus one **marker vertical bar** in the highlighted entry's gutter (`Theme::pane_marker_glyph()` in `pane_marker_style()`) |
+| `Composer` | the input panel is lit (`input_surface()`); the frame stays on the page tone |
+| `Transcript(Browse)` | the **focus lift**: every background of the frame raised one quiet step (`Theme::frame_lifted()`, the effective tone from `focus_lift()`) |
+| `Transcript(Entry)` | the lift, plus one **marker vertical bar** in the highlighted entry's gutter (`Theme::entry_marker_glyph()` in `entry_marker_style()`) |
 
-Two properties are load-bearing:
+Three properties are load-bearing:
 
 - **Area, not edges.** The cue covers every column the reader is reading. An earlier rail tinted only the two gutter columns, so the pane announced itself at its extremes and nowhere in the middle.
+- **The frame, not the transcript band.** A focus state is a property of the *screen*. Lifting only `transcript_area` left the head band and the footer stack on the old page tone, so one screen carried three page levels and two full-width hard edges with nothing to explain them — and the composer panel (`input_surface_inactive()`, the low chrome rung) ended up only a few units above the stretched page — nearly fused with the body directly above it instead of standing off it at the rung the palette gave it. The lift therefore moves every background the frame paints, and the composer's active/inactive pair keeps its exact rung against the page actually on screen.
 - **The row is never repainted.** A header row's tone is the disclosure × lifecycle × interaction composition, and painting a background under it inverted the running hue and the collapsed muted rung the renderers had resolved on purpose — the pointed-at entry became a highlighted component instead of part of a live surface. The marker is a quiet vertical bar (`▎`) in the gutter, so the row keeps its composition and nothing needs contrast re-seating.
 
-Both cues are zero-layout: the wash adds no row and moves no column, the marker lives in reserved gutter columns, so crossing never reflows the pane.
+Both cues are zero-layout: the lift adds no row and moves no column, the marker lives in reserved gutter columns, so crossing never reflows the pane.
 
-The wash is a **theme** fact rather than a post-pass: `draw_transcript` renders the stream with `Theme::pane_lifted()`, so every renderer paints the lifted pane through the struct it already reads. The lift is additive and background-only — every background shifts by the page's delta, no foreground moves — so each band keeps its exact separation from the page.
+The lift is a **theme** fact rather than a post-pass: `begin_stage_frame` resolves one `FramePaint` from the *base* palette (asking it once — the same headroom walk that decides *whether* a lift is possible produces its magnitude) and paints the frame surface, the head band, the body and the footer stack through it. Everything the shell draws into the same frame afterwards — the composer, the model bar, the find bar, the completion popup, the permission sheet and the other interaction sheets, the overlay family, the provider-delete confirm, the toasts — is handed that same contract (`StageRender::paint`), so one page tone is a property of the frame rather than a rule each call site has to remember. Both cue painters are methods on the contract (`FramePaint::paint_cue`, `FramePaint::paint_entry_marker`) rather than free functions taking a bare `&Theme`: the "paint the cue from the palette" mistake does not typecheck. The lift is additive and background-only — every background shifts by the page's delta, no foreground moves — so each band keeps its exact separation from the page.
 
-Whether a palette can carry a wash is **measured**, not declared: `has_pane_wash()` requires an RGB page and channel headroom above every band the transcript builds, and the declared tone is scaled back to the largest step the palette can absorb. A palette with no honest step (ANSI-16 / VT100's `Reset` page, or one whose bands sit at a channel limit) takes the gutter fallback — the largest region those profiles can afford to tint. On `Structured` (VT100 / monochrome) the fallback and the marker both degrade to reverse video, the archetype's only background vocabulary.
+Whether a palette can carry the lift is **measured**, not declared: `has_focus_lift()` requires an RGB page and channel headroom above every band the frame builds, and the declared tone is scaled back to the largest step the palette can absorb. A palette with no honest step (ANSI-16 / VT100's `Reset` page, or one whose bands sit at a channel limit) takes the rail fallback — the largest region those profiles can afford to tint. On `Structured` (VT100 / monochrome) the fallback and the marker both degrade to reverse video, the archetype's only background vocabulary.
 
 The marker is **not** `selected_bg`: "the keyboard is on this entry" must never read as "this text is selected".
 
@@ -103,7 +104,7 @@ Because the same render pass both paints and registers hit rects, a click and th
 
 ## 4. Mutation Vocabulary
 
-Applied changes are described as typed mutations (`AppMutation`, with `Buffer`, `TranscriptEdit`, `ChromeEdit`, and `CompletionSignal` variants) in `crates/nuo/src/shell/event_loop/mutations.rs`. Coordination state that must *not* be mirrored into the app — dirty flags, the viewed session id, responding state, trust-gate dismissal — lives in a separate `UiRuntime` (`crates/nuo/src/shell/event_loop/runtime.rs`).
+Applied changes are described as typed mutations (`AppMutation`, with `Buffer`, `TranscriptEdit`, `ChromeEdit`, and `CompletionSignal` variants) in `crates/nuo/src/shell/event_loop/mutations.rs`. Coordination state that must *not* be mirrored into the app — dirty flags, the viewed session id, and responding state — lives in a separate `UiRuntime` (`crates/nuo/src/shell/event_loop/runtime.rs`).
 
 ---
 
@@ -139,7 +140,7 @@ When a component, task, or agent turn is actively executing, user actions are st
 | *Scene name* | The current scene's verbs (e.g. **Diff viewer**: next file, mark reviewed) | no dialog is open |
 | Recent | Up to five entries you ran recently | you have run something before |
 | Tabs | Every other open tab, with its <kbd>Alt-N</kbd> chord | more than one tab is open |
-| Go to · Session · Actions · App | Destinations and global commands | always |
+| Go to  Session  Actions  App | Destinations and global commands | always |
 
 Each row shows the key that runs the same verb without the palette. That key reflects your `[keybindings]` remaps, and a test resolves every advertised key through the real router. An entry that applies here but cannot run right now (*Interrupt* while idle, *Copy entry* with nothing highlighted) is dimmed and shows why. Pressing <kbd>Enter</kbd> on it repeats the reason and leaves the palette open.
 

@@ -10,12 +10,17 @@
 //! The vocabulary lives in the contract layer because embedders construct
 //! sources through the public builder API; the registry that enforces the
 //! invariants lives in `nuo-engine`.
+pub mod epoch;
 pub mod plan;
 pub mod view;
 
+pub use epoch::{
+    BaselineDrift, BaselineOrigin, FROZEN_INPUT_KEYS, InputDigestRecord, RULE_BEARING_KEYS,
+    ThreadContextBaseline, WorkspaceContextSnapshot,
+};
 pub use plan::{
-    Budget, ContextNotice, ContextPlan, Elision, NoticeKind, Overflow, PlannedBlock,
-    PlannedBlockRecord, PrefixDrift, Resume,
+    Budget, ContextNotice, ContextPlan, DriftBasis, Elision, NoticeKind, Overflow, PlannedBlock,
+    PlannedBlockRecord, PrefixDrift, Resume, content_digest,
 };
 pub use view::{ContextMeasurement, ContextPlanView, PlannedBlockView};
 

@@ -385,6 +385,7 @@ impl ThreadRegistry {
             teardown_token: Some(cancel),
             shared_config: Some(self.shared_config.clone()),
             shared_provider_usage: Some(self.shared_provider_usage.clone()),
+            shared_fs_watcher: self.shared_fs_watcher(),
             phase_sink: Some(phase_sink),
         };
         self.building
@@ -636,6 +637,8 @@ impl ThreadRegistry {
             command_catalog,
             initial_provider: boot.initial_provider_name.clone(),
             initial_model: boot.initial_model_name.clone(),
+            initial_effort: boot.initial_effort.clone(),
+            initial_thinking: boot.initial_thinking,
             created_at: std::time::Instant::now(),
             last_activity: Mutex::new(std::time::Instant::now()),
             last_seen_tick: std::sync::atomic::AtomicU64::new(0),

@@ -204,6 +204,24 @@ impl TunableSettings {
             }
         }
     }
+
+    /// Overlay `overrides` on top of `self` in place: every key present in
+    /// `overrides` replaces the corresponding entry in `self`; absent keys
+    /// fall through untouched (ADR-0277).
+    pub fn overlay_in_place(&mut self, overrides: &TunableSettings) {
+        for (key, value) in &overrides.0 {
+            self.0.insert(key.clone(), value.clone());
+        }
+    }
+
+    /// Return a new [`TunableSettings`] with `overrides` applied on top of
+    /// `self` (ADR-0277).
+    #[must_use]
+    pub fn overlay(&self, overrides: &TunableSettings) -> TunableSettings {
+        let mut merged = self.clone();
+        merged.overlay_in_place(overrides);
+        merged
+    }
 }
 
 impl<'a> IntoIterator for &'a TunableSettings {
@@ -285,5 +303,31 @@ mod tests {
         assert_eq!(setting.as_rung(), Some("turbo"));
         assert_eq!(setting.as_known_effort(), None);
         assert_eq!(setting.as_flag(), None);
+    }
+
+    #[test]
+    fn overlay_replaces_present_keys_and_preserves_unmentioned_defaults() {
+        let mut route_default = TunableSettings::new();
+        route_default.set_effort(Some(Effort::High));
+        route_default.set_thinking(Some(true));
+        route_default.set("custom_knob", TunableSetting::from("base"));
+
+        let mut thread_override = TunableSettings::new();
+        thread_override.set_effort(Some(Effort::Low));
+        thread_override.set("extra_knob", TunableSetting::from("thread"));
+
+        let merged = route_default.overlay(&thread_override);
+        assert_eq!(merged.effort(), Some(Effort::Low));
+        assert_eq!(merged.thinking(), Some(true));
+        assert_eq!(
+            merged.get("custom_knob").and_then(TunableSetting::as_rung),
+            Some("base")
+        );
+        assert_eq!(
+            merged.get("extra_knob").and_then(TunableSetting::as_rung),
+            Some("thread")
+        );
+        // Base defaults are untouched.
+        assert_eq!(route_default.effort(), Some(Effort::High));
     }
 }

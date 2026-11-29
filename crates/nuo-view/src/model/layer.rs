@@ -155,7 +155,11 @@ fn preferred_layer(notice: &AgentNotice) -> ContentLayer {
         | NoticeKind::NudgeInjected
         | NoticeKind::ReviewAlert
         | NoticeKind::ImageInputWithheld
-        | NoticeKind::PayloadRelief => ContentLayer::Absorbed,
+        | NoticeKind::PayloadRelief
+        // A moved project context is a durable fact about this thread, not a
+        // transient toast: it stays readable for as long as the thread keeps its
+        // frozen copy, which is exactly what `/context rebase` ends.
+        | NoticeKind::ContextBaseline => ContentLayer::Absorbed,
     }
 }
 
@@ -222,7 +226,7 @@ mod tests {
     use super::*;
     use nuo_tool::NoticeSeverity;
 
-    const KINDS: [NoticeKind; 8] = [
+    const KINDS: [NoticeKind; 10] = [
         NoticeKind::CheckpointReplay,
         NoticeKind::NudgeInjected,
         NoticeKind::ReviewAlert,
@@ -231,6 +235,8 @@ mod tests {
         NoticeKind::Configuration,
         NoticeKind::CommandAck,
         NoticeKind::ImageInputWithheld,
+        NoticeKind::PayloadRelief,
+        NoticeKind::ContextBaseline,
     ];
 
     fn notice(kind: NoticeKind) -> AgentNotice {

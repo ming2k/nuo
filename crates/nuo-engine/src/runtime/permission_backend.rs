@@ -1,14 +1,12 @@
-//! Bridge from [`nuo_guardrails::PermissionBackend`] to [`nuo_persistence::db::PersistenceHandle`].
+//! Bridge from [`nuo_security::PermissionBackend`] to [`nuo_persistence::db::PersistenceHandle`].
 //!
-//! Keeps `nuo-guardrails` free of a direct `nuo-persistence` dependency (ADR-0188) while
+//! Keeps `nuo-security` free of a direct `nuo-persistence` dependency (ADR-0188) while
 //! routing all durable permission rules through `nuo.db` (ADR-0212).
 use std::collections::HashMap;
 
-use nuo_guardrails::{
-    LoadedPermissionRules, PermissionBackend, PermissionRule, PermissionScopeKey,
-};
 use nuo_persistence::db::PersistenceHandle;
 use nuo_persistence::db::permissions::{PermissionRuleEffect, PermissionScopeTarget};
+use nuo_security::{LoadedPermissionRules, PermissionBackend, PermissionRule, PermissionScopeKey};
 
 /// SQLite-backed permission backend operating through a [`PersistenceHandle`].
 #[derive(Clone)]

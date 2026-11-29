@@ -69,8 +69,8 @@ fn collapsed_hover_tints_to_affordance_hue() {
 
 /// Keyboard focus is a **marker**, not a tint.
 ///
-/// The transcript answers "who owns the keyboard?" through the pane wash
-/// (painted once over the whole viewport) plus this entry marker, so
+/// The transcript answers "who owns the keyboard?" through the frame's focus
+/// lift (the whole frame raised one quiet step) plus this entry marker, so
 /// `Shift-Tab` reads as a surface swap. A foreground tint cannot do that — it
 /// is invisible on an expanded step and easily out-shone by a lifecycle
 /// accent on a collapsed one.
@@ -97,7 +97,7 @@ fn focus_is_a_marker_not_a_tint() {
 #[test]
 fn focus_marker_is_not_the_selection_tone() {
     let theme = Theme::default();
-    let marker = theme.pane_marker_style();
+    let marker = theme.entry_marker_style();
     assert_ne!(marker.fg, theme.selected());
     assert_ne!(marker.fg, theme.surface());
     assert_ne!(marker.fg, theme.input_surface_inactive());
@@ -348,5 +348,5 @@ fn ansi16_interaction_preserves_discrete_yellow() {
         "focus rides the marker, so the text stays on its discrete rung"
     );
     // The ANSI-16 marker is a named token, not an RGB mix.
-    assert!(!matches!(theme.pane_marker_style().fg, Color::Rgb(..)));
+    assert!(!matches!(theme.entry_marker_style().fg, Color::Rgb(..)));
 }

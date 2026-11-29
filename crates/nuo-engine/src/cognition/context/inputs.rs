@@ -174,6 +174,37 @@ impl ContextInputs {
     pub fn empty() -> Self {
         Self::default()
     }
+
+    /// Freeze the `Workspace`-stable half of this context.
+    ///
+    /// The set is derived, not listed: every [`InputKey`] whose stability is
+    /// [`Stability::Workspace`] is captured, so declaring a new workspace-derived
+    /// input joins the baseline the day it exists (`[INV-CTXEPOCH-01]`). A
+    /// hand-maintained list here would be a second declaration of stability, and
+    /// the first one to drift would be the one nobody was reading.
+    pub fn workspace_snapshot(&self) -> nuo_protocol::WorkspaceContextSnapshot {
+        nuo_protocol::WorkspaceContextSnapshot {
+            project_rules: self.project_rules.clone(),
+            project_instructions: self.project_instructions.clone(),
+            workspace_topology: self.workspace_topology.clone(),
+        }
+    }
+
+    /// Replace the `Workspace`-stable half with a frozen baseline.
+    ///
+    /// This is the M5 restore: after it, every source in the `Workspace` band is
+    /// pure again *with respect to the thread*, because the values it reads are
+    /// the ones the thread was assembled from, not the ones on disk now
+    /// (ADR-0273). Session and route inputs are untouched: a `/model` or
+    /// `/language` decision is the user acting now.
+    pub fn restore_workspace_snapshot(
+        &mut self,
+        snapshot: &nuo_protocol::WorkspaceContextSnapshot,
+    ) {
+        self.project_rules = snapshot.project_rules.clone();
+        self.project_instructions = snapshot.project_instructions.clone();
+        self.workspace_topology = snapshot.workspace_topology.clone();
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +218,117 @@ mod tests {
         assert_eq!(InputKey::ProjectRules.stability(), Stability::Workspace);
         assert_eq!(InputKey::ToolSurface.stability(), Stability::Route);
         assert_eq!(InputKey::ResponseLanguage.stability(), Stability::Session);
+    }
+
+    #[test]
+    fn the_frozen_half_is_exactly_the_workspace_band() {
+        // `[INV-CTXEPOCH-01]`: the baseline set is derived from stability, so the
+        // snapshot and the digest set can never disagree with the declaration.
+        let mut inputs = ContextInputs::empty();
+        inputs.project_rules = "rules".to_string();
+        inputs.workspace_topology = Some("topology".to_string());
+        inputs.response_language = nuo_protocol::ResponseLanguage::parse("zh-CN").ok();
+        inputs.user_instructions = vec![nuo_protocol::ScopedInstruction {
+            id: "user:0".to_string(),
+            source: nuo_protocol::InstructionSource::User,
+            ordinal: 0,
+            selector: nuo_protocol::InstructionSelector::default(),
+            text: "be brief".to_string(),
+        }];
+
+        let snapshot = inputs.workspace_snapshot();
+        assert_eq!(snapshot.project_rules, "rules");
+        assert_eq!(snapshot.workspace_topology.as_deref(), Some("topology"));
+
+        let keys: Vec<String> = snapshot
+            .digests()
+            .into_iter()
+            .map(|record| record.key)
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                "project_instructions",
+                "project_rules",
+                "workspace_topology"
+            ],
+            "the frozen set is the Workspace band in `FROZEN_INPUT_KEYS` order, \
+             and it never includes a Session or Route input"
+        );
+    }
+
+    #[test]
+    fn restoring_a_baseline_reverts_the_workspace_band_only() {
+        let mut inputs = ContextInputs::empty();
+        inputs.project_rules = "new rules".to_string();
+        inputs.response_language = nuo_protocol::ResponseLanguage::parse("ja").ok();
+        inputs.identity_preamble = "You are Nuo.".to_string();
+
+        let baseline = nuo_protocol::ThreadContextBaseline::birth(
+            nuo_protocol::WorkspaceContextSnapshot {
+                project_rules: "frozen rules".to_string(),
+                ..Default::default()
+            },
+            1,
+        );
+        inputs.restore_workspace_snapshot(&baseline.snapshot);
+        assert_eq!(inputs.project_rules, "frozen rules");
+        assert_eq!(
+            inputs.identity_preamble, "You are Nuo.",
+            "the identity is a Route input: a baseline never rewrites it"
+        );
+        assert!(
+            inputs.response_language.is_some(),
+            "a session decision survives the restore; it is the user acting now, \
+             not a workspace file moving under them"
+        );
+    }
+
+    #[test]
+    fn baseline_drift_names_the_inputs_that_moved() {
+        let mut live = ContextInputs::empty();
+        live.project_rules = "rules v1".to_string();
+        live.workspace_topology = Some("members v1".to_string());
+
+        let mut baseline = nuo_protocol::ThreadContextBaseline::birth(live.workspace_snapshot(), 1);
+        baseline.inputs = live.workspace_snapshot().digests();
+        assert_eq!(
+            live.workspace_snapshot().drift_from(&baseline),
+            nuo_protocol::BaselineDrift::None
+        );
+
+        let mut topology_only = live.clone();
+        topology_only.workspace_topology = Some("members v2".to_string());
+        let drift = topology_only.workspace_snapshot().drift_from(&baseline);
+        assert_eq!(drift.moved_inputs(), ["workspace_topology".to_string()]);
+        assert!(
+            !drift.moved_instructions(),
+            "a topology summary is reference data, not a rule change"
+        );
+
+        let mut rules = live.clone();
+        rules.project_rules = "rules v2".to_string();
+        let drift = rules.workspace_snapshot().drift_from(&baseline);
+        assert_eq!(drift.moved_inputs(), ["project_rules".to_string()]);
+        assert!(
+            drift.moved_instructions(),
+            "a rules document moving is the one a human must decide whether to adopt"
+        );
+    }
+
+    #[test]
+    fn a_baseline_without_digests_is_not_compared() {
+        let mut live = ContextInputs::empty();
+        live.project_rules = "anything".to_string();
+        let baseline = nuo_protocol::ThreadContextBaseline::birth(
+            nuo_protocol::WorkspaceContextSnapshot::default(),
+            1,
+        );
+        assert_eq!(
+            live.workspace_snapshot().drift_from(&baseline),
+            nuo_protocol::BaselineDrift::None,
+            "an unrecorded comparison is not a finding"
+        );
     }
 
     #[test]

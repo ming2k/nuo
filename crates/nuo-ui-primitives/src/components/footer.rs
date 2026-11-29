@@ -159,6 +159,26 @@ pub fn modal_footer_text(hints: &[FooterHint], width: usize) -> String {
     layout_footer(hints, &[], width).text
 }
 
+/// Whether `hints` would be degraded to the overflow token at `width`.
+///
+/// Exposed so a caller whose overflow token would *contradict* the footer (the
+/// `F1` help card is the one place `F1 more` cannot honestly be printed) can ask
+/// the ladder instead of re-measuring the labels itself. Re-measuring is how a
+/// width rule silently drifts from the painter.
+pub fn footer_overflows(hints: &[FooterHint], width: usize) -> bool {
+    let theme = Theme::default();
+    let affordances: Vec<super::keycap::KeyAffordance> =
+        hints.iter().map(|h| h.to_key_affordance()).collect();
+    super::keycap::layout_affordances(
+        &affordances,
+        width,
+        &theme,
+        graticule_canvas::Color::Reset,
+        Some("more"),
+    )
+    .has_overflow
+}
+
 /// Build the footer text for `width`, accepting custom-band hints.
 #[cfg(test)]
 pub(crate) fn modal_footer_text_with_extra(

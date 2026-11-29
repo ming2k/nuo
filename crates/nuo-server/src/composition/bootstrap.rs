@@ -76,15 +76,22 @@ pub struct BootstrapParams {
     /// harness's posture gate reads it before parking a human request.
     /// `None` on one-shot CLI paths that never attach.
     pub human_channel: Option<Arc<nuo_protocol::human_request::HumanChannelAccountant>>,
-    /// Session-lifetime cancellation token: passed through to the
-    /// background `/schedule` scheduler so it stops when the harness is torn
-    /// down (suspension, kill, server drain) instead of ticking forever.
-    /// `None` = process-lifetime scheduling (single-session frontends).
+    /// Session-lifetime cancellation token: binds every session-scoped
+    /// background task (skills reactive watcher, MCP config watcher, MCP
+    /// periodic catalog refresh, initial background reloads) so they stop
+    /// promptly when the harness is torn down (suspension, kill, purge, server
+    /// drain, or drop) (ADR-0278 `[INV-WATCH-03]`).
+    /// `None` = session-drop-bound token (in-process frontends and tests).
     pub teardown_token: Option<tokio_util::sync::CancellationToken>,
     /// Server-wide authoritative configuration shared across all hosted sessions.
     pub shared_config: Option<crate::SharedConfig>,
     /// Server-wide authoritative connection usage shared across all hosted sessions.
     pub shared_provider_usage: Option<crate::SharedConnectionUsage>,
+    /// Server-wide multiplexed filesystem watcher shared across all hosted
+    /// sessions (ADR-0278 `[INV-WATCH-01]`). When `None`, assembly creates a
+    /// single session-scoped [`nuo_host::FsWatcher`] shared between that
+    /// session's watchers and released on session teardown.
+    pub shared_fs_watcher: Option<nuo_host::FsWatcher>,
     /// Optional readiness-stage sink (ADR-0133). The hosted-session builder
     /// uses it to publish [`nuo_protocol::ThreadPhase::Preparing`] transitions
     /// while local assembly runs. Tests and in-process frontends pass `None`.
@@ -120,6 +127,10 @@ pub struct Bootstrap {
     pub initial_provider_name: String,
     /// The model name the UI should display at startup.
     pub initial_model_name: String,
+    /// Effective reasoning effort resolved for this thread at startup (ADR-0277).
+    pub initial_effort: Option<String>,
+    /// Effective thinking switch resolved for this thread at startup (ADR-0277).
+    pub initial_thinking: Option<bool>,
     /// Complete server-owned command/completion vocabulary for this session.
     pub command_catalog: nuo_tool::CommandCatalog,
     /// The primary agent (same `Arc` as `agent_for_session_end`), exposed so
@@ -248,6 +259,9 @@ struct Assembler {
     unattended_at_start: bool,
     confined_at_start: bool,
     human_channel: Option<Arc<nuo_protocol::human_request::HumanChannelAccountant>>,
+    teardown_token: tokio_util::sync::CancellationToken,
+    teardown_guard: tokio_util::sync::DropGuard,
+    fs_watcher: Option<nuo_host::FsWatcher>,
     shared_config: crate::SharedConfig,
     shared_provider_usage: crate::SharedConnectionUsage,
     phase_sink: Option<PhaseSink>,
@@ -259,6 +273,8 @@ struct Assembler {
     open_picker_on_start: bool,
     provider_holder: Arc<RwLock<Arc<dyn Provider>>>,
     agent_provider: Arc<ProxyProvider>,
+    initial_effort: Option<String>,
+    initial_thinking: Option<bool>,
 }
 
 impl Assembler {
@@ -286,11 +302,30 @@ impl Assembler {
             unattended: unattended_at_start,
             confined: confined_at_start,
             human_channel,
-            teardown_token: _,
+            teardown_token,
             shared_config,
             shared_provider_usage,
+            shared_fs_watcher,
             phase_sink,
         } = params;
+        // Bind a child token to the caller's teardown token (or create a fresh
+        // one for in-process/one-shot callers) and guard it with a `DropGuard`
+        // that moves from `Assembler` into `ThreadDriver`. If assembly fails,
+        // times out, or the driver drops/cancels, every session background task
+        // exits promptly (ADR-0278 `[INV-WATCH-03]`).
+        let teardown_token = teardown_token
+            .map(|parent| parent.child_token())
+            .unwrap_or_default();
+        let teardown_guard = teardown_token.clone().drop_guard();
+        let fs_watcher = shared_fs_watcher.or_else(|| {
+            match nuo_host::FsWatcher::new(nuo_host::FsWatcher::DEFAULT_DEBOUNCE) {
+                Ok(w) => Some(w),
+                Err(error) => {
+                    tracing::warn!(%error, "could not initialize session filesystem watcher");
+                    None
+                }
+            }
+        });
         Self::publish_stage(phase_sink.as_ref(), nuo_protocol::PrepareStage::Thread);
         debug_assert!(
             matches!(
@@ -370,17 +405,20 @@ impl Assembler {
         // Before this the task leaked past teardown and ticked against a dead
         // channel forever. `None` (a plain process-lifetime scheduler) remains
         // available for single-session frontends that tear down with the process.
-        // C6: overlay the session's provider/model pin onto the effective config
-        // before building the initial provider. A session that previously ran
-        // `/models` reopens on its own provider instead of the global default,
-        // so one session's choice never bleeds into another. Done after the session
-        // is loaded (and, for resume, after `resume` swapped in its data).
-        if let Some(selection) = session.provider_selection().await {
+        // C6 / ADR-0277: overlay the session's provider/model/tuning pin onto
+        // the effective config before building the initial provider. A session
+        // that previously ran `/models` or edited its effort reopens on its own
+        // provider and tunings instead of the global default, so one session's
+        // choice never bleeds into another. Done after the session is loaded
+        // (and, for resume, after `resume` swapped in its data).
+        let selection = session.provider_selection().await;
+        if let Some(ref selection) = selection {
             config.default_connection = selection.connection.clone();
-            if let Some(model) = selection.model {
-                config.default_model = Some(model);
+            if let Some(ref model) = selection.model {
+                config.default_model = Some(model.clone());
             }
         }
+        let thread_tunings = selection.as_ref().map(|s| &s.tunings);
 
         // The catalog returns `None` when no real channel resolves (empty config or
         // an unknown default). Install the explicit `NoProvider` sentinel so the
@@ -393,14 +431,32 @@ impl Assembler {
         // round-trip in front of `Ready` and, before ADR-0133, in front of Welcome.
         Self::publish_stage(phase_sink.as_ref(), nuo_protocol::PrepareStage::Provider);
         let session_id = session.id().await;
-        let initial_provider: Arc<dyn Provider> = nuo_model_routing::build_provider_for_model(
+        let resolved_selection = nuo_model_routing::build_route_selection_with_rules(
             &config,
             provider_id,
             config.default_model.as_deref(),
             Some(&session_id),
+            &[],
+            thread_tunings,
         )
-        .or_else(|| nuo_model_routing::build_provider_for(&config, provider_id))
-        .unwrap_or_else(|| Arc::new(nuo_engine::NoProvider));
+        .or_else(|| {
+            nuo_model_routing::build_route_selection_with_rules(
+                &config,
+                provider_id,
+                None,
+                Some(&session_id),
+                &[],
+                thread_tunings,
+            )
+        });
+        let (initial_provider, initial_effort, initial_thinking): (
+            Arc<dyn Provider>,
+            Option<String>,
+            Option<bool>,
+        ) = match resolved_selection {
+            Some(sel) => (sel.provider, sel.effort, sel.thinking),
+            None => (Arc::new(nuo_engine::NoProvider), None, None),
+        };
 
         let provider_holder = Arc::new(RwLock::new(initial_provider));
         let agent_provider = Arc::new(ProxyProvider::new(provider_holder.clone()));
@@ -416,6 +472,9 @@ impl Assembler {
             unattended_at_start,
             confined_at_start,
             human_channel,
+            teardown_token,
+            teardown_guard,
+            fs_watcher,
             shared_config,
             shared_provider_usage,
             phase_sink,
@@ -427,6 +486,8 @@ impl Assembler {
             open_picker_on_start,
             provider_holder,
             agent_provider,
+            initial_effort,
+            initial_thinking,
         })
     }
 
@@ -450,12 +511,6 @@ impl Assembler {
         // session. A remote outage must never delay `Ready` (ADR-0133).
         Self::publish_stage(self.phase_sink.as_ref(), nuo_protocol::PrepareStage::Skills);
         let skills_registry = Arc::new(SkillRegistry::load_local(&skills_config).await);
-        {
-            let remote_registry = Arc::clone(&skills_registry);
-            tokio::spawn(async move {
-                remote_registry.reload().await;
-            });
-        }
         // A content-admitted `.nuo/skills/<name>/SKILL.md` wins over a same-named
         // user or remote skill by priority. Surface every newly observed shadow so
         // that prompt injection cannot hide behind normal precedence. Install the
@@ -485,7 +540,26 @@ impl Assembler {
                 }
             })));
         }
-        skills_registry.spawn_reactive_watcher();
+        // Subscribe to the shared multiplexed FsWatcher (ADR-0278). The reactive
+        // watcher runs an immediate background `reload()` (including remote
+        // sources) on startup and exits cleanly when `teardown_token` fires.
+        // If no FsWatcher is available, still perform the single cancellable
+        // remote refresh so remote skills populate in the background.
+        if !self.teardown_token.is_cancelled() {
+            if let Some(ref fs_watcher) = self.fs_watcher {
+                skills_registry.spawn_reactive_watcher(fs_watcher, self.teardown_token.clone());
+            } else {
+                let remote_registry = Arc::clone(&skills_registry);
+                let cancel = self.teardown_token.clone();
+                tokio::spawn(async move {
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => {}
+                        () = remote_registry.reload() => {}
+                    }
+                });
+            }
+        }
         skills_registry
     }
 
@@ -770,6 +844,9 @@ impl Assembler {
         subagent_tool_handle
             .bind_instruction_provider_kind(agent.instruction_provider_kind_handle());
         subagent_tool_handle.bind_workspace_security(agent.workspace_security_handle());
+        // A child assembles the thread's frozen project context, not today's files
+        // (ADR-0273 `[INV-CTXEPOCH-08]`).
+        subagent_tool_handle.bind_context_baseline(agent.context_baseline_handle());
         subagent_tool_handle.bind_execution_policy(agent.execution_policy());
         // Every subagent opens its own session beneath this one, so its transcript is
         // durable while it runs and the mid-turn projection gate has a real target.
@@ -832,9 +909,10 @@ impl Assembler {
         // independent axes. Opening a path grants none of them.
         // `.nuo/config.toml` may declare `[mcp.*]` servers (which execute
         // processes) and `[[hooks]]` entries (which run shell commands at lifecycle
-        // points); its `.nuo/skills` and `.nuo/commands` trees inject
-        // project-authored prompt text (skills can also shadow the user's own
-        // same-named skills by priority). Loading those automatically from a
+        // points); its `.nuo/skills` tree injects project-authored prompt text
+        // (skills can also shadow the user's own same-named skills by
+        // priority). `.nuo/commands` is not read: no loader ships, and RFC-0007
+        // §7.2 records it as an excluded source. Loading those automatically from a
         // cloned or vendored working tree is the same class of hazard as an npm
         // `postinstall` script or a git hook: a malicious repo must not gain code
         // execution — or prompt injection, which for an agent holding tools is
@@ -852,19 +930,22 @@ impl Assembler {
             if security_snapshot.hooks.is_trusted() && !project_hooks.is_empty() {
                 self.config.merge_project_hooks(project_hooks);
             }
+            // One loader, one gate (ADR-0273): the live project context this
+            // bootstrap installs is the same value the thread's baseline freezes,
+            // so a fresh thread and a restored one read the workspace the same way.
             if security_snapshot.instructions.is_trusted() {
-                match crate::product::project::load_project_rules(root) {
-                    Ok(rules) => agent.set_project_rules(rules),
-                    Err(error) => {
-                        tracing::warn!(%error, "trusted project rules could not be loaded")
+                match crate::product::project::load_workspace_context(
+                    Some(root),
+                    &security_snapshot,
+                ) {
+                    Ok(snapshot) => {
+                        agent.set_project_rules(snapshot.project_rules);
+                        agent.set_project_instructions(snapshot.project_instructions);
                     }
-                }
-                match crate::product::project::load_project_instructions(root) {
-                    Ok(instructions) => agent.set_project_instructions(instructions),
                     Err(error) => {
                         tracing::error!(
                             %error,
-                            "trusted project instructions could not be loaded; continuing without them"
+                            "trusted project context could not be loaded; continuing without it"
                         );
                         let _ = self.resp_tx.send(round_response(
                             &self.session.id().await,
@@ -920,11 +1001,27 @@ impl Assembler {
     /// config watching, and the startup posture notices.
     async fn connect_mcp(&self, built: &BuiltHarness) -> McpWiring {
         let command_catalog = crate::composition::startup::command_catalog(&[]);
-        // Wire universal asset attestation verifier into mcp.
-        let attestation_ledger = nuo_persistence::AssetAttestationLedger::load();
-        let ledger_for_mcp = attestation_ledger.clone();
-        crate::runtime::mcp::set_attestation_verifier(Arc::new(move |locator, spec| {
-            ledger_for_mcp.is_trusted(locator, spec)
+        // Wire the user-plane asset verifier into mcp. One ledger, one
+        // projection (`[INV-SEC-11]`): the verifier asks the same table the
+        // project plane uses, keyed by `workspace_key = 'user'`.
+        let asset_ledger = nuo_persistence::user_assets::UserAssetLedger::load();
+        crate::runtime::mcp::set_attestation_verifier(Arc::new(move |asset, spec| {
+            let Ok(decisions) = asset_ledger.decisions() else {
+                // Unreadable decisions fail closed: an unverifiable asset is not
+                // an authorized one.
+                return false;
+            };
+            let domain = asset.domain();
+            let stored = decisions.iter().find(|row| row.domain == domain);
+            nuo_persistence::workspace_security::project_user_asset(
+                stored,
+                &spec.fingerprint(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            )
+            .is_trusted()
         }));
 
         // Wire workspace security trust verifier into mcp so MCP server
@@ -946,21 +1043,36 @@ impl Assembler {
             self.config.mcp.clone(),
             built.agent.dynamic_tool_sink(),
         ));
-        mcp_runtime.spawn_list_change_worker();
-        let mcp_runtime_for_bg = Arc::clone(&mcp_runtime);
-        tokio::spawn(async move {
-            mcp_runtime_for_bg.refresh_all().await;
-        });
-        nuo_engine::dynamic::spawn_refresh(McpCatalog::new(mcp_runtime.clone()));
+        if !self.teardown_token.is_cancelled() {
+            mcp_runtime.spawn_list_change_worker();
+            let mcp_runtime_for_bg = Arc::clone(&mcp_runtime);
+            let mcp_refresh_cancel = self.teardown_token.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    () = mcp_refresh_cancel.cancelled() => {}
+                    () = mcp_runtime_for_bg.refresh_all() => {}
+                }
+            });
+            nuo_engine::dynamic::spawn_refresh(
+                McpCatalog::new(mcp_runtime.clone()),
+                self.teardown_token.clone(),
+            );
 
-        // Kernel-driven reactive configuration watcher for MCP hot-updates.
-        spawn_mcp_config_watcher(
-            Arc::clone(&mcp_runtime),
-            self.workspace_root.clone(),
-            Arc::clone(&built.workspace_security),
-            self.resp_tx.clone(),
-            self.session.id().await,
-        );
+            // Kernel-driven reactive configuration watcher for MCP hot-updates,
+            // multiplexed onto the shared FsWatcher hub and bound to teardown_token (ADR-0278).
+            if let Some(ref fs_watcher) = self.fs_watcher {
+                spawn_mcp_config_watcher(
+                    Arc::clone(&mcp_runtime),
+                    self.workspace_root.clone(),
+                    Arc::clone(&built.workspace_security),
+                    self.resp_tx.clone(),
+                    self.session.id().await,
+                    fs_watcher,
+                    self.teardown_token.clone(),
+                );
+            }
+        }
         if self.unattended_at_start {
             built.agent.set_unattended(true);
             if let Err(error) = self.session.set_unattended(true).await {
@@ -1122,6 +1234,21 @@ impl Assembler {
             agent.restore_disabled_tools(self.session.disabled_tools().await);
             agent.restore_round_count(self.session.round_counter().await);
 
+            // Restore the thread's frozen project context (ADR-0273). This must
+            // happen before any request is assembled, or the thread's first turn
+            // after a resume would read today's `AGENTS.md` and quietly change the
+            // prompt its own transcript describes. The install also reports a
+            // moved project context, because opening a thread is the first moment
+            // it can be heard (`[INV-CTXEPOCH-06]`).
+            let installed =
+                crate::product::project::install_context_baseline(agent, &self.session).await;
+            if let Some(notice) = installed.notice {
+                let _ = self.resp_tx.send(round_response(
+                    &self.session.id().await,
+                    RoundEvent::Notice(notice),
+                ));
+            }
+
             // Restore the session-scoped unattended posture. This is
             // the server-restart recovery path: a session that died unattended
             // reopens unattended — attach, lazy-resume, and boot rehost all flow
@@ -1263,6 +1390,7 @@ impl Assembler {
             extra_commands: Arc::new(crate::handlers::slash_handler::SlashCommandRegistry::new()),
             websearch_shared,
             background_jobs,
+            _teardown_guard: self.teardown_guard,
         });
 
         Bootstrap {
@@ -1274,6 +1402,8 @@ impl Assembler {
             token_ledger,
             initial_provider_name,
             initial_model_name,
+            initial_effort: self.initial_effort,
+            initial_thinking: self.initial_thinking,
             command_catalog,
             agent: agent_for_session_end,
             security: workspace_security,
@@ -1283,23 +1413,23 @@ impl Assembler {
     }
 }
 
-/// Asynchronous inotify-backed filesystem watcher for automatic MCP hot-updates.
+/// Asynchronous multiplexed filesystem watcher for automatic MCP hot-updates
+/// (ADR-0278 `[INV-WATCH-01]`..`[INV-WATCH-04]`).
+///
+/// Subscribes to the shared [`nuo_host::FsWatcher`] hub and exits promptly when
+/// `cancel` fires, dropping its RAII [`nuo_host::WatchSubscription`] and
+/// releasing its `Arc<McpRuntime>` handle.
 fn spawn_mcp_config_watcher(
     mcp_runtime: Arc<McpRuntime>,
     workspace_root: Option<PathBuf>,
     workspace_security: Arc<WorkspaceSecurityStore>,
     resp_tx: mpsc::UnboundedSender<AgentResponse>,
     session_id: String,
-) {
+    fs_watcher: &nuo_host::FsWatcher,
+    cancel: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
     let workspace_root = workspace_root.map(|r| r.canonicalize().unwrap_or(r));
-
-    let mut watcher = match nuo_host::FsWatcher::new(nuo_host::FsWatcher::DEFAULT_DEBOUNCE) {
-        Ok(w) => w,
-        Err(err) => {
-            tracing::warn!(error = %err, "could not initialize MCP config filesystem watcher");
-            return;
-        }
-    };
+    let mut subscription = fs_watcher.subscribe();
 
     // 1. Watch user config directory
     let user_config_file = nuo_host::paths::get().agent_config_file();
@@ -1307,26 +1437,33 @@ fn spawn_mcp_config_watcher(
     if let Some(user_config_dir) = user_config_file.parent()
         && user_config_dir.exists()
     {
-        let _ = watcher.watch(user_config_dir, false);
+        let _ = subscription.watch(user_config_dir, false);
     }
 
     // 2. Watch workspace directory and .nuo directory
     if let Some(ref root) = workspace_root {
         if root.exists() {
-            let _ = watcher.watch(root, false);
+            let _ = subscription.watch(root, false);
         }
         let workspace_nuo_dir = root.join(".nuo");
         if workspace_nuo_dir.exists() {
-            let _ = watcher.watch(&workspace_nuo_dir, false);
+            let _ = subscription.watch(&workspace_nuo_dir, false);
         }
     }
 
-    let mut events_rx = watcher.subscribe();
-
     tokio::spawn(async move {
-        let mut watcher = watcher;
-        while let Ok(event) = events_rx.recv().await {
+        loop {
+            let event = tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                event = subscription.recv() => match event {
+                    Some(event) => event,
+                    None => break,
+                },
+            };
             // Dynamic watch attachment: if .nuo was just created, start watching it.
+            // `WatchSubscription::watch` is idempotent, so repeated events never
+            // double-count refcounts.
             if let Some(ref root) = workspace_root {
                 let ws_nuo = root.join(".nuo");
                 let canon_nuo = root
@@ -1339,7 +1476,7 @@ fn spawn_mcp_config_watcher(
                         || p.canonicalize().ok().as_ref() == Some(&canon_nuo)
                 }) && ws_nuo.exists()
                 {
-                    let _ = watcher.watch(&ws_nuo, false);
+                    let _ = subscription.watch(&ws_nuo, false);
                 }
             }
 
@@ -1435,7 +1572,11 @@ fn spawn_mcp_config_watcher(
                 effective.merge_project_mcp(project_mcp);
             }
 
-            let report = mcp_runtime.reconfigure(effective.mcp).await;
+            let report = tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                report = mcp_runtime.reconfigure(effective.mcp) => report,
+            };
             let connected_count = report.connected.iter().filter(|(_, ok)| *ok).count();
             let removed_count = report.removed.len();
 
@@ -1456,7 +1597,8 @@ fn spawn_mcp_config_watcher(
                 ));
             }
         }
-    });
+        // `subscription` and `mcp_runtime` drop here when `cancel` fires ([INV-WATCH-03]).
+    })
 }
 
 struct ServerSubagentBackgroundDispatcher {

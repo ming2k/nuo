@@ -17,6 +17,17 @@ pub enum InputAction {
     Quit,
     /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h, ADR-0131).
     OpenHelp,
+    /// Point the Help modal at one of its two views: the contextual `Now` card
+    /// (`show_all: false`) or the full `All` reference (`true`).
+    ///
+    /// A set, not a flip: `→` always means "show everything" and `←` always
+    /// means "show what applies", so the gesture never depends on the state it
+    /// lands on. The `Tab` chord is left alone — it is the composer's
+    /// steer/follow-up verb, and a second meaning inside the card that
+    /// documents it would be a lie.
+    HelpSetAll {
+        show_all: bool,
+    },
     /// Jump to tab by 0-based ordinal index (Alt+1..9, ADR-0040 [INV-KEY-01]).
     SelectTab(usize),
     /// Cycle to next tab.
@@ -551,17 +562,16 @@ pub enum InputAction {
     QuestionPrevious,
     /// Cancel the question modal.
     QuestionCancel,
-    /// Navigation/decision actions on the PreAttach
-    /// interstitial surface. The four variants mirror the Question
-    /// sheet's, but route to `PreAttachState::apply` instead of the
-    /// Question sheet's `QuestionModel::update`, keeping the two
-    /// surfaces' dispatch disjoint (no overloading of `Question*`
-    /// actions).
-    PreAttachUp,
-    PreAttachDown,
-    PreAttachToggle,
-    PreAttachSubmit,
-    PreAttachCancel,
+    /// Actions on the thread-scene workspace-trust review. Its own family,
+    /// disjoint from the question sheet's, because the review's answer is a
+    /// verb over assets rather than an option list — and because it must not
+    /// share a `Cancel`.
+    TrustReviewUp,
+    TrustReviewDown,
+    TrustReviewToggle,
+    TrustReviewVerbPrev,
+    TrustReviewVerbNext,
+    TrustReviewSubmit,
     /// Submit the input-injection panel's typed text (L3.5 β).
     InputSubmit,
     /// Cancel the input-injection panel (run the command non-interactively).

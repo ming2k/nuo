@@ -12,11 +12,16 @@ pub mod inputs;
 pub mod inspect;
 pub(crate) mod registry;
 pub mod source;
+pub mod workspace;
 
 pub use builtin::{default_policy, default_sources};
 pub use inputs::{ContextInputs, InputKey, ToolSurface};
 pub use registry::{ContextPolicyError, Policy};
 pub use source::{ContextSource, SourceOrder};
+pub use workspace::{
+    PROJECT_INSTRUCTIONS_DIR, PROJECT_RULE_FILES, detect_workspace_topology,
+    load_project_instructions, load_project_rules, load_workspace_context,
+};
 
 #[cfg(test)]
 mod tests;

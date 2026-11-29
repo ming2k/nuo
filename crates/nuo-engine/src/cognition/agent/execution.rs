@@ -16,68 +16,33 @@ const NESTED_RULES_TRUNCATION_NOTICE: &str =
     "\n\n[nested AGENTS.md truncated at 64 KiB by the context budget]";
 
 /// Resolve and admit one model-supplied path against the live workspace
-/// boundary. Kept pure so the lexical and canonical checks are testable
-/// without constructing an [`Agent`].
+/// boundary.
+///
+/// A **delegation**, not an implementation. The lexical pass, the canonical
+/// pass, the implicit temp/skills roots, and the `~` expansion all live in
+/// [`nuo_protocol::execution::resolve_contained`], which is the one containment
+/// algorithm in the workspace (`[INV-SEC-14]`, `[INV-SEC-35]`).
+///
+/// Before this delegation the function carried its own copy of both passes,
+/// written differently from the other two copies in the tree: `resolve_path` had
+/// the lexical pass and no canonical one, `confined` had the canonical pass and
+/// no lexical one, and this one had both but returned a different spelling. Three
+/// guards, three behaviours, one rule.
+///
+/// The error is the typed [`nuo_protocol::execution::PathEscape`], not a
+/// formatted string, so the caller can tell "you spelled an outside path" from
+/// "a symlink points out" — the two have different remedies and the permission
+/// prompt names the difference (`[INV-SEC-13]`).
 fn admit_model_path(
     workspace_root: &std::path::Path,
     additional_roots: &[std::path::PathBuf],
     raw: &str,
-) -> Result<std::path::PathBuf, String> {
-    let supplied = std::path::Path::new(raw);
-    let candidate = if supplied.is_absolute() {
-        supplied.to_path_buf()
-    } else {
-        workspace_root.join(supplied)
-    };
-    let normalized = nuo_protocol::execution::lexical_normalize(&candidate);
-
-    let lexical_roots = std::iter::once(workspace_root.to_path_buf())
-        .chain(additional_roots.iter().cloned())
-        .map(|root| nuo_protocol::execution::lexical_normalize(&root))
-        .collect::<Vec<_>>();
-    let lexically_admitted = lexical_roots
-        .iter()
-        .any(|root| normalized.starts_with(root))
-        || nuo_protocol::execution::admits_temp_path(&normalized)
-        || nuo_protocol::execution::admits_skills_path(&normalized);
-    if !lexically_admitted {
-        return Err(format!(
-            "path `{raw}` resolves outside the admitted workspace roots"
-        ));
-    }
-
-    // Lexical containment is not enough when a symlink inside the workspace
-    // points out of it. Canonicalize the longest existing prefix and compare
-    // against the canonical roots. A path that does not exist yet (a write) is
-    // checked through its nearest existing parent.
-    let canonical_root =
-        std::fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
-    let mut probe = normalized.as_path();
-    let canonical = loop {
-        if let Ok(path) = std::fs::canonicalize(probe) {
-            break Some(path);
-        }
-        match probe.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => probe = parent,
-            _ => break None,
-        }
-    };
-    if let Some(canonical) = canonical {
-        let admitted = canonical.starts_with(&canonical_root)
-            || additional_roots.iter().any(|root| {
-                let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
-                canonical.starts_with(root)
-            })
-            || nuo_protocol::execution::admits_temp_path(&canonical)
-            || nuo_protocol::execution::admits_skills_path(&canonical);
-        if !admitted {
-            return Err(format!(
-                "path `{raw}` escapes the admitted workspace roots through a symlink"
-            ));
-        }
-    }
-
-    Ok(candidate)
+) -> Result<std::path::PathBuf, nuo_protocol::execution::PathEscape> {
+    let roots = nuo_protocol::execution::AdmittedRoots::new(
+        workspace_root.to_path_buf(),
+        additional_roots.to_vec(),
+    );
+    nuo_protocol::execution::resolve_contained(raw, &roots, false)
 }
 
 /// Candidate external directory resolved from an out-of-workspace model path.
@@ -204,10 +169,44 @@ fn event_stream_sink(tx: mpsc::UnboundedSender<AgentEvent>, call_id: String) -> 
 
 impl nuo_tool::ToolStreamSink for ChannelStreamSink {
     fn emit(&self, stream: nuo_tool::ToolStream) {
+        // Sink 2 of 2 (RFC-0007 §8.5): the streamed chunk a user is watching.
+        // No `ToolOutput` exists yet, so `sanitize::output` cannot reach these
+        // bytes — they are the reason the count is two and not one.
+        //
+        // Structured progress ticks carry no tool bytes, so only stdout/stderr
+        // are swept; redacting a progress message would corrupt a count.
+        //
+        // One call site, not one per stream kind: the chunk is extracted, swept,
+        // and put back in the variant it came from, so `stdout` and `stderr`
+        // cannot drift into two policies.
+        let stream = match stream {
+            nuo_tool::ToolStream::Stdout(chunk) => {
+                redact_stream_chunk(chunk, nuo_tool::ToolStream::Stdout)
+            }
+            nuo_tool::ToolStream::Stderr(chunk) => {
+                redact_stream_chunk(chunk, nuo_tool::ToolStream::Stderr)
+            }
+            progress @ nuo_tool::ToolStream::Progress(_) => progress,
+        };
         let _ = self.tx.send(AgentEvent::ToolStream {
             id: self.call_id.clone(),
             stream,
         });
+    }
+}
+
+/// Sweep one streamed chunk and rebuild it in the variant it arrived in.
+///
+/// Sink 2 of 2 shares this with nothing: `redact_stream_chunk` is the *only*
+/// place a `ToolStream` byte is sanitized, so the census's `sanitize::` count is
+/// the number of sinks rather than the number of match arms.
+fn redact_stream_chunk(
+    chunk: String,
+    rebuild: fn(String) -> nuo_tool::ToolStream,
+) -> nuo_tool::ToolStream {
+    match nuo_security::enforcement::flow::sanitize::text(&chunk) {
+        Some(redacted) => rebuild(redacted),
+        None => rebuild(chunk),
     }
 }
 
@@ -242,6 +241,78 @@ fn levenshtein(left: &str, right: &str) -> usize {
         std::mem::swap(&mut previous, &mut current);
     }
     previous[right.len()]
+}
+
+/// The I/O facts the synchronous policy chain needs, resolved once per call.
+///
+/// Everything here costs something the chain must not pay for: hooks spawn
+/// processes and may park on a human; a preview may run a subprocess and is
+/// bounded by `nuo_tool::PREVIEW_TIMEOUT`; the disable masks live behind mutexes
+/// that must not be held across an `await`. Collecting them first is what lets
+/// [`nuo_security::evaluate_permission`] be a total, pure, uninterrupted read
+/// (`[INV-SEC-12]`).
+pub(crate) struct PolicyFacts {
+    pre_tool_use: crate::runtime::hooks::PreToolUseVerdict,
+    preview: Option<nuo_tool::PreviewResult>,
+    disabled: std::collections::HashSet<String>,
+    scoped_disabled: nuo_security::ScopedToolDisable,
+}
+
+impl Agent {
+    /// Resolve the policy chain's inputs for one call.
+    async fn resolve_policy_facts(
+        &self,
+        call: &nuo_tool::ToolCall,
+        tool: &Arc<dyn nuo_tool::Tool>,
+        arguments: &serde_json::Value,
+    ) -> PolicyFacts {
+        // Hooks first: a hook that denies should not pay for a preview, and a
+        // scoped-disable it emits must be visible to the gates that follow.
+        let pre_tool_use = self
+            .hooks()
+            .check_pre_tool_use(
+                call.name.as_str(),
+                arguments,
+                &self.hook_session_id(),
+                self.hook_cwd().as_deref(),
+            )
+            .await;
+        let preview = if pre_tool_use.deny.is_some() {
+            None
+        } else {
+            tokio::time::timeout(nuo_tool::PREVIEW_TIMEOUT, tool.preview(arguments))
+                .await
+                .unwrap_or_else(|_| {
+                    tracing::debug!(
+                        tool = %call.name,
+                        "tool preview timed out; continuing without a diff"
+                    );
+                    None
+                })
+        };
+        // Snapshot the masks so every gate reads one coherent view of them.
+        let disabled = self
+            .tools
+            .disabled_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let scoped_disabled = self
+            .tools
+            .scoped_disabled_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // Apply hook scoped-disables for subsequent calls in this round before
+        // running the pure permission evaluator.
+        self.apply_scoped_disables(&pre_tool_use.side.scoped_disables);
+        PolicyFacts {
+            pre_tool_use,
+            preview,
+            disabled,
+            scoped_disabled,
+        }
+    }
 }
 
 /// Keep a failed call's final progress tick in its model-facing detail.
@@ -746,7 +817,7 @@ impl Agent {
                     .map(str::to_string)
             })
             .unwrap_or_default();
-        if let Some(kind) = nuo_guardrails::shell_input::classify(&command) {
+        if let Some(kind) = nuo_security::enforcement::shell::classify(&command) {
             // No human is reachable, the operator opted out, or the platform
             // cannot fully supervise (no terminal, or no reliable wait
             // detection): seal stdin so the command fails fast with a
@@ -759,7 +830,9 @@ impl Agent {
                 return nuo_tool::InputContract::Sealed;
             }
             return nuo_tool::InputContract::Supervised {
-                expectation: Some(nuo_guardrails::shell_input::expectation(&command, kind)),
+                expectation: Some(nuo_security::enforcement::shell::expectation(
+                    &command, kind,
+                )),
             };
         }
         nuo_tool::InputContract::Sealed
@@ -1046,13 +1119,13 @@ impl Agent {
             PermissionDecision::Always => {
                 let target_dir = primary_dir.clone();
                 self.admit_additional_workspace_root(target_dir.clone());
-                self.persist_cross_workspace_root(&root, &target_dir);
+                self.record_cross_workspace_grant(&root);
                 None
             }
             PermissionDecision::AlwaysExact => {
                 let target_dir = candidate.exact_dir.clone();
                 self.admit_additional_workspace_root(target_dir.clone());
-                self.persist_cross_workspace_root(&root, &target_dir);
+                self.record_cross_workspace_grant(&root);
                 None
             }
             PermissionDecision::Reject => {
@@ -1075,45 +1148,42 @@ impl Agent {
         }
     }
 
-    /// Persist a newly approved cross-workspace root into `<workspace>/.nuo/config.toml`
-    /// and attest `TrustDomain::ExWorkspace` so subsequent sessions admit it automatically.
-    fn persist_cross_workspace_root(
-        &self,
-        workspace_root: &std::path::Path,
-        target_dir: &std::path::Path,
-    ) {
-        match nuo_persistence::config::Config::add_project_additional_root(
-            workspace_root,
-            target_dir,
-        ) {
-            Ok(entry) => {
-                tracing::info!(
-                    workspace = %workspace_root.display(),
-                    entry = %entry,
-                    "persisted cross-workspace root to .nuo/config.toml"
-                );
-                let store = nuo_persistence::workspace_security::WorkspaceSecurityStore::load();
-                match store.trust_domain(workspace_root, nuo_protocol::TrustDomain::ExWorkspace) {
-                    Ok(_) => {
-                        if let Ok(mut snap) = self.context.workspace_security.lock() {
-                            snap.ex_workspace = nuo_protocol::WorkspaceTrustState::Trusted;
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            workspace = %workspace_root.display(),
-                            error = %err,
-                            "persisted cross-workspace root but failed to update ExWorkspace trust"
-                        );
-                    }
+    /// Record an approved cross-workspace grant in the workspace trust plane
+    /// **without writing project configuration** (`[INV-SEC-10]`).
+    ///
+    /// This used to call `Config::add_project_additional_root`, which rewrote
+    /// `<workspace>/.nuo/config.toml` from inside a tool-call handler and then
+    /// attested `TrustDomain::ExWorkspace` on its own — the enforcement path
+    /// performing an admission, which is the phase inversion RFC-0007 §5.1
+    /// forbids. Three concrete consequences, all of them the reason a census row
+    /// existed for this:
+    ///
+    /// - a tool-call handler decided that *a file in the repository* should
+    ///   change, and which line of it;
+    /// - the attestation it wrote was computed over content it had just mutated,
+    ///   so the digest it recorded described its own edit rather than a reviewed
+    ///   state;
+    /// - and the write was not atomic with the attestation, so an interrupted
+    ///   approval left a persisted root that no trust state vouched for.
+    ///
+    /// The grant is now **what the user answered**: this session's admitted set,
+    /// plus a durable trust decision for the `Always` variants. A width that
+    /// outlives the session is authored by the user in `.nuo/config.toml` — the
+    /// configuration plane's job, not a handler's — which is the rule §5.7.4
+    /// already gives the `/trust` sub-modes.
+    fn record_cross_workspace_grant(&self, workspace_root: &std::path::Path) {
+        let store = nuo_persistence::workspace_security::WorkspaceSecurityStore::load();
+        match store.trust_domain(workspace_root, nuo_protocol::TrustDomain::ExWorkspace) {
+            Ok(_) => {
+                if let Ok(mut snap) = self.context.workspace_security.lock() {
+                    snap.ex_workspace = nuo_protocol::WorkspaceTrustState::Trusted;
                 }
             }
             Err(err) => {
                 tracing::warn!(
                     workspace = %workspace_root.display(),
-                    target = %target_dir.display(),
                     error = %err,
-                    "failed to persist cross-workspace root to .nuo/config.toml; keeping session-only grant"
+                    "failed to record the cross-workspace grant in the trust plane"
                 );
             }
         }
@@ -1202,8 +1272,16 @@ impl Agent {
         // session-scoped (non-persistent) or `.nuo/config.toml`-persisted
         // cross-workspace access (failing closed under autonomous/unattended).
         // `--unconfined` / `/confinement off` sessions skip this gate by design.
+        //
+        // `[INV-SEC-28]`: the gate is a **union**, not an opt-in. A tool is
+        // path-bound if it declares any file access *or* overrides
+        // `path_bound()`. The conjunction below used to read only the override,
+        // so a tool that declared `accesses()` and forgot the flag had no path
+        // gate at all — and the doc comment claimed an architecture test that
+        // did not exist (`[INV-SEC-34]`).
+        let declares_path = !tool.accesses(&arguments).0.is_empty();
         if self.is_confined()
-            && tool.path_bound()
+            && (declares_path || tool.path_bound())
             && let Some(violation) = self
                 .check_or_prompt_model_path_boundary(call, &tool, event_tx)
                 .await
@@ -1211,56 +1289,35 @@ impl Agent {
             return violation;
         }
 
-        // Permission policy chain (full async chain)
-        // Every permission gate — PreToolUse hook, disabled mask, schema
-        // validation, operation-scope gate, bash policy, and the broker's
-        // explicit-grant/development fast paths — runs
-        // as one chain evaluation (see `permission_policy`). The chain is
-        // async because some gates await (hooks, bash policy). Outcomes:
-        //   • Deny    → short-circuit with the policy's output.
-        //   • Approve → proceed under existing authority.
-        //   • MissingAuthority → interactive: ask once; auto-approve: proceed without persisting; autonomous (no human channel): fail closed.
-        //   • Pass    → (chain fallback) proceed.
+        // Pure synchronous permission evaluation (`[INV-SEC-12]`).
         let target = tool.scope_target(&arguments);
-        // Snapshot the disable masks and scope *before* the chain runs, then
-        // drop the guards — the chain is async and MutexGuards are not Send, so
-        // they must not live across the `.await`.
-        let (disabled_snapshot, scoped_snapshot) = {
-            let disabled = self
-                .tools
-                .disabled_tools
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            let scoped = self
-                .tools
-                .scoped_disabled_tools
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            (disabled, scoped)
-        };
-        let pctx = nuo_guardrails::permission_policy::PolicyContext {
+        let facts = self.resolve_policy_facts(call, &tool, &arguments).await;
+        let pctx = nuo_security::permission_policy::PolicyContext {
             tool: &tool,
             call_name: call.name.as_str(),
             arguments: &arguments,
             scope_target: target.clone(),
-            disabled: disabled_snapshot,
-            scoped_disabled: scoped_snapshot,
+            disabled: facts.disabled,
+            scoped_disabled: facts.scoped_disabled,
             unattended: self.unattended(),
+            pre_tool_use: facts.pre_tool_use,
+            preview: facts.preview,
             ctx: self, // Agent: PermissionContext
         };
 
-        match self.permission_chain().evaluate(&pctx).await {
-            nuo_guardrails::permission_policy::PolicyDecision::Pass
-            | nuo_guardrails::permission_policy::PolicyDecision::Approve => {}
-            nuo_guardrails::permission_policy::PolicyDecision::Deny { output, .. } => {
+        match nuo_security::evaluate_permission(&pctx) {
+            nuo_security::permission_policy::Verdict::Allow => {}
+            nuo_security::permission_policy::Verdict::Deny { output, kind } => {
+                // The kind is the audit value: which gate refused, in a stable
+                // spelling, without parsing the rendered message.
+                tracing::debug!(
+                    tool = %call.name,
+                    denial = kind.as_str(),
+                    "tool call denied by policy"
+                );
                 return output;
             }
-            nuo_guardrails::permission_policy::PolicyDecision::MissingAuthority {
-                request,
-                rule,
-            } => {
+            nuo_security::permission_policy::Verdict::Ask { request, rule } => {
                 if self.unattended() {
                     // Under auto-approve mode, missing authority is auto-approved
                     // in-flight without persisting a rule to `PermissionStore`.
@@ -1305,7 +1362,7 @@ impl Agent {
                     // Charge the human-thinking pause to the round so the exit
                     // gate can subtract it for an honest tokens/sec.
                     self.book_pause(parked_at.elapsed().as_millis() as u64);
-                    let preferred_rule = nuo_guardrails::PermissionRule {
+                    let preferred_rule = nuo_security::PermissionRule {
                         tool: rule.tool.clone(),
                         scope: request
                             .suggested_scope
@@ -1677,23 +1734,40 @@ impl nuo_tool::InputHandler for AgentInputSupervisor<'_> {
 #[cfg(test)]
 mod path_boundary_tests {
     use super::{admit_model_path, resolve_cross_workspace_candidate};
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+
+    struct ScratchDir(tempfile::TempDir);
+
+    impl std::ops::Deref for ScratchDir {
+        type Target = Path;
+
+        fn deref(&self) -> &Self::Target {
+            self.0.path()
+        }
+    }
+
+    impl AsRef<Path> for ScratchDir {
+        fn as_ref(&self) -> &Path {
+            self.0.path()
+        }
+    }
 
     /// A scratch root outside the platform temp directory. The production
     /// policy deliberately admits temp paths, so a tempdir fixture cannot
-    /// exercise a lexical escape.
-    fn scratch(tag: &str) -> PathBuf {
-        let base = std::env::current_dir()
-            .unwrap()
-            .join("target/test-scratch/path-boundary")
-            .join(format!("{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        base
-    }
-
-    fn cleanup(path: &Path) {
-        let _ = std::fs::remove_dir_all(path);
+    /// exercise a lexical escape. Anchored under the workspace root's
+    /// gitignored `/target/test-scratch` and cleaned up on drop.
+    fn scratch(tag: &str) -> ScratchDir {
+        let repo_target = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("manifest has a workspace-root ancestor")
+            .join("target/test-scratch/path-boundary");
+        std::fs::create_dir_all(&repo_target).unwrap();
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("{tag}-"))
+            .tempdir_in(&repo_target)
+            .unwrap();
+        ScratchDir(dir)
     }
 
     #[test]
@@ -1703,7 +1777,6 @@ mod path_boundary_tests {
         std::fs::write(root.join("src/lib.rs"), "fn main() {}").unwrap();
         assert!(admit_model_path(&root, &[], "src/lib.rs").is_ok());
         assert!(admit_model_path(&root, &[], "./src/../src/lib.rs").is_ok());
-        cleanup(&root);
     }
 
     #[test]
@@ -1711,7 +1784,6 @@ mod path_boundary_tests {
         let root = scratch("lexical");
         assert!(admit_model_path(&root, &[], "../outside.txt").is_err());
         assert!(admit_model_path(&root, &[], "/etc/passwd").is_err());
-        cleanup(&root);
     }
 
     #[test]
@@ -1722,13 +1794,11 @@ mod path_boundary_tests {
         assert!(
             admit_model_path(
                 &root,
-                std::slice::from_ref(&extra),
+                &[extra.to_path_buf()],
                 &extra.join("notes.md").to_string_lossy()
             )
             .is_ok()
         );
-        cleanup(&root);
-        cleanup(&extra);
     }
 
     #[cfg(unix)]
@@ -1739,8 +1809,6 @@ mod path_boundary_tests {
         std::fs::write(outside.join("secret"), "secret").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
         assert!(admit_model_path(&root, &[], "escape/secret").is_err());
-        cleanup(&root);
-        cleanup(&outside);
     }
 
     #[test]
@@ -1776,9 +1844,6 @@ mod path_boundary_tests {
 
         // Filesystem root `/` is never offered as a cross-workspace root.
         assert!(resolve_cross_workspace_candidate(&root, "/").is_none());
-
-        cleanup(&root);
-        cleanup(&external_repo);
     }
 
     #[cfg(unix)]
@@ -1794,8 +1859,5 @@ mod path_boundary_tests {
             candidate.exact_dir,
             std::fs::canonicalize(&outside).unwrap()
         );
-
-        cleanup(&root);
-        cleanup(&outside);
     }
 }

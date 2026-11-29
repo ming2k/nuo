@@ -328,7 +328,7 @@ pub(crate) fn parse_antigravity_quota(
         };
 
         let metric_label = match &group_name {
-            Some(g) => format!("{g} · {label}"),
+            Some(g) => format!("{g}  {label}"),
             None => label.clone(),
         };
 
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(usage.plan.as_deref(), Some("Google One AI Premium Tier"));
         assert_eq!(usage.primary_balance.as_deref(), Some("60% Quota"));
         assert_eq!(usage.metrics.len(), 2);
-        assert_eq!(usage.metrics[0].label, "Chat Models · Gemini 3.7 Flash");
+        assert_eq!(usage.metrics[0].label, "Chat Models  Gemini 3.7 Flash");
         assert_eq!(usage.metrics[0].value, "85% (Resets: 2026-09-01T12:00:00Z)");
         assert_eq!(usage.metrics[0].unit.as_deref(), Some("DAY"));
 
@@ -508,11 +508,11 @@ mod tests {
         assert_eq!(usage.metrics.len(), 4);
         assert_eq!(
             usage.metrics[0].label,
-            "Claude Models · Weekly Limit Remaining"
+            "Claude Models  Weekly Limit Remaining"
         );
         assert_eq!(
             usage.metrics[2].label,
-            "Chat Models (Gemini) · Weekly Limit Remaining"
+            "Chat Models (Gemini)  Weekly Limit Remaining"
         );
 
         if let Some(ProviderQuotaData::Periodic(periodic)) = usage.quota {

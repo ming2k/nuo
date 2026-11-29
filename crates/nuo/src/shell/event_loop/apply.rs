@@ -60,7 +60,7 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
         AppMutation::Harness {
             thread_id,
             snapshot,
-        } => apply_harness_snapshot(app, runtime, thread_id.as_deref(), snapshot),
+        } => apply_harness_snapshot(app, thread_id.as_deref(), snapshot),
         AppMutation::SessionPhase { thread_id, phase } => {
             apply_session_phase(app, thread_id.as_deref(), phase)
         }
@@ -228,12 +228,16 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
             thread_id,
             provider,
             model,
+            effort,
+            thinking,
         } => {
             let (Some(inst), is_fg) = app.threads.resolve_mut(thread_id.as_deref()) else {
                 return false;
             };
             inst.current_provider = provider;
             inst.current_model = model;
+            inst.current_effort = effort;
+            inst.current_thinking = thinking;
             is_fg
         }
         AppMutation::WebSearchConfig(snapshot) => {
@@ -247,9 +251,11 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
             apply_oauth(app, signal);
             true
         }
-        AppMutation::PreAttach(signal) => apply_pre_attach(app, runtime, signal),
-        AppMutation::PreAttachAttestationError(message) => {
-            apply_pre_attach_attestation_error(app, message)
+        AppMutation::TrustReviewAttestationError { thread_id, message } => {
+            let (Some(inst), is_fg) = app.threads.resolve_mut(thread_id.as_deref()) else {
+                return false;
+            };
+            crate::shell::trust_review::reconcile::note_attestation_error(inst, message) && is_fg
         }
 
         // ---- Telemetry / usage --------------------------------------------
@@ -439,10 +445,15 @@ fn apply_chrome_mutation(
         || prev_outcome != now_outcome
 }
 
-/// Fold a harness snapshot into the loop-status and trust-gate projection.
+/// Fold a harness snapshot into the loop-status, trust posture, and review
+/// surface of its thread.
+///
+/// Residency is the point: the snapshot is written to the *thread it belongs
+/// to*, and the review surface is mounted on (or retired from) that same
+/// thread. A background tab that owes a decision therefore keeps owing it —
+/// parked, not lost — and a tab whose content was just trusted stops owing it.
 fn apply_harness_snapshot(
     app: &mut App,
-    runtime: &UiRuntime,
     thread_id: Option<&str>,
     snapshot: nuo_protocol::HarnessSnapshot,
 ) -> bool {
@@ -461,37 +472,11 @@ fn apply_harness_snapshot(
     } else if inst.current_role.is_some() {
         inst.current_workspace.clear();
     }
-    if !is_fg {
-        return false;
-    }
-    app.session.workspace_security = snapshot.workspace_security.clone();
-    // PreAttach unmount: when the snapshot transitions
-    // to having no unresolved quarantined/changed/expired domains (or the
-    // workspace is no longer quarantined), clear the interstitial and latch
-    // the per-run gate so a subsequent periodic republish cannot re-mount
-    // within this run.
-    if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-        let gate_needed =
-            nuo_view::trust_gate::gate_request(&snapshot.workspace_security).is_some();
-        if !gate_needed {
-            tracing::info!("nuo: clearing PreAttach interstitial (workspace review resolved)");
-            app.surfaces.pre_attach = None;
-            runtime
-                .trust_gate_dismissed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-        } else if pa.submitting() {
-            // The snapshot round-tripped after submission, but the gate
-            // is still not resolved (e.g. backend attestation failure).
-            // Refresh the question model from the latest snapshot and reset
-            // submitting so the user is never permanently stuck in a submission spinner.
-            if let Some(new_state) =
-                crate::shell::PreAttachState::from_snapshot(&snapshot.workspace_security)
-            {
-                *pa = new_state;
-            }
-        }
-    }
-    true
+    inst.workspace_security = snapshot.workspace_security;
+    let review_changed = crate::shell::trust_review::reconcile::reconcile(inst);
+    // A review that appeared or retired on a background tab still changes what
+    // its TabBar pill must say, so the frame is dirty either way.
+    is_fg || review_changed
 }
 
 fn apply_session_phase(
@@ -1037,44 +1022,6 @@ fn apply_server_endpoints(app: &mut App, report: nuo_protocol::ServerEndpointsRe
         d.local_path = endpoint;
     }
     d.loading = false;
-    true
-}
-
-/// Mount the trust-gate interstitial from a snapshot unless the per-run gate
-/// already latched it dismissed.
-fn apply_pre_attach(
-    app: &mut App,
-    runtime: &UiRuntime,
-    signal: crate::shell::pre_attach::PreAttachSignal,
-) -> bool {
-    let dismissed = runtime
-        .trust_gate_dismissed
-        .load(std::sync::atomic::Ordering::SeqCst);
-    if !dismissed
-        && let Some(state) = crate::shell::PreAttachState::from_snapshot(&signal.snapshot)
-        && app.surfaces.pre_attach.is_none()
-    {
-        tracing::info!("nuo: mounting PreAttach interstitial");
-        app.surfaces.pre_attach = Some(state);
-        // PreAttach claims the keyboard; reset the composer/sheet
-        // state the way an ordinary sheet mount does.
-        app.surfaces.modal_index = 0;
-        app.park_focus_for_sheet();
-    }
-    true
-}
-
-fn apply_pre_attach_attestation_error(app: &mut App, message: String) -> bool {
-    // Gate on the surface being mounted: with no gate up, a trust
-    // notice is ordinary session flow (in-session `/trust`, the
-    // attach banner) and must keep its transcript/toast path.
-    if let Some(pa) = app.surfaces.pre_attach.as_mut() {
-        tracing::warn!(
-            %message,
-            "nuo: PreAttach trust grant failed; resuming the decision surface"
-        );
-        pa.note_attestation_error(message);
-    }
     true
 }
 

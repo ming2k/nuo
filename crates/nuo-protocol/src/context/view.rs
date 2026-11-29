@@ -24,8 +24,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ContextNotice, ContextPlan, Elision, PlannedBlock, Position, PrefixDrift, Rank, Stability,
-    Topic,
+    BaselineDrift, ContextNotice, ContextPlan, DriftBasis, Elision, PlannedBlock, Position,
+    PrefixDrift, Rank, Stability, Topic,
 };
 use crate::pressure::RequestTokenEstimate;
 
@@ -59,6 +59,13 @@ pub struct PlannedBlockView {
     /// call, so a reader can verify the accounting instead of trusting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// `[content_digest]` of `body`, or empty when the block is inactive.
+    ///
+    /// The digest a reader compares against `body` is the same value the durable
+    /// baseline stores, so "which block moved since this thread was born" is one
+    /// comparison rather than a bespoke diff (`[INV-CTXEPOCH-03]`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest: String,
 }
 
 impl PlannedBlockView {
@@ -79,6 +86,7 @@ impl PlannedBlockView {
             active: row.active,
             inactive_reason: row.inactive_reason.map(str::to_owned),
             body: body.filter(|_| row.active),
+            digest: row.digest.clone(),
         }
     }
 }
@@ -103,9 +111,26 @@ pub struct ContextPlanView {
     /// Every lossy decision the assembler made, in emission order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<ContextNotice>,
-    /// How the cacheable prefix moved since the previous request on this thread.
+    /// How the cacheable prefix moved since the comparison point named by
+    /// [`Self::drift_basis`].
     #[serde(default)]
     pub drift: PrefixDrift,
+    /// What [`Self::drift`] was compared against.
+    ///
+    /// Mandatory rather than optional: "the prompt moved" is not a finding until
+    /// a reader knows whether it moved since the previous request (a possible
+    /// defect) or since the thread's baseline (an upgraded build). Defaulting it
+    /// to `None` would let a UI print `DEFECT` for a routine binary upgrade
+    /// (`INV-CTXEPOCH-03`).
+    #[serde(default)]
+    pub drift_basis: DriftBasis,
+    /// How the frozen project context on disk differs from this thread's
+    /// baseline (`INV-CTXEPOCH-02`).
+    #[serde(default)]
+    pub baseline_drift: BaselineDrift,
+    /// The baseline epoch this request was assembled under, when one exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch: Option<u64>,
     /// The active model's declared context window. `0` when unknown.
     pub window_tokens: usize,
     /// The instruction-region ceiling derived from that window (ADR-0214).
@@ -147,6 +172,15 @@ impl ContextPlanView {
             .sum::<usize>();
         Some(attributed as isize - estimate.instructions_tokens as isize)
     }
+
+    /// Whether the drift row is a defect rather than an explained movement.
+    ///
+    /// A UI must ask this instead of [`PrefixDrift::is_defect`]: the same
+    /// `Head` movement is a defect against the previous request and a build
+    /// change against a thread baseline (`INV-CTXEPOCH-03`).
+    pub fn drift_is_defect(&self) -> bool {
+        self.drift.is_defect_against(&self.drift_basis)
+    }
 }
 
 /// One request's context as the engine measured it: the plan, plus the token
@@ -183,6 +217,7 @@ mod tests {
             elision: None,
             active,
             inactive_reason: (!active).then_some("inactive for this request"),
+            digest: String::new(),
         }
     }
 

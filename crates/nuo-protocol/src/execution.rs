@@ -247,36 +247,25 @@ pub trait ExecutionEnvironment: Send + Sync {
     /// this environment's admitted workspace roots.
     ///
     /// Relative paths resolve against `workspace_root()`. Leading `~` is expanded
-    /// to the user's home directory. Returns the resolved path if confinement is disabled,
-    /// if it falls within `workspace_root()`, or within any entry in `additional_roots()`
-    /// (plus the implicit platform temp roots — scratch files must be readable),
-    /// or `FsError::PermissionDenied` if it attempts to escape containment.
+    /// to the user's home directory.
+    ///
+    /// This is a thin delegation to [`resolve_contained`], which owns the one
+    /// containment algorithm in the workspace (`[INV-SEC-14]`). Two properties
+    /// come from that delegation rather than from this default body, and both
+    /// were wrong here before:
+    ///
+    /// - **The returned path is the checked path**, canonically resolved. This
+    ///   body used to test containment on `lexical_normalize(target)` and then
+    ///   return the *unnormalized* `target`, so a caller received a spelling
+    ///   that the check had never seen — the classic check-then-use mismatch.
+    /// - **An unconfined session still resolves symlinks** (`[INV-SEC-33]`).
+    ///   Turning confinement off widens the admitted root set to the whole
+    ///   host; it does not make path resolution optional.
     fn resolve_path(&self, raw: &str) -> Result<PathBuf, FsError> {
-        let supplied = expand_tilde(Path::new(raw));
-        let target = if supplied.is_absolute() {
-            supplied
-        } else {
-            self.workspace_root().join(supplied)
-        };
-
-        let normalized = lexical_normalize(&target);
-        let root_norm = lexical_normalize(self.workspace_root());
-        let admitted = !self.is_confined()
-            || normalized.starts_with(&root_norm)
-            || admits_temp_path(&target)
-            || admits_skills_path(&target)
-            || self
-                .additional_roots()
-                .iter()
-                .any(|extra| normalized.starts_with(lexical_normalize(extra)));
-
-        if admitted {
-            Ok(target)
-        } else {
-            Err(FsError::PermissionDenied(format!(
-                "access to '{raw}' is outside the admitted workspace roots"
-            )))
-        }
+        let roots =
+            AdmittedRoots::new(self.workspace_root().to_path_buf(), self.additional_roots());
+        resolve_contained(raw, &roots, !self.is_confined())
+            .map_err(|escape| FsError::PermissionDenied(escape.to_string()))
     }
 }
 
@@ -413,30 +402,424 @@ pub fn lexical_normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-/// Interceptor middleware for the tool execution pipeline.
+/// The roots a containment decision is made against.
 ///
-/// Enables cross-cutting concerns like large output spilling (Spill-to-Disk),
-/// secret scrubbing, and permission guards without modifying individual tool bodies.
-#[async_trait]
-pub trait ToolMiddleware: Send + Sync {
-    /// Pre-execution inspection: inspect or reject a tool call before invocation.
-    async fn pre_execute(
-        &self,
-        _tool: &str,
-        _arguments: &serde_json::Value,
-        _env: &dyn ExecutionEnvironment,
-    ) -> Result<(), String> {
-        Ok(())
+/// One value, constructed once per environment, so a decision cannot be
+/// assembled from a different root set than the one the caller thought it was
+/// using — the failure shape `[INV-SEC-14]` (one path authority) exists to
+/// prevent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedRoots {
+    primary: PathBuf,
+    additional: Vec<PathBuf>,
+}
+
+impl AdmittedRoots {
+    #[must_use]
+    pub fn new(primary: impl Into<PathBuf>, additional: Vec<PathBuf>) -> Self {
+        Self {
+            primary: primary.into(),
+            additional,
+        }
     }
 
-    /// Post-execution transformation: scrub secrets, spill large outputs, or append metadata.
-    async fn post_execute(
-        &self,
-        _tool: &str,
-        _output: &mut nuo_tool::ToolOutput,
-        _env: &dyn ExecutionEnvironment,
-    ) -> Result<(), String> {
-        Ok(())
+    #[must_use]
+    pub fn primary(&self) -> &Path {
+        &self.primary
+    }
+
+    #[must_use]
+    pub fn additional(&self) -> &[PathBuf] {
+        &self.additional
+    }
+
+    /// Lexical containment against the declared roots plus the implicit
+    /// platform scratch and global-skill roots.
+    ///
+    /// A miss is not a denial on its own: the caller may still canonicalize and
+    /// re-test, which is what closes a symlink that points outward.
+    #[must_use]
+    pub fn lexically_admits(&self, path: &Path) -> bool {
+        let normalized = lexical_normalize(path);
+        normalized.starts_with(lexical_normalize(&self.primary))
+            || self
+                .additional
+                .iter()
+                .any(|root| normalized.starts_with(lexical_normalize(root)))
+            || admits_temp_path(&normalized)
+            || admits_skills_path(&normalized)
+    }
+
+    /// Canonical containment. Both sides are canonicalized, so a symlink inside
+    /// an admitted root that points outside it is refused.
+    #[must_use]
+    pub fn canonically_admits(&self, canonical: &Path) -> bool {
+        canonical.starts_with(canonical_or_self(&self.primary))
+            || self
+                .additional
+                .iter()
+                .any(|root| canonical.starts_with(canonical_or_self(root)))
+            || admits_temp_path(canonical)
+            || admits_skills_path(canonical)
+    }
+}
+
+fn canonical_or_self(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The one containment algorithm, shared by every caller that admits a
+/// string into a filesystem path (`[INV-SEC-14]`).
+///
+/// Two passes, in this order, and neither is optional:
+///
+/// 1. **lexical** — normalize `.`/`..` and test against the roots. This is the
+///    only pass that can decide a path that does not exist yet (a write), so it
+///    runs first and alone for that case.
+/// 2. **canonical** — resolve the longest existing prefix and re-test. This is
+///    the pass that closes a symlink pointing out of an admitted root.
+///
+/// **`unconfined` widens the root set; it does not skip a pass.** That sentence
+/// is the whole of `[INV-SEC-33]`: an unconfined session used to short-circuit
+/// *before* the canonical pass, so a symlink escape was admitted whenever
+/// confinement was off. Turning confinement off means "anywhere on the host is
+/// an admitted root", which is a statement about roots — not a licence to stop
+/// resolving links.
+///
+/// Returns the canonical spelling when the longest existing prefix resolved, and
+/// the lexically normalized spelling otherwise (a write into a directory that
+/// does not exist yet). Canonicalizing collapses `..` and already-resolved
+/// symlink parents, so the returned path cannot re-interpret a different lexical
+/// route at the I/O call.
+pub fn resolve_contained(
+    raw: &str,
+    roots: &AdmittedRoots,
+    unconfined: bool,
+) -> Result<PathBuf, PathEscape> {
+    let supplied = expand_tilde(Path::new(raw));
+    let target = if supplied.is_absolute() {
+        supplied
+    } else {
+        roots.primary().join(supplied)
+    };
+    let normalized = lexical_normalize(&target);
+
+    if !unconfined && !roots.lexically_admits(&normalized) {
+        return Err(PathEscape::OutsideRoots {
+            normalized: normalized.clone(),
+        });
+    }
+
+    match resolve_existing_ancestor(&normalized) {
+        // `unconfined` says every host location is admitted, so the canonical
+        // pass has nothing left to refuse *for containment*. It still runs,
+        // because it is also what collapses a symlink parent into the spelling
+        // the I/O call uses; skipping it was `[INV-SEC-33]`.
+        Ancestor::Resolved(canonical) if unconfined || roots.canonically_admits(&canonical) => {
+            Ok(canonical)
+        }
+        Ancestor::Resolved(_) => Err(PathEscape::SymlinkEscape {
+            normalized: normalized.clone(),
+        }),
+        // Nothing along the path exists. A lexical admission is the only answer
+        // available, and it is enough for a write whose parents will be created.
+        Ancestor::Absent if unconfined || roots.lexically_admits(&normalized) => Ok(normalized),
+        // A component exists but cannot be resolved: a dangling symlink, or a
+        // parent we cannot read. Containment cannot be proven, so fail closed —
+        // admitting it on the lexical spelling is exactly how a dangling link
+        // becomes an escape.
+        Ancestor::Absent | Ancestor::Unresolvable => Err(PathEscape::EscapeUnverifiable {
+            normalized: normalized.clone(),
+        }),
+    }
+}
+
+/// The outcome of resolving the longest existing prefix of a path.
+enum Ancestor {
+    /// The longest existing prefix resolved; the suffix was re-appended
+    /// lexically. Containment can be tested against the real spelling.
+    Resolved(PathBuf),
+    /// No component of the path exists, so there is nothing to canonicalize.
+    /// A write into a directory tree that will be created lands here, and the
+    /// lexical admission is the whole answer.
+    Absent,
+    /// A component exists but cannot be canonicalized — a dangling symlink, or
+    /// a permission error on a parent. Containment cannot be proven, so the
+    /// caller must fail closed.
+    Unresolvable,
+}
+
+/// Resolve the longest existing prefix of `path` **without** letting a dangling
+/// link look like an absent path.
+///
+/// `Path::exists` follows symlinks, so a dangling link reads as "nothing here"
+/// and a write would then be admitted on the strength of its lexical spelling
+/// while the kernel follows the link somewhere else. `symlink_metadata`
+/// recognizes the directory entry itself, which is what lets a dangling link be
+/// reported as [`Ancestor::Unresolvable`] instead of [`Ancestor::Absent`].
+fn resolve_existing_ancestor(path: &Path) -> Ancestor {
+    let mut cursor = path;
+    let mut suffix = Vec::new();
+    loop {
+        match std::fs::symlink_metadata(cursor) {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // `file_name()` is `None` at a root, so the walk is exhausted.
+                let Some(name) = cursor.file_name() else {
+                    return Ancestor::Absent;
+                };
+                suffix.push(name.to_os_string());
+                let Some(parent) = cursor.parent() else {
+                    return Ancestor::Absent;
+                };
+                cursor = parent;
+            }
+            // An unreadable parent is not an absent one: we cannot prove where
+            // this path lands, so say so rather than guessing.
+            Err(_) => return Ancestor::Unresolvable,
+        }
+    }
+    let Ok(mut resolved) = std::fs::canonicalize(cursor) else {
+        return Ancestor::Unresolvable;
+    };
+    for component in suffix.into_iter().rev() {
+        resolved.push(component);
+    }
+    Ancestor::Resolved(resolved)
+}
+
+/// Why a path was refused.
+///
+/// Typed rather than a formatted string because the reason decides the
+/// remedy: an escape through a symlink is fixed by spelling the real path, an
+/// unverifiable escape is fixed by making the directory exist, and a caller
+/// that only receives `"...is outside the admitted workspace roots"` cannot
+/// tell the two apart (`[INV-SEC-13]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathEscape {
+    /// The lexical spelling is not under any admitted root.
+    OutsideRoots { normalized: PathBuf },
+    /// The spelling is under an admitted root, but a symlink inside it points
+    /// outside.
+    SymlinkEscape { normalized: PathBuf },
+    /// The longest existing prefix could not be canonicalized, so containment
+    /// cannot be proven. Fails closed.
+    EscapeUnverifiable { normalized: PathBuf },
+}
+
+impl PathEscape {
+    /// The path the caller asked for, in the spelling containment was tested on.
+    #[must_use]
+    pub fn normalized(&self) -> &Path {
+        match self {
+            Self::OutsideRoots { normalized }
+            | Self::SymlinkEscape { normalized }
+            | Self::EscapeUnverifiable { normalized } => normalized,
+        }
+    }
+}
+
+impl std::fmt::Display for PathEscape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutsideRoots { normalized } => write!(
+                f,
+                "'{}' is outside the admitted workspace roots",
+                normalized.display()
+            ),
+            Self::SymlinkEscape { normalized } => write!(
+                f,
+                "'{}' resolves outside the admitted workspace roots through a symlink",
+                normalized.display()
+            ),
+            Self::EscapeUnverifiable { normalized } => write!(
+                f,
+                "'{}' cannot be verified to be inside the admitted workspace roots",
+                normalized.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PathEscape {}
+
+#[cfg(test)]
+mod containment_tests {
+    use super::*;
+
+    /// A scratch tree with an admitted root, a stranger directory outside it,
+    /// and a symlink from inside the root pointing at the stranger.
+    ///
+    /// Deliberately **not** a temp directory: the implicit platform temp roots
+    /// are admitted by design, so a `tempfile::tempdir()` fixture would make
+    /// every escape assertion pass for the wrong reason. This lives under the
+    /// repository's gitignored `target/` area for the same reason
+    /// `crates/nuo-engine/src/runtime/execution/local.rs` does.
+    fn scratch(tag: &str) -> PathBuf {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("manifest has a workspace-root ancestor")
+            .join("target/test-scratch/containment")
+            .join(format!("{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create scratch");
+        base
+    }
+
+    #[test]
+    fn an_inside_path_is_admitted_and_returned_canonical() {
+        let base = scratch("inside");
+        let root = base.join("ws");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        let roots = AdmittedRoots::new(&root, Vec::new());
+
+        let resolved = resolve_contained("src/main.rs", &roots, false).unwrap();
+        assert_eq!(
+            resolved,
+            std::fs::canonicalize(root.join("src/main.rs")).unwrap()
+        );
+        // `.`/`..` collapse to the same canonical spelling.
+        assert_eq!(
+            resolve_contained("./src/../src/main.rs", &roots, false).unwrap(),
+            resolved
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn lexical_and_symlink_escapes_are_refused_with_distinct_reasons() {
+        let base = scratch("escapes");
+        let root = base.join("ws");
+        let stranger = base.join("stranger");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&stranger).unwrap();
+        std::fs::write(stranger.join("secret"), "secret").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&stranger, root.join("escape")).unwrap();
+        let roots = AdmittedRoots::new(&root, Vec::new());
+
+        assert_eq!(
+            resolve_contained("../stranger/secret", &roots, false),
+            Err(PathEscape::OutsideRoots {
+                normalized: lexical_normalize(&base.join("stranger/secret"))
+            })
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            resolve_contained("escape/secret", &roots, false),
+            Err(PathEscape::SymlinkEscape {
+                normalized: lexical_normalize(&root.join("escape/secret"))
+            })
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `[INV-SEC-33]`. An unconfined session widens the admitted roots to "the
+    /// whole host"; it must not stop resolving links. Before this test, the
+    /// unconfined branch returned before the canonical pass, so this assertion
+    /// failed: the symlink was admitted on the strength of its *lexical*
+    /// position alone.
+    #[test]
+    #[cfg(unix)]
+    fn unconfined_widens_roots_but_still_resolves_symlinks() {
+        let base = scratch("unconfined");
+        let root = base.join("ws");
+        let stranger = base.join("stranger");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&stranger).unwrap();
+        std::fs::write(stranger.join("secret"), "secret").unwrap();
+        std::os::unix::fs::symlink(&stranger, root.join("escape")).unwrap();
+        let roots = AdmittedRoots::new(&root, Vec::new());
+
+        // Confined: refused, for the symlink reason.
+        assert!(matches!(
+            resolve_contained("escape/secret", &roots, false),
+            Err(PathEscape::SymlinkEscape { .. })
+        ));
+        // Unconfined: the *root* test is gone, but the path is still resolved
+        // through the link rather than handed back in its lexical spelling, so
+        // the caller operates on the real file — not on a path that a later
+        // component could reinterpret.
+        let unconfined = resolve_contained("escape/secret", &roots, true).unwrap();
+        assert_eq!(
+            unconfined,
+            std::fs::canonicalize(stranger.join("secret")).unwrap(),
+            "an unconfined resolve must still canonicalize the symlink"
+        );
+        // And an arbitrary absolute host path is admitted, which is what
+        // `--unconfined` actually promises.
+        assert_eq!(
+            resolve_contained("/etc/hosts", &roots, true).unwrap(),
+            std::fs::canonicalize("/etc/hosts").unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_dangling_symlink_is_refused_rather_than_rebuilt_lexically() {
+        let base = scratch("dangling");
+        let root = base.join("ws");
+        std::fs::create_dir_all(&root).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("does-not-exist"), root.join("dangling")).unwrap();
+        let roots = AdmittedRoots::new(&root, Vec::new());
+
+        #[cfg(unix)]
+        assert_eq!(
+            resolve_contained("dangling/file.txt", &roots, false),
+            Err(PathEscape::EscapeUnverifiable {
+                normalized: lexical_normalize(&root.join("dangling/file.txt"))
+            })
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_write_into_a_new_directory_is_admitted_by_the_lexical_pass() {
+        let base = scratch("newdir");
+        let root = base.join("ws");
+        std::fs::create_dir_all(&root).unwrap();
+        let roots = AdmittedRoots::new(&root, Vec::new());
+
+        // Neither the directory nor the file exists; the canonical pass has
+        // nothing to resolve, so the lexical admission is the whole answer.
+        let resolved = resolve_contained("brand/new/file.txt", &roots, false).unwrap();
+        assert_eq!(
+            resolved,
+            lexical_normalize(&root.join("brand/new/file.txt"))
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn additional_roots_widen_admission_without_widening_the_primary() {
+        let base = scratch("additional");
+        let primary = base.join("primary");
+        let sibling = base.join("sibling");
+        std::fs::create_dir_all(&primary).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("api.rs"), "// api").unwrap();
+        let roots = AdmittedRoots::new(&primary, vec![sibling.clone()]);
+
+        // Relative resolution stays bound to the primary root.
+        assert_eq!(
+            resolve_contained("note.md", &roots, false).unwrap(),
+            lexical_normalize(&primary.join("note.md"))
+        );
+        // The admitted sibling is reachable by absolute path...
+        assert!(resolve_contained(sibling.join("api.rs").to_str().unwrap(), &roots, false).is_ok());
+        // ...and an unadmitted third location still fails closed.
+        assert!(matches!(
+            resolve_contained(
+                base.join("stranger/secret").to_str().unwrap(),
+                &roots,
+                false
+            ),
+            Err(PathEscape::OutsideRoots { .. })
+        ));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
 
@@ -554,10 +937,17 @@ mod tests {
             PathBuf::from("/home/user/project/src/main.rs")
         );
 
-        // Relative path into additional root
+        // Relative path into an additional root.
+        //
+        // The expectation is the **normalized** spelling: containment is tested
+        // on `lexical_normalize(target)`, and the contract (RFC-0007 §8.1 step 7,
+        // `[INV-SEC-14]`) is that the caller receives the path that was checked,
+        // not the spelling it supplied. Returning `project/../optics/...` here —
+        // the pre-`[INV-SEC-33]` behaviour — handed the caller a route the
+        // containment test had never seen.
         assert_eq!(
             env.resolve_path("../optics/Cargo.toml").unwrap(),
-            PathBuf::from("/home/user/project/../optics/Cargo.toml")
+            PathBuf::from("/home/user/optics/Cargo.toml")
         );
 
         // Absolute path into additional root

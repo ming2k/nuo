@@ -27,14 +27,14 @@
 //! - **`tools/`** — orchestration-native model tools (ask_user, recall, todo).
 //!
 //! Restraints (permission brokering, bash policy, execution containment,
-//! trajectory guards, interactive gating) live in the dedicated `nuo-guardrails`
+//! trajectory guards, interactive gating) live in the dedicated `nuo-security`
 //! crate (`[INV-HARNESS-03]`, ADR-0188).
 //!
 //! # Dependency posture
 //!
 //! `nuo-engine` is the runtime wiring layer: it depends on `nuo-protocol` (domain
 //! vocabulary), `nuo-persistence` (durable state: `ThreadSession`, `Config`,
-//! `EmbeddingStore`), `nuo-guardrails`, `nuo-model-routing`, and the `nuo-tool` contract
+//! `EmbeddingStore`), `nuo-security`, `nuo-model-routing`, and the `nuo-tool` contract
 //! (`[INV-ARCH-TOOL-LINK-01]`, ADR-0183). Concrete filesystem / process / web /
 //! AST tools live in `nuo-host` and `crates/nuo-tool-*`, linked only by the composition
 //! root (`nuo-server`); this crate's [`tools`] module holds only orchestration-native

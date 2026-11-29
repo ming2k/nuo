@@ -22,6 +22,15 @@
 //!   highlight, `Space` toggles a row on/off, and `Enter` advances to the next
 //!   question or submits the whole set on the final page. The `[x]`/`[ ]`
 //!   marker stays.
+//! ## One shape
+//!
+//! The question is always an AI-authored `ask_user` request, so the synthetic
+//! free-text "Other" row always exists: the model may ask an *open* question,
+//! and "none of these, here is my answer" has to be typeable. A second,
+//! "closed" constructor existed only for the workspace trust gate; the gate is
+//! no longer a question (its answer is a verb over assets), so the closed shape
+//! went with it rather than staying as a mode with no producer.
+//!
 //! - **View**: already pure and lives in `paint::draw_question_modal`, which
 //!   reads straight off the model via the [`QuestionModel`] accessors.
 //! - **Update** ([`QuestionModel::update`]): the pure state transition. It
@@ -41,34 +50,17 @@ use nuo_tool::{UserQuestion, UserQuestionRequest};
 /// the original inline behavior in `event_loop.rs`.
 const OTHER_LABEL: &str = "Other";
 
-/// Whether a question offers the synthetic free-text row.
-///
-/// `ask_user` questions do: the model may ask an open question, so "none of
-/// these" has to be typeable. A *structured* question does not: the workspace
-/// trust gate offers a closed set of assets, and a free-text row there is not an
-/// answer to the question — it is a row the user can land on, type into, and
-/// submit that grants nothing while looking like a decision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FreeText {
-    /// The trailing "Other" row exists (AI-authored `ask_user`).
-    Allowed,
-    /// The question is a closed set; navigation stops at the last real option.
-    Suppressed,
-}
-
 /// Index reserved for the synthetic "Other" free-text option, which always
 /// sits one past the last real option of a question.
 fn other_index(q: &UserQuestion) -> usize {
     q.options.len()
 }
 
-/// Total selectable rows for a question: its options, plus the synthetic
-/// "Other" row when `free_text` allows one. Never zero (a question with no
-/// options still has the "Other" row), so the up/down wrap modulo cannot divide
-/// by zero.
-fn option_rows(q: &UserQuestion, free_text: FreeText) -> usize {
-    let extra = usize::from(free_text == FreeText::Allowed);
-    (q.options.len() + extra).max(1)
+/// Total selectable rows for a question: its options plus the synthetic "Other"
+/// row. Never zero (a question with no options still has the "Other" row), so
+/// the up/down wrap modulo cannot divide by zero.
+fn option_rows(q: &UserQuestion) -> usize {
+    (q.options.len() + 1).max(1)
 }
 
 /// A reduced input-event the modal cares about.
@@ -160,14 +152,6 @@ pub struct QuestionModel {
     /// Per-question free text for the "Other" row. Parallels
     /// `request.questions`; only meaningful when that row is selected.
     other_text: Vec<String>,
-    /// Whether this question carries the synthetic free-text row at all.
-    ///
-    /// Not a property of the request: the same `UserQuestion` shape serves an
-    /// AI-authored question (where "none of these, here is my answer" has to be
-    /// typeable) and the workspace trust gate (where the answer is a selection
-    /// from a closed set of assets, and a free-text row is not an answer at
-    /// all). The caller that knows which question it is asking says so.
-    free_text: FreeText,
 }
 
 impl QuestionModel {
@@ -178,26 +162,11 @@ impl QuestionModel {
     /// so the highlight is always the selection). The highlight begins on the
     /// first row.
     ///
-    /// The question carries the synthetic "Other" row — this is the
-    /// AI-authored `ask_user` shape. A question whose answer is a choice from a
-    /// closed set opens with [`QuestionModel::open_closed`].
     pub fn open(request: UserQuestionRequest) -> Self {
-        Self::build(request, FreeText::Allowed)
+        Self::build(request)
     }
 
-    /// [`QuestionModel::open`] for a question whose answer is one of its
-    /// options and nothing else.
-    ///
-    /// The free-text row is suppressed rather than merely unpainted: painting a
-    /// closed decision without it and still letting `↓` land on it left the
-    /// surface with *no* highlighted row (nothing to paint) while `Enter` there
-    /// submitted a decision the user could not see. A row the surface does not
-    /// paint must not exist in the state machine either.
-    pub fn open_closed(request: UserQuestionRequest) -> Self {
-        Self::build(request, FreeText::Suppressed)
-    }
-
-    fn build(request: UserQuestionRequest, free_text: FreeText) -> Self {
+    fn build(request: UserQuestionRequest) -> Self {
         let selected = request
             .questions
             .iter()
@@ -211,13 +180,7 @@ impl QuestionModel {
             highlights,
             selected,
             other_text,
-            free_text,
         }
-    }
-
-    /// Whether this question carries the synthetic free-text row.
-    pub fn free_text(&self) -> FreeText {
-        self.free_text
     }
 
     // Accessors used by the renderer and by tests
@@ -235,24 +198,12 @@ impl QuestionModel {
         &self.selected
     }
 
-    /// Pre-select all options for question `q` (used for multi-select defaults).
-    pub fn select_all(&mut self, q: usize) {
-        if let Some(question) = self.request.questions.get(q)
-            && let Some(sel) = self.selected.get_mut(q)
-        {
-            sel.clear();
-            for i in 0..question.options.len() {
-                sel.push(i);
-            }
-        }
-    }
-
     pub fn other_text(&self) -> &[String] {
         &self.other_text
     }
 
     /// Whether the synthetic "Other" free-text row is the highlighted row for
-    /// the active question. Always `false` when the question is closed.
+    /// the active question.
     ///
     /// This is the *only* state in which the modal has a
     /// text-input surface, so it is the one condition under which the modal
@@ -305,14 +256,14 @@ impl QuestionModel {
             .iter()
             .enumerate()
             .map(|(q_idx, q)| {
-                let other_idx = (self.free_text == FreeText::Allowed).then(|| other_index(q));
+                let other_idx = other_index(q);
                 let other_text = self.other_text.get(q_idx).cloned().unwrap_or_default();
                 self.selected
                     .get(q_idx)
                     .map(|sel| {
                         sel.iter()
                             .map(|&opt_idx| {
-                                if Some(opt_idx) == other_idx {
+                                if opt_idx == other_idx {
                                     if other_text.is_empty() {
                                         OTHER_LABEL.to_string()
                                     } else {
@@ -345,7 +296,7 @@ impl QuestionModel {
         let Some(q) = self.active_question() else {
             return (self, Vec::new());
         };
-        let rows = option_rows(q, self.free_text);
+        let rows = option_rows(q);
         let q = self.current;
         let highlight = self.highlights.get(q).copied().unwrap_or(0);
         let multi = self
@@ -496,19 +447,16 @@ impl QuestionModel {
         // stand-in, swap, then write the result back. This is cheap because the
         // model is small (a request + a few indices/vecs).
         let placeholder = self.request.clone();
-        let free_text = self.free_text;
-        let me = std::mem::replace(self, QuestionModel::build(placeholder, free_text));
+        let me = std::mem::replace(self, QuestionModel::build(placeholder));
         let (next, effects) = me.update(action);
         *self = next;
         effects
     }
 
-    /// The synthetic "Other" index for question `q`, or `None` when the
-    /// question is closed and has no such row.
+    /// The synthetic "Other" index for question `q`, or `None` when the model
+    /// holds no such question.
     fn other_index_of(&self, q: usize) -> Option<usize> {
-        (self.free_text == FreeText::Allowed)
-            .then(|| self.request.questions.get(q).map(|x| x.options.len()))
-            .flatten()
+        self.request.questions.get(q).map(|x| x.options.len())
     }
 }
 

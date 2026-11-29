@@ -39,8 +39,8 @@ Three defects follow from the missing distinction. Each is independently suffici
 
 A reading's durable row is re-projected on resume and rendered *at the seam where it happened* — which is,
 by construction, the seam where it was **true**. A resumed thread therefore shows
-`/usage · 1.2M tokens across 14 threads` from last Tuesday, `/jobs · 3 Running` for processes that died
-with that server, and `/skills status · 12 total (9 enabled)` for a registry that has since re-scanned.
+`/usage  1.2M tokens across 14 threads` from last Tuesday, `/jobs  3 Running` for processes that died
+with that server, and `/skills status  12 total (9 enabled)` for a registry that has since re-scanned.
 The transcript is the one surface whose contract is "everything in it was said, in this order"
 (`[INV-TRANSCRIPT-01]`); a superseded reading violates the stronger and more useful contract of a
 transcript — *everything in it was true when it was said*. The reader cannot tell a live snapshot from a

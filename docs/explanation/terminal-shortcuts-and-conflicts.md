@@ -192,4 +192,6 @@ return config
 When accessing Nuo over constrained environments (e.g., Mosh, web terminals, tablet keyboards):
 - Use **Workspace Chords** (`Alt-0` for dashboard, `Alt-,` for settings, `Alt-w` for close tab, `Alt-t` for new tab, `Alt-1..9` for direct tab switching).
 - Press **`Ctrl-Shift-P`** to access the full Command Palette.
-- Press **`F1`** at any time to inspect active contextual shortcuts and client domain actions.
+- Press **`F1`** at any time for the contextual shortcut card: it lists only the
+  bindings that can act right now. Press **`→`** inside it for the complete
+  reference, **`←`** to come back, and **`Esc`** to close.

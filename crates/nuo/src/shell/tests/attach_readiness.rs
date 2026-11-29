@@ -170,7 +170,7 @@ fn build_app_with_non_ready_boot_phase_never_spoofs_switching_session() {
             &app.threads.session_phase,
             past_hysteresis,
         ),
-        Some("preparing · thread store…".to_string()),
+        Some("preparing  thread store…".to_string()),
     );
 }
 
@@ -315,7 +315,7 @@ fn render_projection_enforces_link_server_resuming_thread_priority_ladder_and_hy
             &skills_phase,
             slow
         ),
-        Some("initializing server · storage…".to_string())
+        Some("initializing server  storage…".to_string())
     );
     // Dead link outranks server initializing.
     assert_eq!(
@@ -387,7 +387,7 @@ fn render_projection_enforces_link_server_resuming_thread_priority_ladder_and_hy
             &skills_phase,
             slow
         ),
-        Some("resuming 7c405d7e · preparing skills…".to_string())
+        Some("resuming 7c405d7e  preparing skills…".to_string())
     );
     assert_eq!(
         select_landing_guidance(

@@ -133,7 +133,7 @@ Concretely:
   tick emitted at a bounded cadence while arguments stream. It carries the
   number of argument bytes accumulated so far — **never the bytes themselves**.
   The step renders this as a static, non-animated counter/timer clause in its
-  summary (e.g. `receiving input · 3.2 KB`).
+  summary (e.g. `receiving input  3.2 KB`).
 - **Incremental field extraction is permitted, not required.** A presenter may
   parse *complete, closed* string fields out of the partial JSON (e.g. once
   `"path": "…"` is terminated) to refine a summary or grow a diff preview, but

@@ -528,7 +528,7 @@ pub const BASH_FOLD_INSET_COLS: usize = 2;
 /// lines.
 ///
 /// It is the same glyph the transcript already uses for "this row is a
-/// structure marker, not content" (`Theme::pane_marker_glyph`), which is why
+/// structure marker, not content" (`Theme::entry_marker_glyph`), which is why
 /// the fold spells it as a constant here rather than inventing a second mark.
 /// A *bounded* mark — not a track down the block — is what keeps stdout clean
 /// for the terminal's own shift-drag selection: everything the user would copy

@@ -35,7 +35,7 @@ pub fn format_init_phase(phase: &ServerPhase) -> Option<String> {
             format!("backing up database before v{target_version}")
         }
         Some(StorageInitDetail::Migrating { step, total, name }) => {
-            format!("migrating database ({step}/{total} · {name})")
+            format!("migrating database ({step}/{total}  {name})")
         }
         Some(StorageInitDetail::Verifying) => "verifying database integrity".to_string(),
         None => stage.as_str().to_string(),

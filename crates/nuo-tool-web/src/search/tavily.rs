@@ -1,19 +1,31 @@
 //! Tavily backend — hosted search REST API (requires an API key). A reliable
 //! drop-in for users who want a key-based hosted backend rather than the
 //! anonymous Exa/Parallel MCP endpoints.
+//!
+//! Request: `POST /search` with `Authorization: Bearer`. Response:
+//! `results[]` entries carry `title`, `url`, `content`.
+
+use async_trait::async_trait;
+use http::Method;
+use nuo_protocol::TAVILY_SEARCH_ENDPOINT;
+use serde_json::Value;
 
 use super::{ProviderOutput, SearchProvider, SearchResult};
-use async_trait::async_trait;
-use nuo_protocol::TAVILY_SEARCH_ENDPOINT;
+use crate::rest::{self, Call};
 
 pub(crate) struct TavilyProvider {
     pub api_key: Option<String>,
 }
 
+/// Tavily's documented `max_results` ceiling used by this tool.
+const MAX_RESULTS: u8 = 10;
+
+const NAME: &str = "Tavily";
+
 #[async_trait]
 impl SearchProvider for TavilyProvider {
     fn name(&self) -> &'static str {
-        "Tavily"
+        NAME
     }
 
     fn clone_box(&self) -> Box<dyn SearchProvider> {
@@ -27,73 +39,95 @@ impl SearchProvider for TavilyProvider {
         client: &crate::http::WebHttp,
         query: &str,
     ) -> Result<ProviderOutput, String> {
-        let key = self
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                "Tavily backend selected but `[websearch].tavily_api_key` is not set.".to_string()
-            })?;
-        let mut headers = http::HeaderMap::new();
-        headers.insert(
-            http::header::AUTHORIZATION,
-            http::HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| "Tavily key is not a valid header value".to_string())?,
-        );
-        let response = client
-            .post_json(
-                TAVILY_SEARCH_ENDPOINT,
-                headers,
-                &serde_json::json!({
-                    "query": query,
-                    "search_depth": "advanced",
-                    "include_answer": false,
-                    "max_results": 10
-                }),
-            )
-            .await
-            .map_err(|e| format!("Tavily request failed: {e}"))?;
-        let status = response.status;
-        if !status.is_success() {
-            return Err(format!(
-                "Tavily returned HTTP {status} (check tavily_api_key): {}",
-                response.body.chars().take(300).collect::<String>()
-            ));
-        }
-        let body = response.body;
-        let json: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|e| format!("Tavily returned invalid JSON: {e}"))?;
-        let results = json
-            .get("results")
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(parse_item)
-            .take(10)
-            .collect();
-        Ok(ProviderOutput::Results(results))
+        let key = rest::require_search_credential(
+            nuo_protocol::WebSearchProvider::Tavily,
+            self.api_key.as_deref(),
+        )?;
+        let json = request(TAVILY_SEARCH_ENDPOINT, key, query)?
+            .send(client, NAME)
+            .await?
+            .json(NAME)?;
+        Ok(ProviderOutput::Results(parse(&json)))
     }
 }
 
-fn parse_item(item: &serde_json::Value) -> Option<SearchResult> {
-    let url = item.get("url")?.as_str()?.to_string();
-    let title = item
-        .get("title")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let snippet = item
-        .get("content")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if url.is_empty() || title.trim().is_empty() {
-        return None;
-    }
-    Some(SearchResult {
-        title,
-        url,
-        snippet,
+/// The exact request Tavily expects. Pure, so the auth header and body are
+/// testable without a network.
+fn request(endpoint: &str, key: &str, query: &str) -> Result<Call, String> {
+    Ok(Call {
+        method: Method::POST,
+        url: endpoint.to_string(),
+        headers: rest::bearer(NAME, key)?,
+        body: serde_json::json!({
+            "query": query,
+            "search_depth": "advanced",
+            "include_answer": false,
+            "max_results": MAX_RESULTS,
+        }),
     })
+}
+
+fn parse(json: &Value) -> Vec<SearchResult> {
+    json.get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            super::hit(
+                rest::text(item, "title"),
+                rest::text(item, "url"),
+                rest::text(item, "content"),
+            )
+        })
+        .take(MAX_RESULTS as usize)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_is_a_bearer_post_asking_for_full_snippets() {
+        let call = request("https://tavily.invalid/search", "tvly-1", "q")
+            .expect("a valid key builds a request");
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(
+            call.headers.get(http::header::AUTHORIZATION).unwrap(),
+            "Bearer tvly-1"
+        );
+        assert_eq!(call.body["query"], "q");
+        assert_eq!(call.body["max_results"], MAX_RESULTS);
+        assert_eq!(
+            call.body["include_answer"], false,
+            "the tool owns formatting; a generated answer would bypass the hit budget"
+        );
+    }
+
+    #[test]
+    fn an_unencodable_key_fails_to_build_the_request() {
+        assert!(request("https://tavily.invalid/", "tvly\n1", "q").is_err());
+    }
+
+    #[test]
+    fn parse_maps_title_url_and_content() {
+        let json = serde_json::json!({
+            "query": "q",
+            "results": [{
+                "title": "Nuo",
+                "url": "https://example.com/nuo",
+                "content": "A cognitive agent runtime",
+                "score": 0.9
+            }]
+        });
+        let hits = parse(&json);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].snippet, "A cognitive agent runtime");
+    }
+
+    #[test]
+    fn parse_rejects_an_entry_without_a_url() {
+        let json = serde_json::json!({ "results": [{ "title": "x", "content": "y" }] });
+        assert!(parse(&json).is_empty());
+    }
 }

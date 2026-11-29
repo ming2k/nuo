@@ -148,8 +148,21 @@ pub enum AgentResponse {
     Error(String),
     Exit,
     ProviderSwitched {
+        /// The thread whose active provider/model/tunings changed (ADR-0251,
+        /// ADR-0277). Scopes the update on multiplexed connections so a
+        /// background thread's change never overwrites the foreground tab.
+        #[serde(default)]
+        thread_id: String,
         provider: String,
         model: String,
+        /// Authoritative effective reasoning effort for this thread's active
+        /// provider, resolved and clamped by the server (ADR-0277).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// Authoritative effective thinking switch for this thread's active
+        /// provider, when the route declares a separate switch (ADR-0277).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thinking: Option<bool>,
     },
     /// Progress of an OAuth connect/authorize flow (xAI SuperGrok).
     ConnectStatus(ConnectStatus),

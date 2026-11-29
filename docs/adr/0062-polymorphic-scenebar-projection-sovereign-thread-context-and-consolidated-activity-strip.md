@@ -146,7 +146,7 @@ The vertical stack above `Composer` is strictly bounded to **at most 1 row**:
 ├────────────────────────────────────────────────────────────────────────┤
 │ > What is the next step in the refactor?                               │ ◄ Composer (Adaptive)
 ├────────────────────────────────────────────────────────────────────────┤
-│ ↵ Send · ⌥↵ Newline                 deepseek/deepseek-chat 4.2k/64k 🟢 │ ◄ ModelBar (Fixed 1 row)
+│ ↵ Send  ⌥↵ Newline                 deepseek/deepseek-chat 4.2k/64k 🟢 │ ◄ ModelBar (Fixed 1 row)
 └────────────────────────────────────────────────────────────────────────┘
 ```
 

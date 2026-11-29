@@ -26,12 +26,6 @@ fn missing_command_authority_has_runtime_only_guidance() {
             payload: nuo_tool::ToolPermissionPayload::Command {
                 command: command.clone(),
                 cwd: None,
-                kill_spec: nuo_tool::ProcessKillSpec {
-                    command: "pwd".to_string(),
-                    process_group_killable: true,
-                    pkill_target: "pkill -f pwd".to_string(),
-                    cwd: None,
-                },
             },
         }),
         preview: None,

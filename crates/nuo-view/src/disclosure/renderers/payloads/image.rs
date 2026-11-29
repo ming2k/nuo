@@ -46,7 +46,7 @@ pub(crate) fn draw_image_content(
         ),
         Span::styled(mime.to_string(), Style::default().bg(bg).fg(ctx.theme.fg())),
         Span::styled(
-            format!("  ·  {}", human_bytes(bytes)),
+            format!("  {}", human_bytes(bytes)),
             Style::default().bg(bg).fg(ctx.theme.muted()),
         ),
     ];
@@ -55,7 +55,7 @@ pub(crate) fn draw_image_content(
             prefix.chars().count()
                 + 7
                 + mime.chars().count()
-                + 5
+                + 2
                 + human_bytes(bytes).chars().count(),
         )),
         Style::default().bg(bg),

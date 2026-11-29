@@ -7,5 +7,5 @@ pub mod tracker;
 pub use fabric::{Fabric, FabricMember};
 pub use mailbox::{Mailbox, MailboxCore, MailboxHandle};
 pub use policy::{AllowAllPolicy, FnRoutingPolicy, RoutingDecision, RoutingPolicy};
-pub use router::AgentRouter;
+pub use router::{AgentRouter, BoundaryEnforcement};
 pub use tracker::{AgentPresence, PresenceTracker};

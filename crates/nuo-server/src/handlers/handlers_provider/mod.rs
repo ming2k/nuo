@@ -59,6 +59,9 @@ pub(crate) struct ActivateEnv<'a> {
     pub session: Option<&'a ThreadSession>,
     pub resp_tx: &'a mpsc::UnboundedSender<AgentResponse>,
     pub provider_usage: &'a mut ConnectionUsage,
+    /// Optional thread-scoped tuning overrides overlaid on top of route
+    /// defaults when building the live `Provider` (ADR-0277).
+    pub tunings: Option<&'a nuo_protocol::TunableSettings>,
 }
 
 impl<'a> From<ProviderEnv<'a>> for ActivateEnv<'a> {
@@ -70,6 +73,7 @@ impl<'a> From<ProviderEnv<'a>> for ActivateEnv<'a> {
             session: Some(env.session),
             resp_tx: env.resp_tx,
             provider_usage: env.provider_usage,
+            tunings: None,
         }
     }
 }
@@ -129,12 +133,27 @@ pub(crate) async fn switch(
     if let Err(error) = config.save() {
         tracing::warn!(?error, "could not persist provider selection");
     }
-    // Pin the provider + model to this session so resume restores it exactly.
-    // Best-effort: a failed pin does not block the live switch.
+    // Preserve thread-scoped tunings only when re-selecting the same
+    // `(connection, model)` pair; switching to a different model resets
+    // tunings to empty so the thread inherits the new route's defaults
+    // (ADR-0277).
+    let next_tunings = session
+        .provider_selection()
+        .await
+        .filter(|sel| {
+            sel.connection.eq_ignore_ascii_case(&provider_type)
+                && sel.model.as_deref() == Some(model.as_str())
+        })
+        .map(|sel| sel.tunings)
+        .unwrap_or_default();
+
+    // Pin the provider + model (+ tunings) to this session so resume restores
+    // it exactly. Best-effort: a failed pin does not block the live switch.
     if let Err(error) = session
         .set_provider_selection(Some(ProviderSelection {
             connection: provider_type.clone(),
             model: Some(model.clone()),
+            tunings: next_tunings.clone(),
         }))
         .await
     {
@@ -150,6 +169,7 @@ pub(crate) async fn switch(
             session: Some(session),
             resp_tx,
             provider_usage,
+            tunings: Some(&next_tunings),
         },
         provider_type,
         model,
@@ -204,13 +224,29 @@ pub async fn reapply_session_selection(
         nuo_model_routing::resolved_model_name_with_usage(&effective, &provider_id, provider_usage)
             .unwrap_or_default()
     });
-    if agent.provider.provider_id() == provider_id && agent.provider.model() == model {
+    let thread_tunings = selection.as_ref().map(|s| &s.tunings);
+    let (target_effort, target_thinking) = nuo_model_routing::resolve_effective_tunings(
+        &effective,
+        &provider_id,
+        Some(&model),
+        thread_tunings,
+    );
+    let current_effort = agent.provider.effort().map(|e| e.as_str().to_string());
+    if agent.provider.provider_id() == provider_id
+        && agent.provider.model() == model
+        && current_effort == target_effort
+        && target_thinking.is_none()
+    {
         // Even when the provider instance in memory does not need a rebuild,
-        // announce the authoritative provider + model so any frontend whose
-        // view state was displaying a previous session's pin re-anchors immediately.
+        // announce the authoritative provider + model + tunings so any frontend
+        // whose view state was displaying a previous session's pin re-anchors
+        // immediately.
         let _ = resp_tx.send(AgentResponse::ProviderSwitched {
+            thread_id: session.id().await,
             provider: provider_id,
             model,
+            effort: target_effort,
+            thinking: target_thinking,
         });
         return;
     }
@@ -222,6 +258,7 @@ pub async fn reapply_session_selection(
             session: None,
             resp_tx,
             provider_usage,
+            tunings: thread_tunings,
         },
         provider_id,
         model,
@@ -265,6 +302,7 @@ pub(crate) async fn activate(
         session,
         resp_tx,
         provider_usage,
+        tunings,
     }: ActivateEnv<'_>,
     provider_type: String,
     model: String,
@@ -277,14 +315,24 @@ pub(crate) async fn activate(
         Some(nuo_protocol::ConnectionUsageState::Available(usage)) => usage.model_rules.clone(),
         _ => Vec::new(),
     };
-    let Some(new_p) = nuo_model_routing::build_provider_for_model_with_rules(
+    let Some(resolved) = nuo_model_routing::build_route_selection_with_rules(
         config,
         &provider_type,
         Some(&model),
         session_id.as_deref(),
         &rules,
+        tunings,
     )
-    .or_else(|| nuo_model_routing::build_provider_for(config, &provider_type)) else {
+    .or_else(|| {
+        nuo_model_routing::build_route_selection_with_rules(
+            config,
+            &provider_type,
+            None,
+            session_id.as_deref(),
+            &[],
+            tunings,
+        )
+    }) else {
         tracing::warn!(
             provider_type = %provider_type,
             model = %model,
@@ -300,6 +348,11 @@ pub(crate) async fn activate(
         )));
         return;
     };
+    let nuo_model_routing::ResolvedRouteSelection {
+        provider: new_p,
+        effort,
+        thinking,
+    } = resolved;
     *provider_for_task
         .write()
         .unwrap_or_else(|error| error.into_inner()) = new_p;
@@ -318,14 +371,21 @@ pub(crate) async fn activate(
         tracing::warn!(?error, "could not persist model usage telemetry");
     }
     let ack = format!("Connection switched to {provider_type} ({model})");
+    let thread_id = if let Some(session) = session {
+        session.id().await
+    } else {
+        session_id.unwrap_or_default()
+    };
     let _ = resp_tx.send(AgentResponse::ProviderSwitched {
+        thread_id: thread_id.clone(),
         provider: provider_type.clone(),
         model: model.clone(),
+        effort,
+        thinking,
     });
     if let Some(session) = session {
-        let session_id = session.id().await;
         let _ = resp_tx.send(round_response(
-            &session_id,
+            &thread_id,
             RoundEvent::Notice(AgentNotice::command_ack(ack.clone())),
         ));
         record_provider_ack(session, &provider_type, &model, ack).await;

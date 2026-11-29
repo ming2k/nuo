@@ -26,6 +26,14 @@ enum SurfaceKind {
 /// The nested `RoundScope` and `TurnContext` are listed explicitly: a digest
 /// over `AgentResponse` only names the referenced type, so a field change in
 /// the nested struct would otherwise be invisible.
+///
+/// **Membership is transit** (`[INV-WIRE-11]`, ADR-0275): a type is a member when
+/// it can appear *inside* a wire frame — directly, as a variant payload, or as a
+/// field of such a payload. So the notice vocabulary is here: `RoundEvent::Notice`
+/// carries an `AgentNotice`, and a receiver that cannot name a `NoticeKind` variant
+/// holds an unreadable frame rather than an uninteresting payload. This list is the
+/// closure of that rule, not a hand-picked set: extend it by asking what a frame
+/// can reach, never by copying the entry above.
 const CENSUS_TYPES: &[(&str, &str, SurfaceKind)] = &[
     ("Wire", "crates/nuo-protocol/src/lib.rs", SurfaceKind::Enum),
     (
@@ -76,6 +84,31 @@ const CENSUS_TYPES: &[(&str, &str, SurfaceKind)] = &[
     (
         "TurnContext",
         "crates/nuo-protocol/src/events/round.rs",
+        SurfaceKind::Struct,
+    ),
+    // A notice is a wire type by transit: it rides `RoundEvent::Notice` and is
+    // persisted in the transcript. `NoticeKind` was outside this census, so three
+    // variants were added across two releases without moving the protocol number,
+    // and a peer that had never heard of `PayloadRelief` could only fail at decode
+    // time. What the census cannot see, nothing gates (`[INV-WIRE-10]`).
+    (
+        "NoticeKind",
+        "crates/nuo-tool/src/events.rs",
+        SurfaceKind::Enum,
+    ),
+    (
+        "NoticeSeverity",
+        "crates/nuo-tool/src/events.rs",
+        SurfaceKind::Enum,
+    ),
+    (
+        "NoticeSource",
+        "crates/nuo-tool/src/events.rs",
+        SurfaceKind::Enum,
+    ),
+    (
+        "AgentNotice",
+        "crates/nuo-tool/src/events.rs",
         SurfaceKind::Struct,
     ),
 ];
@@ -850,6 +883,43 @@ pub enum Wire {
         );
     }
 
+    /// `[INV-WIRE-11]` (ADR-0275): the notice vocabulary is a census member.
+    ///
+    /// The defect this pins: `NoticeKind` rode `RoundEvent::Notice` for two
+    /// releases while variants were added to it, and the census — which listed
+    /// the *containers* — could not see it. A peer predating a variant learns of
+    /// it only as an unreadable frame.
+    #[test]
+    fn a_notice_variant_without_a_bump_is_rejected() {
+        let root = temp_root("notice_variant_without_bump");
+        write_enum(&root, "Wire", "pub enum Wire {\n    Select { a: u8 },\n}\n");
+        write_events(
+            &root,
+            "pub enum AgentRequest {\n    Prompt,\n}\n\
+             pub enum AgentResponse {\n    Round,\n}\n\
+             pub enum RoundEvent {\n    Text,\n}\n",
+        );
+        bless_census(&root).unwrap();
+
+        let path = root.join("crates/nuo-tool/src/events.rs");
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(source.contains("CommandAck"));
+        std::fs::write(
+            &path,
+            source.replace("CommandAck,", "CommandAck, ContextBaseline,"),
+        )
+        .unwrap();
+        let err = check_wire_census(&root).unwrap_err();
+        assert!(
+            err.contains("NoticeKind"),
+            "the census must name the transited enum whose variant was added: {err}"
+        );
+        assert!(
+            err.contains("shape changed") || err.contains("added: ContextBaseline"),
+            "and that the change is visible at all: {err}"
+        );
+    }
+
     #[test]
     fn a_bump_with_an_unchanged_surface_is_rejected() {
         let root = temp_root("bump_without_change");
@@ -911,6 +981,18 @@ pub enum Wire {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("crates/nuo-protocol/src")).unwrap();
         std::fs::create_dir_all(root.join("crates/nuo-test-support/src/dev")).unwrap();
+        // The fixture must answer the *whole* census, not the subset a test
+        // happens to think about: a type absent from the fixture tree would make
+        // every scenario fail for a reason unrelated to the one under test.
+        std::fs::create_dir_all(root.join("crates/nuo-tool/src")).unwrap();
+        std::fs::write(
+            root.join("crates/nuo-tool/src/events.rs"),
+            "pub struct AgentNotice {\n    pub kind: NoticeKind,\n}\n\
+             pub enum NoticeKind {\n    CommandAck,\n}\n\
+             pub enum NoticeSeverity {\n    Info,\n}\n\
+             pub enum NoticeSource {\n    Harness,\n}\n",
+        )
+        .unwrap();
         root
     }
 

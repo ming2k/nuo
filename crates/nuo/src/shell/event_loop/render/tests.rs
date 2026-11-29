@@ -299,6 +299,59 @@ fn cold_unsubscribed_background_tab_records_succeeded_and_failed_from_host_sessi
     assert_eq!(items2[2].status, TabStatus::Failed);
 }
 
+/// The review is a **body**: the frame keeps its head band while it is mounted,
+/// and the composer slot is not painted behind it.
+///
+/// This is the pixel half of `[INV-TRUST-19]`. A frame-level guard would pass a
+/// state-only test while hiding the tab strip the user needs to leave a review
+/// parked, so the assertion has to run on the grid.
+#[test]
+fn the_trust_review_paints_beneath_the_head_band_and_over_no_composer() {
+    let mut app = new_app_for_relay_tests();
+    app.open_tab(ClientTab::thread("t-review", Some("Review")));
+    app.activate_thread_workspace("t-review");
+    app.threads.fg_mut().trust_review = Some(
+        crate::shell::trust_review::TrustReviewState::mounted(
+            &nuo_protocol::WorkspaceSecuritySnapshot {
+                root: "/tmp/proj".to_string(),
+                instructions: nuo_protocol::WorkspaceTrustState::Changed,
+                ..Default::default()
+            },
+        )
+        .expect("changed instructions must gate"),
+    );
+
+    let mut terminal = graticule::TestTerminal::new(90, 24);
+    terminal.draw(|f| {
+        crate::shell::event_loop::render_frame(&mut app, f, "t-review");
+    });
+    let width = 90usize;
+    let row = |y: usize| -> String {
+        terminal.buffer().cells()[y * width..(y + 1) * width]
+            .iter()
+            .map(|c| c.symbol.as_str())
+            .collect()
+    };
+
+    // The head band survives: Tier 1 carries the tab, Tier 2 the thread's scene.
+    let header: String = (0..2).map(&row).collect::<Vec<_>>().join("\n");
+    assert!(
+        header.contains("Review"),
+        "the tab strip must stay painted above the review:\n{header}"
+    );
+    // The card is on the body.
+    let body: String = (2..24).map(row).collect::<Vec<_>>().join("\n");
+    assert!(
+        body.contains("Workspace trust") && body.contains("Enter trust"),
+        "the review card must be the body:\n{body}"
+    );
+    // No composer behind it: the draft prompt and the hint row are absent.
+    assert!(
+        !body.contains("›") && !body.contains("Enter send"),
+        "a decision with a live draft field behind it is a decision that can be typed past:\n{body}"
+    );
+}
+
 #[test]
 fn subagent_scene_projects_focused_subagent_description_as_tab_title() {
     let mut app = new_app_for_relay_tests();
@@ -325,6 +378,75 @@ fn subagent_scene_projects_focused_subagent_description_as_tab_title() {
 
     let items = project_tab_items(&app, "t-fg");
     assert_eq!(items[0].title, "Audit SQL indexes");
+}
+
+/// The chrome-hiding decision is the scene's own capability, not a literal set.
+///
+/// The regression this pins is structural: the set `Dashboard | Settings |
+/// CommandLog | Diff` used to be written out at seven call sites, so adding a
+/// scene left the composer measured behind a body that never draws one. The
+/// enum now declares the answer once (`SceneKind::is_chat_pane`); this test
+/// exists so the shell cannot quietly re-inline it.
+#[test]
+fn the_shell_routes_chrome_from_the_scene_capability() {
+    let sources = [
+        include_str!("../render.rs"),
+        include_str!("../../modal_keys.rs"),
+        include_str!("../../input/router.rs"),
+    ];
+    for source in sources {
+        for forbidden in [
+            "SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog",
+            "SceneKind::Dashboard\n                | SceneKind::Settings",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "a literal full-screen scene set reappeared; use `SceneKind::is_chat_pane`: {forbidden}"
+            );
+        }
+    }
+}
+
+/// A tab that owes a workspace-trust decision is `Attention` even in the
+/// background: the tab strip is how a parked review stays discoverable, and
+/// `Idle` is the one status that promises there is nothing to do.
+#[test]
+fn a_tab_awaiting_a_trust_decision_projects_attention_even_in_the_background() {
+    let mut app = new_app_for_relay_tests();
+    app.open_tab(ClientTab::thread("t-review", Some("Review")));
+    app.open_tab(ClientTab::thread("t-other", Some("Other")));
+    app.activate_thread_workspace("t-review");
+    app.threads.fg_mut().trust_review = Some(
+        crate::shell::trust_review::TrustReviewState::mounted(
+            &nuo_protocol::WorkspaceSecuritySnapshot {
+                root: "/tmp/proj".to_string(),
+                instructions: nuo_protocol::WorkspaceTrustState::Changed,
+                ..Default::default()
+            },
+        )
+        .expect("changed instructions must gate"),
+    );
+
+    // Viewed: the review is on screen.
+    assert_eq!(
+        project_tab_status(
+            &app,
+            &ClientTab::thread("t-review", Some("Review")),
+            "t-review"
+        ),
+        TabStatus::Attention
+    );
+    // Backgrounded: the pending decision is still owed, so the pill still says so.
+    app.activate_thread_workspace("t-other");
+    assert_eq!(
+        project_tab_status(
+            &app,
+            &ClientTab::thread("t-review", Some("Review")),
+            "t-other"
+        ),
+        TabStatus::Attention,
+        "a parked review must not paint as idle"
+    );
 }
 
 #[test]

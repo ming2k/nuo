@@ -12,7 +12,7 @@ pub mod offstream;
 pub mod permission_backend;
 pub mod retry;
 pub(crate) mod sync;
-pub(crate) mod time;
+pub mod time;
 pub mod workspace_journal;
 
 pub use workspace_journal::middleware::{

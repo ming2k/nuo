@@ -91,7 +91,7 @@ In `crates/nuo/src/shell/views/settings/appearance.rs`, when terminal width is $
 - **Left Column**: Selectable theme preset list.
 - **Right Column (Live Specimen Canvas)**: Dynamically renders the theme currently under cursor (`props.detail_index`) without requiring user commit:
   1. **Palette Token Grid**: Visual swatches for Surface, Panel, Raised, Brand, Info, Success, Warning, Error, and Running.
-  2. **Micro UI Specimen**: Live ReAct turn header (`› turn 2`), syntax diff (`+` and `-` lines), running tool indicator (`▎⠋ edit_text · running`), and toast bubble (`✓ Prompt copied to clipboard`).
+  2. **Micro UI Specimen**: Live ReAct turn header (`› turn 2`), syntax diff (`+` and `-` lines), running tool indicator (`▎⠋ edit_text  running`), and toast bubble (`✓ Prompt copied to clipboard`).
 
 Users receive instantaneous visual feedback on contrast, readability, and liveness hues before applying any configuration.
 

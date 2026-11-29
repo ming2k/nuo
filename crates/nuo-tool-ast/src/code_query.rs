@@ -300,10 +300,6 @@ impl Tool for CodeQueryTool {
         CodeQueryArgs::parameters_schema()
     }
 
-    fn path_bound(&self) -> bool {
-        true
-    }
-
     fn timeout(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_secs(30))
     }

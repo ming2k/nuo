@@ -50,7 +50,7 @@ All disclosures are classified into two disjoint operational tracks with distinc
   - Scope: Provider retries, catalog refresh warnings, runtime link/clipboard errors, tool streaming failures.
   - Lifecycle: Appended unconditionally to the client-global `SurfaceLog`. Retained indefinitely during the process session.
   - Presentation:
-    - **Arrival**: Emits a brief pointer toast with shortcut affordance (`! <topic>: <message> · Alt-o`) and increments the TabBar unread counter.
+    - **Arrival**: Emits a brief pointer toast with shortcut affordance (`! <topic>: <message>  Alt-o`) and increments the TabBar unread counter.
     - **Review**: Inspected inside the sovereign `DialogKind::Notices` dialog.
 
 ### 2. Complete Eradication of the Footer Dock

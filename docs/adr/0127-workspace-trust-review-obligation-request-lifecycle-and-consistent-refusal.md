@@ -16,6 +16,7 @@ negative_knowledge: true
 - Consulted: Security, Server Core, Presentation, TUI Interaction
 - Amends: [ADR-0116](0116-content-residency-and-surface-layer-topology.md) — the `TrustChanged` row in its layer table now splits into a condition and a failure
 - Amended by: [ADR-0221](0221-the-trust-gate-is-composed-from-columns-and-bands.md) — §2's prompt is reduced to one line per reason class (the assets are named on their rows), and §7's `[INV-TRUST-09]` pixel assertions are re-anchored on columns and tones rather than on the `name  |  [Changed]` label syntax
+- Amended by: [ADR-0270](0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md) — the obligation predicate (§1), the recorded refusal (§4) and the `TrustFailure`/`TrustChanged` split (§3) stand; the *surface* is now a thread body (`TrustReviewState`) rather than a pre-attach interstitial, `PreAttachDecision` is `TrustReviewOutcome`, the per-run `trust_gate_dismissed` latch and the synthesized question request are deleted, and the `skip` affordance is gone because a dismissal key was always a denial
 
 ---
 
@@ -200,7 +201,8 @@ the notice log for free. The shell's gate interception now matches
 
 ### 4. A refusal records itself and yields, instead of quitting
 
-`PreAttachDecision::Quit` becomes `Decline { domains }`. The domains are the ones
+`PreAttachDecision::Quit` became `Decline { domains }` (today
+`TrustReviewOutcome`; see the ADR-0270 amendment). The domains are the ones
 *offered but unselected* — computed at the surface, where the offered set is
 known, rather than inferred later from "whatever is still pending". Submitting an
 empty selection is a `Decline`, not a zero-domain grant (which would ask the
@@ -260,7 +262,8 @@ disagree, and adding a rule file adds it to both the prompt and the attestation.
 
 The gate owns the entire terminal while it is up, so its painted output *is* the
 user's whole view — and it had no render coverage at all. Everything asserted
-above lived in `PreAttachState`; none of it was checked in the pixels. Adding that
+above lived in `PreAttachState` (today `TrustReviewState`); none of it was checked
+in the pixels. Adding that
 coverage immediately found two defects that had shipped:
 
 - **The key-hint footer was silently truncated.** It was pushed as a bare
@@ -291,8 +294,8 @@ coverage immediately found two defects that had shipped:
   `/trust deny`. Enforced by `handlers_slash::tests::deny_is_a_real_subcommand_with_the_grant_grammar`.
 - `[INV-TRUST-04] A refusal is durable and content-bound`: refusing records the
   refused digest, so the same content is never re-asked and changed content is.
-  Enforced by `pre_attach_gate::a_denied_snapshot_retires_the_gate_and_never_re_opens`
-  and `pre_attach_gate::changed_content_after_a_refusal_is_asked_again`.
+  Enforced by `trust_review::a_recorded_refusal_retires_the_review_and_it_never_re_opens`
+  and `trust_review::changed_content_after_a_refusal_is_asked_again_with_only_the_changed_asset`.
 - `[INV-TRUST-05] One trust boundary per prompt file`: every file
   `load_project_rules` reads is covered by the Instructions digest. Enforced by
   `workspace_security::tests::every_project_rule_file_is_attested_by_the_instructions_domain`
@@ -307,11 +310,12 @@ coverage immediately found two defects that had shipped:
   and `workspace_security::tests::grant_then_refuse_leaves_each_domain_with_its_own_decision`.
 - `[INV-TRUST-08] An in-flight decision is not re-answered`: once submitted, the
   surface is inert until the server republishes. Enforced by
-  `pre_attach::tests::navigate_then_submit_trust_all_emits_a_grant`.
-- `[INV-TRUST-09] The surface's claims are tested in pixels`: what the gate
+  `trust_review::tests::submit_trusts_exactly_the_ticked_rows`.
+- `[INV-TRUST-09] The surface's claims are tested in pixels`: what the review
   *says* is asserted against the painted grid, not against its state object —
-  because the gate is the whole screen. Enforced by
-  `shell::snapshot_tests::pre_attach::*`, which cover the exit hint (present at
+  because the card is the only thing on the body it owns. Enforced by
+  `shell::snapshot_tests::trust_review::*`, which cover the confirm affordance
+  (present at
   every supported width), the re-review wording, the first-contact wording, the
   absence of separator glyphs and status syntax, the status column's alignment,
   and the adaptive footer. Re-anchored by

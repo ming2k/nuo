@@ -368,6 +368,7 @@ pub(crate) async fn add(
         .set_provider_selection(Some(ProviderSelection {
             connection: name.clone(),
             model: Some(active_model.clone()),
+            tunings: Default::default(),
         }))
         .await
     {
@@ -405,6 +406,7 @@ pub(crate) async fn add(
             session: None,
             resp_tx,
             provider_usage,
+            tunings: None,
         },
         name,
         active_model,
@@ -427,9 +429,9 @@ pub(crate) async fn edit(
         config,
         agent,
         provider_for_task,
+        session,
         resp_tx,
         provider_usage,
-        ..
     }: ProviderEnv<'_>,
     name: String,
     provider: String,
@@ -482,9 +484,22 @@ pub(crate) async fn edit(
     // endpoint/key takes effect); editing an inactive provider just refreshes
     // the persisted state + the picker snapshot without switching.
     if config.default_connection.eq_ignore_ascii_case(&name) {
-        let model =
-            nuo_model_routing::resolved_model_name_with_usage(config, &name, provider_usage)
-                .unwrap_or_default();
+        let selection = session.provider_selection().await;
+        let model = selection
+            .as_ref()
+            .filter(|sel| sel.connection.eq_ignore_ascii_case(&name))
+            .and_then(|sel| sel.model.clone())
+            .or_else(|| {
+                nuo_model_routing::resolved_model_name_with_usage(config, &name, provider_usage)
+            })
+            .unwrap_or_default();
+        let tunings = selection
+            .as_ref()
+            .filter(|sel| {
+                sel.connection.eq_ignore_ascii_case(&name)
+                    && sel.model.as_deref() == Some(model.as_str())
+            })
+            .map(|sel| &sel.tunings);
         activate(
             ActivateEnv {
                 config,
@@ -493,6 +508,7 @@ pub(crate) async fn edit(
                 session: None,
                 resp_tx,
                 provider_usage,
+                tunings,
             },
             name,
             model,
@@ -526,9 +542,9 @@ pub(crate) async fn rename(
         config,
         agent,
         provider_for_task,
+        session,
         resp_tx,
         provider_usage,
-        ..
     }: ProviderEnv<'_>,
     from: String,
     to: String,
@@ -661,11 +677,33 @@ pub(crate) async fn rename(
         );
     }
 
+    // Migrate this thread's live provider pin if it pointed at the renamed
+    // connection, preserving its model and per-thread tunings (ADR-0277).
+    let mut migrated_selection = None;
+    if let Some(mut sel) = session.provider_selection().await
+        && sel.connection.eq_ignore_ascii_case(&from)
+    {
+        sel.connection = new_name.clone();
+        if let Err(error) = session.set_provider_selection(Some(sel.clone())).await {
+            tracing::warn!(
+                ?error,
+                connection = %new_name,
+                "could not migrate session provider pin on rename"
+            );
+        }
+        migrated_selection = Some(sel);
+    }
+
     nuo_model_routing::prune_stale_models(config, provider_usage);
-    if was_default {
-        let model =
-            nuo_model_routing::resolved_model_name_with_usage(config, &new_name, provider_usage)
-                .unwrap_or_default();
+    if was_default || migrated_selection.is_some() {
+        let model = migrated_selection
+            .as_ref()
+            .and_then(|sel| sel.model.clone())
+            .or_else(|| {
+                nuo_model_routing::resolved_model_name_with_usage(config, &new_name, provider_usage)
+            })
+            .unwrap_or_default();
+        let tunings = migrated_selection.as_ref().map(|sel| &sel.tunings);
         activate(
             ActivateEnv {
                 config,
@@ -674,6 +712,7 @@ pub(crate) async fn rename(
                 session: None,
                 resp_tx,
                 provider_usage,
+                tunings,
             },
             new_name,
             model,
@@ -766,6 +805,7 @@ pub(crate) async fn delete(
                 session: None,
                 resp_tx,
                 provider_usage,
+                tunings: None,
             },
             fallback,
             model,

@@ -7,7 +7,7 @@
 /// Wall-clock now in Unix-epoch milliseconds. The timestamp source for
 /// round-interrupt records (C11): it must be a payload field because event-log
 /// compaction drops envelope timestamps.
-pub(crate) fn unix_epoch_ms() -> u64 {
+pub fn unix_epoch_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

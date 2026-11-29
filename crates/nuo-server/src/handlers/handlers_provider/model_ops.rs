@@ -5,6 +5,7 @@ use nuo_persistence::connection_usage::ConnectionUsage;
 use nuo_persistence::connections::Connections;
 use nuo_persistence::model_providers::ModelProviders;
 use nuo_persistence::route_settings::RouteSettingsStore;
+use nuo_persistence::thread::ProviderSelection;
 use nuo_protocol::model::ModelTargetScope;
 use nuo_protocol::{AgentResponse, Provider};
 use std::sync::{Arc, RwLock};
@@ -189,17 +190,25 @@ pub(crate) async fn set_model_capabilities(
     )));
 }
 
-/// `AgentRequest::EditProviderModel` — update the per-(connection, model)
-/// reasoning overrides in the catalog cache. Connection metadata (name /
-/// endpoint / credential) is untouched.
+/// `AgentRequest::EditConnectionModel` — update model tunings and/or
+/// capability overrides (ADR-0277).
+///
+/// - `overrides` (`capability_overrides`) are route-intrinsic and always
+///   persist to `RouteSettingsStore`.
+/// - `effort` / `thinking` tunings are **thread-scoped** when `(connection,
+///   model)` is the active route of this thread (persisted on
+///   `ThreadData::provider_selection.tunings` without touching global route
+///   defaults, and immediately re-activated on the thread's live provider),
+///   and **route-scoped** when editing a non-active model (updating global
+///   `RouteSettingsStore` defaults for future threads/switches).
 pub(crate) async fn edit_model(
     ProviderEnv {
         config,
         agent,
         provider_for_task,
+        session,
         resp_tx,
         provider_usage,
-        ..
     }: ProviderEnv<'_>,
     connection: String,
     model: String,
@@ -213,6 +222,9 @@ pub(crate) async fn edit_model(
             .then(|| t.to_ascii_lowercase())
             .filter(|s| nuo_protocol::effort::Effort::parse(s).is_some())
     });
+    let parsed_effort = valid_effort
+        .as_deref()
+        .and_then(nuo_protocol::effort::Effort::parse);
 
     // Guard the edit against a route that cannot be derived at all (an
     // unknown connection, or a model the surface does not serve). The derived
@@ -228,38 +240,63 @@ pub(crate) async fn edit_model(
         return;
     }
 
-    let mut routes = RouteSettingsStore::load();
-    let entry = routes.settings_for_mut(&connection, &model);
-    // Depth and the thinking switch are written into the route's open tuning
-    // map, keyed by the framework's own knob ids. There is no per-protocol
-    // `match` here: whether a knob applies is the *provider's* declaration
-    // (`Model::effort_levels` / `Model::thinking`), and the request
-    // boundary already ignores a knob a route does not expose. Clearing the
-    // switch on a route that has none is therefore unnecessary — and the old
-    // `match` on `Transport` was exactly the pipe-versus-setting conflation
-    // ADR-0126 removes.
-    entry.tunings.set_effort(
-        valid_effort
-            .as_deref()
-            .and_then(nuo_protocol::effort::Effort::parse),
-    );
-    entry.tunings.set_thinking(thinking);
-    // Capability overrides (layer 1): `None` keeps the stored
-    // record untouched; `Some(record)` replaces it wholesale (empty clears).
-    if let Some(record) = overrides {
-        entry.capability_overrides = (!record.is_empty()).then_some(record);
-    }
-    if entry.is_empty() {
-        routes.remove(&connection, &model);
-    }
-    if routes.save().is_err() {
-        tracing::warn!("edit_model: could not persist route settings");
-    }
+    let existing_selection = session.provider_selection().await;
+    let active_connection = existing_selection
+        .as_ref()
+        .map(|sel| sel.connection.clone())
+        .unwrap_or_else(|| config.default_connection.clone());
+    let active_model = existing_selection
+        .as_ref()
+        .and_then(|sel| sel.model.clone())
+        .or_else(|| {
+            nuo_model_routing::resolved_model_name_with_usage(
+                config,
+                &active_connection,
+                provider_usage,
+            )
+        })
+        .unwrap_or_default();
+    let is_active_for_thread =
+        active_connection.eq_ignore_ascii_case(&connection) && active_model == model;
 
-    let active_model =
-        nuo_model_routing::resolved_model_name_with_usage(config, &connection, provider_usage)
+    if is_active_for_thread {
+        // Capability overrides are route-intrinsic; persist them to the route
+        // store without disturbing route-level default tunings.
+        if let Some(record) = overrides {
+            let mut routes = RouteSettingsStore::load();
+            let entry = routes.settings_for_mut(&connection, &model);
+            entry.capability_overrides = (!record.is_empty()).then_some(record);
+            if entry.is_empty() {
+                routes.remove(&connection, &model);
+            }
+            if routes.save().is_err() {
+                tracing::warn!("edit_model: could not persist route capability overrides");
+            }
+        }
+
+        // Thread-scoped tunings: persist only on this thread's pin so other
+        // threads sharing `(connection, model)` are never affected (ADR-0277).
+        let mut tunings = existing_selection
+            .as_ref()
+            .filter(|sel| {
+                sel.connection.eq_ignore_ascii_case(&connection)
+                    && sel.model.as_deref() == Some(model.as_str())
+            })
+            .map(|sel| sel.tunings.clone())
             .unwrap_or_default();
-    if config.default_connection.eq_ignore_ascii_case(&connection) && active_model == model {
+        tunings.set_effort(parsed_effort);
+        tunings.set_thinking(thinking);
+        if let Err(error) = session
+            .set_provider_selection(Some(ProviderSelection {
+                connection: connection.clone(),
+                model: Some(model.clone()),
+                tunings: tunings.clone(),
+            }))
+            .await
+        {
+            tracing::warn!(?error, "edit_model: could not persist thread tunings");
+        }
+
         activate(
             ActivateEnv {
                 config,
@@ -268,84 +305,28 @@ pub(crate) async fn edit_model(
                 session: None,
                 resp_tx,
                 provider_usage,
+                tunings: Some(&tunings),
             },
             connection,
             model,
         )
         .await;
     } else {
-        let _ = resp_tx.send(AgentResponse::ProviderPicker(build_live_picker_state(
-            config,
-            provider_usage,
-        )));
-    }
-}
-
-/// `AgentRequest::EditModelReasoning` — update the per-(connection, model)
-/// reasoning overrides for the currently active connection. Serves the model
-/// `e` editor for any model; the setting is scoped to the connection that
-/// actually serves it (a model id can be served by more than one connection).
-/// If the edited model is the active one, the live provider is re-activated
-/// so the new settings take effect at once.
-pub(crate) async fn edit_model_reasoning(
-    ProviderEnv {
-        config,
-        agent,
-        provider_for_task,
-        resp_tx,
-        provider_usage,
-        ..
-    }: ProviderEnv<'_>,
-    model: String,
-    effort: Option<String>,
-    thinking: Option<bool>,
-    overrides: Option<nuo_protocol::CapabilityOverrides>,
-) {
-    let valid_effort = effort.and_then(|e| {
-        let t = e.trim();
-        (!t.is_empty())
-            .then(|| t.to_ascii_lowercase())
-            .filter(|s| nuo_protocol::effort::Effort::parse(s).is_some())
-    });
-
-    let provider_id = config.default_connection.clone();
-    let mut routes = RouteSettingsStore::load();
-    let entry = routes.settings_for_mut(&provider_id, &model);
-    entry.tunings.set_effort(
-        valid_effort
-            .as_deref()
-            .and_then(nuo_protocol::effort::Effort::parse),
-    );
-    entry.tunings.set_thinking(thinking);
-    if let Some(record) = overrides {
-        entry.capability_overrides = (!record.is_empty()).then_some(record);
-    }
-    if entry.is_empty() {
-        routes.remove(&provider_id, &model);
-    }
-    if routes.save().is_err() {
-        tracing::warn!("edit_model_reasoning: could not persist route settings");
-    }
-
-    // Re-activate if this model is the live one so the change applies now.
-    let active_model =
-        nuo_model_routing::resolved_model_name_with_usage(config, &provider_id, provider_usage)
-            .unwrap_or_default();
-    if active_model == model {
-        activate(
-            ActivateEnv {
-                config,
-                agent,
-                provider_for_task,
-                session: None,
-                resp_tx,
-                provider_usage,
-            },
-            provider_id,
-            model,
-        )
-        .await;
-    } else {
+        // Editing a non-active route updates its global defaults in
+        // `RouteSettingsStore` for future threads/switches.
+        let mut routes = RouteSettingsStore::load();
+        let entry = routes.settings_for_mut(&connection, &model);
+        entry.tunings.set_effort(parsed_effort);
+        entry.tunings.set_thinking(thinking);
+        if let Some(record) = overrides {
+            entry.capability_overrides = (!record.is_empty()).then_some(record);
+        }
+        if entry.is_empty() {
+            routes.remove(&connection, &model);
+        }
+        if routes.save().is_err() {
+            tracing::warn!("edit_model: could not persist route settings");
+        }
         let _ = resp_tx.send(AgentResponse::ProviderPicker(build_live_picker_state(
             config,
             provider_usage,
@@ -379,6 +360,7 @@ pub async fn set_default_model(
     config: &mut Config,
     agent: &Agent,
     provider_for_task: &Arc<RwLock<Arc<dyn Provider>>>,
+    session: &nuo_persistence::thread::ThreadSession,
     resp_tx: &mpsc::UnboundedSender<AgentResponse>,
     provider_usage: &mut ConnectionUsage,
     id: String,
@@ -406,6 +388,28 @@ pub async fn set_default_model(
         tracing::warn!(?error, "could not persist default model");
     }
 
+    // Keep the current thread's pin in sync (preserving tunings on same-route
+    // re-selection, resetting to route defaults when switching models).
+    let next_tunings = session
+        .provider_selection()
+        .await
+        .filter(|sel| {
+            sel.connection.eq_ignore_ascii_case(&provider_id)
+                && sel.model.as_deref() == Some(id.as_str())
+        })
+        .map(|sel| sel.tunings)
+        .unwrap_or_default();
+    if let Err(error) = session
+        .set_provider_selection(Some(ProviderSelection {
+            connection: provider_id.clone(),
+            model: Some(id.clone()),
+            tunings: next_tunings.clone(),
+        }))
+        .await
+    {
+        tracing::warn!(?error, "set_default_model: could not persist session pin");
+    }
+
     activate(
         ActivateEnv {
             config,
@@ -414,6 +418,7 @@ pub async fn set_default_model(
             session: None,
             resp_tx,
             provider_usage,
+            tunings: Some(&next_tunings),
         },
         provider_id,
         id,

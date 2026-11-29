@@ -27,7 +27,7 @@ The crate name is `nuo-engine`. "Harness" is a role, not a crate identifier
 - `tools/` — only orchestration-native meta-tools: `ask_user`,
   `recall_memory`, and `todo`.
 
-`nuo-guardrails` is a separate crate, not a `governance/` module of this one
+`nuo-security` is a separate crate, not a `governance/` module of this one
 ([ADR-0181](../../docs/adr/0181-cognitive-runtime-identity-nuo-engine-is-the-only-crate-name.md)).
 
 ## Dependency posture

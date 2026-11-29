@@ -9,7 +9,6 @@ use std::sync::atomic::Ordering;
 use nuo_protocol::AgentRequest;
 
 use crate::shell::App;
-use crate::shell::event_loop::runtime::UiRuntime;
 use crate::shell::surfaces::{DialogKind, SceneKind, SheetKind};
 
 use super::ActionFlow;
@@ -208,14 +207,12 @@ pub(crate) fn handle_open_model_editor(app: &mut App) {
             .or_else(|| rows.iter().find(|r| r.usable))
             && row.usable
         {
-            let is_builtin = !app.provider_is_custom(&row.provider_id);
             // Phase 3: the picker that opened this editor goes on
             // the navigation stack; its Esc/submit pops back to it.
             app.surfaces.surfaces.present_sheet(SheetKind::ModelEditor);
             app.provider_editor.editor_target = Some(row.provider_id.clone());
             app.provider_editor.editor_model = row.model.clone();
             app.provider_editor.editor_model_settings_only = true;
-            app.provider_editor.editor_target_is_builtin = is_builtin;
             app.provider_editor.editor_key.clear();
             // Load the stored capability overrides (layer 1) so
             // the editor shows what is already forced, if anything. The read
@@ -276,7 +273,6 @@ pub(crate) fn handle_open_model_editor(app: &mut App) {
                 app.provider_editor.editor_key.clear();
                 app.provider_editor.editor_model = model;
                 app.provider_editor.editor_model_settings_only = false;
-                app.provider_editor.editor_target_is_builtin = false;
                 app.provider_editor.editor_effort = "high".to_string();
                 app.provider_editor.editor_effort_levels.clear();
                 app.provider_editor.editor_thinking_available = false;
@@ -377,7 +373,14 @@ pub(crate) fn handle_submit_model_editor(app: &mut App) -> ActionFlow {
             return ActionFlow::NextEvent;
         }
 
-        if target == "web_endpoint:searxng" {
+        // `web_endpoint:<provider>` — the one user-supplied endpoint slot. The
+        // target names the provider (so the sheet title is right), but the
+        // field itself is the single `searxng_url` slot `WebConfig` declares,
+        // which is why every such target writes the same field here. Matching
+        // the prefix rather than the literal `web_endpoint:searxng` keeps a
+        // second self-hosted provider from silently falling through to the
+        // connection-id branch below and creating a bogus connection.
+        if target.starts_with("web_endpoint:") {
             let Some(expected_revision) = app
                 .surfaces
                 .websearch_config
@@ -422,44 +425,27 @@ pub(crate) fn handle_submit_model_editor(app: &mut App) -> ActionFlow {
                 app.provider_editor.editor_effort = app.composer.input.clone();
             }
             let effort = app.provider_editor.editor_effort.clone();
-            // Built-in models persist to `[model_reasoning]` (no
-            // user-editable channel); user-defined models persist
-            // to their channel. ADR-0045.
-            if app.provider_editor.editor_target_is_builtin {
-                app.send_intent(AgentRequest::EditModelReasoning {
-                    model,
-                    effort: Some(effort),
-                    thinking: app
-                        .provider_editor
-                        .editor_thinking_available
-                        .then_some(app.provider_editor.editor_thinking),
-                    overrides: Some(nuo_protocol::CapabilityOverrides {
-                        vision: app.provider_editor.editor_vision_override,
-                        tool_call: app.provider_editor.editor_tool_override,
-                        ..Default::default()
-                    }),
-                });
-            } else {
-                app.send_intent(AgentRequest::EditConnectionModel {
-                    connection: id,
-                    model,
-                    effort: Some(effort),
-                    thinking: app
-                        .provider_editor
-                        .editor_thinking_available
-                        .then_some(app.provider_editor.editor_thinking),
-                    overrides: Some(nuo_protocol::CapabilityOverrides {
-                        vision: app.provider_editor.editor_vision_override,
-                        tool_call: app.provider_editor.editor_tool_override,
-                        ..Default::default()
-                    }),
-                });
-            }
+            // ADR-0277: every model tuning/override edit flows through
+            // `EditConnectionModel`; the server scopes tunings to this thread
+            // when editing the active route, or to route defaults otherwise.
+            app.send_intent(AgentRequest::EditConnectionModel {
+                connection: id,
+                model,
+                effort: Some(effort),
+                thinking: app
+                    .provider_editor
+                    .editor_thinking_available
+                    .then_some(app.provider_editor.editor_thinking),
+                overrides: Some(nuo_protocol::CapabilityOverrides {
+                    vision: app.provider_editor.editor_vision_override,
+                    tool_call: app.provider_editor.editor_tool_override,
+                    ..Default::default()
+                }),
+            });
             app.composer.input.clear();
             app.set_cursor(0);
             app.provider_editor.editor_target = None;
             app.provider_editor.editor_model_settings_only = false;
-            app.provider_editor.editor_target_is_builtin = false;
             app.provider_editor.editor_thinking_available = false;
             app.provider_editor.editor_vision_override = None;
             app.provider_editor.editor_tool_override = None;
@@ -493,7 +479,6 @@ pub(crate) fn handle_submit_model_editor(app: &mut App) -> ActionFlow {
         app.restore_chat_after_editor_chain();
         app.provider_editor.editor_target = None;
         app.provider_editor.editor_model_settings_only = false;
-        app.provider_editor.editor_target_is_builtin = false;
     }
     ActionFlow::Handled
 }
@@ -535,7 +520,6 @@ pub(crate) fn handle_close_modal(app: &mut App, _viewed_session_id: &str) {
         if app.surfaces.surfaces.contains_sheet(SheetKind::ModelEditor) {
             app.provider_editor.editor_target = None;
             app.provider_editor.editor_model_settings_only = false;
-            app.provider_editor.editor_target_is_builtin = false;
             app.composer.input.clear();
             app.set_cursor(0);
             app.set_picker_search(false);
@@ -713,26 +697,18 @@ pub(crate) fn handle_modal_down(app: &mut App, viewed_session_id: &str) {
 }
 
 /// The reasoning depth to advertise in the composer/footer for the active
-/// model, as the **server already resolved it**.
+/// thread, as the **server already resolved it** (ADR-0277 `[INV-THREAD-TUNING-03]`).
 ///
-/// No protocol sniffing: whether depth shows at all is the provider's
-/// declaration (`ProviderModelInfo::effort` is `None` for a route with no depth
-/// knob), and which tier applies is the server's clamp, not this client's. The
-/// old `match protocol { "anthropic" => …, _ => … }` here re-derived a rule the
-/// server owns, which is how the footer once disagreed with the wire
-/// (ADR-0126).
+/// Read directly from the viewed thread's `current_effort` (populated by
+/// `ProviderSwitched`, `ThreadSnapshot`, and `StateDelta`), never from the
+/// global `ProviderPickerSnapshot`, so two threads on the same model can carry
+/// independent reasoning depths. Suppressed when the route declares a separate
+/// thinking switch and it is switched off (`current_thinking == Some(false)`).
 pub(crate) fn effective_reasoning_effort(app: &App) -> Option<&str> {
-    app.surfaces
-        .provider_picker
-        .rows
-        .iter()
-        .find(|row| row.id == app.threads.current_provider)
-        .and_then(|row| {
-            row.model_info
-                .iter()
-                .find(|m| m.model == app.threads.current_model)
-        })
-        .and_then(|m| m.effort.as_deref())
+    if app.threads.current_thinking == Some(false) {
+        return None;
+    }
+    app.threads.current_effort.as_deref()
 }
 
 pub(crate) fn activate_picked_model(app: &mut App, id: String, model: String, key_ready: bool) {
@@ -758,7 +734,6 @@ pub(crate) fn activate_picked_model(app: &mut App, id: String, model: String, ke
         app.provider_editor.editor_key.clear();
         app.provider_editor.editor_model = model;
         app.provider_editor.editor_model_settings_only = false;
-        app.provider_editor.editor_target_is_builtin = false;
         app.provider_editor.editor_effort = "high".to_string();
         app.provider_editor.editor_effort_levels.clear();
         app.provider_editor.editor_thinking = true;
@@ -865,12 +840,11 @@ pub(crate) fn modal_page_step(app: &App) -> usize {
 pub(crate) mod question_effects {
     use super::{AgentRequest, App};
     use crate::shell::event_loop::runtime::UiRuntime;
-    use std::sync::atomic::Ordering;
 
     pub(crate) async fn apply(
         effects: &[crate::shell::question_model::QuestionEffect],
         app: &mut App,
-        runtime: &UiRuntime,
+        _runtime: &UiRuntime,
     ) {
         for effect in effects {
             match effect {
@@ -878,36 +852,6 @@ pub(crate) mod question_effects {
                     request_id,
                     answers,
                 } => {
-                    // Trust gate requests no longer route
-                    // through the pending_question queue (they mount
-                    // the PreAttach interstitial instead). This guard
-                    // is defensive: should a trust_gate request ever
-                    // reach the Question sheet (legacy path, test
-                    // fixture, or malformed wire), intercept it here
-                    // instead of forwarding to the server — the
-                    // server has no parked round waiting for a
-                    // TRUST_GATE_REQUEST_ID reply.
-                    if request_id == nuo_view::trust_gate::TRUST_GATE_REQUEST_ID {
-                        runtime.trust_gate_dismissed.store(true, Ordering::SeqCst);
-                        // The offered set is the authority, not the selection:
-                        // "the user picked nothing" means "refuse everything that
-                        // was asked about", and sending an empty list with `Deny`
-                        // would record no refusal at all and let the gate re-open.
-                        let offered = app.session.workspace_security.domains_needing_review();
-                        let selected = nuo_view::trust_gate::answer_to_domains(answers, &offered);
-                        let decision = if selected.is_empty() {
-                            nuo_protocol::TrustDecision::Deny
-                        } else {
-                            nuo_protocol::TrustDecision::Grant
-                        };
-                        let domains = if selected.is_empty() {
-                            offered
-                        } else {
-                            selected
-                        };
-                        app.send_intent(AgentRequest::TrustWorkspace { domains, decision });
-                        continue;
-                    }
                     let parent_call_id = app.human.subagent_question_parent.remove(request_id);
                     app.send_intent(AgentRequest::UserQuestionReply {
                         request_id: request_id.clone(),
@@ -916,11 +860,6 @@ pub(crate) mod question_effects {
                     });
                 }
                 crate::shell::question_model::QuestionEffect::Cancelled { request_id } => {
-                    // Defensive guard — see the Reply arm.
-                    if request_id == nuo_view::trust_gate::TRUST_GATE_REQUEST_ID {
-                        runtime.trust_gate_dismissed.store(true, Ordering::SeqCst);
-                        continue;
-                    }
                     let parent_call_id = app.human.subagent_question_parent.remove(request_id);
                     app.send_intent(AgentRequest::UserQuestionReply {
                         request_id: request_id.clone(),
@@ -1038,55 +977,38 @@ mod tests {
     }
 }
 
-pub(crate) async fn apply_pre_attach_decision(
-    decision: Option<crate::shell::PreAttachDecision>,
+/// Act on one workspace-trust review decision.
+///
+/// The surface has already resolved the user's answer into a
+/// [`TrustReviewOutcome`] — the wire decision and the exact domain list. This
+/// function only carries it: a grant is an admission request, a refusal records
+/// itself, and both leave the surface mounted-and-inert until the server's
+/// republished snapshot resolves the gate. There is no optimistic unmount: the
+/// snapshot is the authority on whether the decision took.
+pub(crate) fn apply_trust_review_outcome(
     app: &mut App,
-    runtime: &UiRuntime,
+    outcome: crate::shell::trust_review::TrustReviewOutcome,
 ) {
-    let Some(decision) = decision else {
-        return;
-    };
-    match decision {
-        crate::shell::PreAttachDecision::Trust { domains } => {
-            tracing::info!(
-                ?domains,
-                "nuo: PreAttach decision — granting workspace trust directly"
-            );
-            app.send_intent(AgentRequest::TrustWorkspace {
-                domains,
-                decision: nuo_protocol::TrustDecision::Grant,
-            });
-            // The per-frame sync clears `pre_attach` once the
-            // republished snapshot reports Trusted. The PreAttach surface
-            // shows a `Trusting workspace...` state while awaiting the snapshot.
-        }
-        crate::shell::PreAttachDecision::Decline { domains } => {
-            tracing::info!(
-                ?domains,
-                "nuo: PreAttach decision — refusing project assets, continuing untrusted"
-            );
-            // Latch immediately so the snapshot the refusal is *about* cannot
-            // re-mount the gate in the window before the server republishes.
-            // The refusal is the decision; re-asking while it is in flight is
-            // exactly the nagging loop this closes.
-            runtime
-                .trust_gate_dismissed
-                .store(true, std::sync::atomic::Ordering::SeqCst);
-            if domains.is_empty() {
-                // Nothing was offered (or the user selected everything and the
-                // grant is in flight), so there is nothing to refuse. Unmount:
-                // leaving the surface up would block a session with nothing left
-                // to decide.
-                app.surfaces.pre_attach = None;
-                return;
-            }
-            // `decision: Deny` is what makes this a refusal. Sending the domains
-            // alone would mean "grant these" — the exact inversion this enum
-            // exists to make unrepresentable.
-            app.send_intent(AgentRequest::TrustWorkspace {
-                domains,
-                decision: nuo_protocol::TrustDecision::Deny,
-            });
+    tracing::info!(
+        decision = ?outcome.decision,
+        domains = ?outcome.domains,
+        "nuo: workspace review answered"
+    );
+    let delivered = app.send_intent(AgentRequest::TrustWorkspace {
+        domains: outcome.domains,
+        decision: outcome.decision,
+    });
+    if !delivered {
+        // `send_intent` refuses when no thread is subscribed *and* the link is
+        // down, so no frame was ever written. Leaving the surface in `Submitting`
+        // would park a mandatory decision behind a spinner that nothing can
+        // resolve — the failure mode this surface exists to prevent, reached from
+        // the one direction the snapshot cannot correct. Resume the question with
+        // the reason on screen instead.
+        let reason = "the server connection is down, so the decision was not sent";
+        tracing::warn!("nuo: workspace review decision not delivered: {reason}");
+        if let Some(review) = app.threads.trust_review.as_mut() {
+            review.note_attestation_error(reason.to_string());
         }
     }
 }

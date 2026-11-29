@@ -48,11 +48,13 @@ pub struct HostedThread {
     pub sync_buffer: Arc<Mutex<AttachSyncBuffer>>,
     /// Backend-owned slash-command vocabulary for every attached frontend.
     pub command_catalog: nuo_tool::CommandCatalog,
-    /// Provider/model the session boots into, resolved during assembly. Used
-    /// as the snapshot's fallback when the session has no durable `/models`
-    /// pin yet (ADR-0133 hydration).
+    /// Provider/model/tunings the session boots into, resolved during assembly.
+    /// Used as the snapshot's fallback when the session has no durable `/models`
+    /// pin yet (ADR-0133 hydration, ADR-0277).
     pub initial_provider: String,
     pub initial_model: String,
+    pub initial_effort: Option<String>,
+    pub initial_thinking: Option<bool>,
     /// When this hosted session was created (wall-clock, monotonic). Drives
     /// the idle reaper: a session that stays `is_empty_unpersisted` (no real
     /// content, never written to disk) past the idle TTL is reclaimed so
@@ -315,6 +317,10 @@ pub struct ThreadRegistry {
     pub(super) shared_config: crate::SharedConfig,
     /// Authoritative model recency telemetry shared across all hosted sessions.
     pub(super) shared_provider_usage: crate::SharedConnectionUsage,
+    /// Process-wide multiplexed filesystem watcher shared across all hosted
+    /// sessions (ADR-0278 `[INV-WATCH-01]`). Lazily initialized on the first
+    /// session assembly so startup never blocks on OS watcher setup.
+    pub(super) shared_fs_watcher: Arc<std::sync::Mutex<Option<nuo_host::FsWatcher>>>,
     /// The server's Archivist conversational service: lazily
     /// consulted by the `AskArchivist` control verb; one agent, borrowed
     /// provider per round.
@@ -446,11 +452,34 @@ impl ThreadRegistry {
             latest_picker: Arc::new(Mutex::new(None)),
             shared_config: Arc::new(tokio::sync::RwLock::new(initial_config)),
             shared_provider_usage: Arc::new(tokio::sync::RwLock::new(initial_usage)),
+            shared_fs_watcher: Arc::new(std::sync::Mutex::new(None)),
             fabric,
             archivist,
             session_mailboxes: Arc::new(Mutex::new(HashMap::new())),
             hypervisor: Arc::new(Mutex::new(None)),
             purge_gate: Arc::new(tokio::sync::RwLock::new(())),
+        }
+    }
+
+    /// Return the server-wide multiplexed [`nuo_host::FsWatcher`], lazily
+    /// initializing it on first use (ADR-0278 `[INV-WATCH-01]`).
+    pub fn shared_fs_watcher(&self) -> Option<nuo_host::FsWatcher> {
+        let mut slot = self
+            .shared_fs_watcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(ref watcher) = *slot {
+            return Some(watcher.clone());
+        }
+        match nuo_host::FsWatcher::new(nuo_host::FsWatcher::DEFAULT_DEBOUNCE) {
+            Ok(watcher) => {
+                *slot = Some(watcher.clone());
+                Some(watcher)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not initialize server-wide filesystem watcher");
+                None
+            }
         }
     }
 

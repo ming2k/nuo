@@ -889,10 +889,9 @@ impl Provider for GoogleProvider {
         Some(nuo_inference_wire::WireProtocol::GoogleGenerateContent)
     }
 
-    // `effort()` keeps its default (`None`): the Gemini `thinkingLevel` /
-    // `thinkingBudget` mapping has no user-facing depth vocabulary that
-    // matches the shared `Effort` tiers one-to-one, so the transcript stays
-    // quiet rather than showing a translated label that could mislead.
+    fn effort(&self) -> Option<nuo_protocol::Effort> {
+        self.reasoning_effort
+    }
 
     fn model_capabilities(&self) -> nuo_protocol::ModelCapabilities {
         self.capabilities.clone()

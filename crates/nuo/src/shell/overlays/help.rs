@@ -1,516 +1,584 @@
-//! The Help & Keybindings modal dialog (ADR-0131 [INV-HELP-01..03]).
+//! The Help & Keybindings modal dialog (ADR-0131, ADR-0151 `[INV-PLANE-02]`,
+//! ADR-0272 `[INV-HELP-05..07]`).
 //!
-//! This dialog is the client's **single shortcut discovery surface**. Scene
-//! chrome carries no remappable chord literals of its own — only the Tier 1
-//! `TabBar` carries a live-resolved, yield-first elastic help portal
-//! (`{key} help` → `{key}` → omitted, ADR-0245 `[INV-TAB-19]`) so users always
-//! have an escape hatch across every scene without competing with the dialog
-//! whose job is to answer "what can I press here?".
+//! Pure read-only reference with pure-state progressive disclosure, and **no
+//! key literal of its own**: every row this module paints is generated from the
+//! two declarations that already own those facts —
 //!
-//! Every chord below is resolved from the live keymap
-//! ([`GlobalOverrides`] / [`SurfaceOverrides`]) rather than written as a
-//! literal, so a remapped binding displays the chord that actually fires. That
-//! is the same rule the composer hint row follows: a keycap is a promise.
+//! - `crate::shell::palette::verbs` (`scene_verbs`) for the scene's own verbs,
+//!   each carrying the `Requires` predicate that says when it can act;
+//! - [`crate::shell::keymap::COMMAND_REGISTRY`] for client commands and their
+//!   slash triggers.
+//!
+//! That is why the card cannot drift from what the keys do: a remap moves the
+//! painted chord, a new verb appears in `All` without anyone editing this file,
+//! and a verb whose precondition is unmet is filtered by the same predicate the
+//! palette dims it with.
+//!
+//! - **`Now`** (default) admits a row only when its declared predicate says it
+//!   can act *right now*, and only for verbs the declaration marked `.now()` —
+//!   the ones worth rediscovering. `All` is the completeness claim; `Now` is
+//!   the short answer.
+//! - **`All`** (`→`, `←` returns) lists every keycap-bearing verb of the scene
+//!   plus every bound registry command, in two columns when the measurement
+//!   proves they fit, stacked otherwise.
+//!
+//! Typography follows `docs/reference/tui/visual-language.md`: zero leading
+//! indent inside the already-padded body, a measured key column, whitespace
+//! peer separation (`JOIN_ENUMERATE_COLS`), one canonical chord per row
+//! (`[INV-PLANE-03]`), and no separator glyphs (U+00B7 is banned).
 
 use graticule::{Frame, Line, Modifier, Rect, Span, Style};
+use unicode_width::UnicodeWidthStr;
 
-use crate::shell::keymap::{CommandId, GlobalOverrides, SurfaceOverrides, SurfaceVerb};
+use crate::shell::keymap::{CommandId, Key, all_commands, find_command};
+use crate::shell::palette::PaletteContext;
+use crate::shell::palette::verbs::{Verb, scene_verbs};
 use crate::shell::render::Theme;
-use crate::shell::surfaces::SceneKind;
-use nuo_ui_primitives::elevation::modal_frame;
+use nuo_ui_primitives::components::footer::FooterPriority;
+use nuo_ui_primitives::components::modal::modal_body_width;
+use nuo_ui_primitives::design::JOIN_ENUMERATE_COLS;
+use nuo_ui_primitives::elevation::{HeaderPart, modal_frame, modal_header_parts};
 use nuo_ui_primitives::primitives::{
-    ContentModalSpec, FooterHint, content_modal_area, modal_header, render_body,
-    render_modal_footer,
+    BodyRenderOptions, ContentModalSpec, FooterHint, content_modal_area, modal_chrome_rows,
+    render_body, render_modal_footer,
 };
 
-/// Format one keybinding row with prominent accent keycap and muted description.
-fn binding_row(key: &str, desc: &str, theme: &Theme) -> Line<'static> {
+/// Minimum key column width so very short keycaps (`/`, `y`) keep an even
+/// rhythm beside their labels.
+const MIN_KEY_COL_WIDTH: usize = 8;
+
+/// Whitespace gutter between the two columns of the expanded view.
+const TWO_COL_GUTTER: usize = 4;
+
+/// The client commands `Now` offers when they are runnable.
+///
+/// Deliberately a list of *ids*, never of chords or labels: both come from
+/// [`COMMAND_REGISTRY`], so a remap or a relabel reaches the card for free. The
+/// list itself is editorial — which destinations deserve a row on a card that
+/// must stay short — and `All` lists the rest.
+const NOW_WORKSPACE: &[CommandId] = &[
+    CommandId::NewTab,
+    CommandId::CloseTab,
+    CommandId::NavigateDashboard,
+    CommandId::NavigateSettings,
+    CommandId::CommandPalette,
+    CommandId::OpenNotices,
+];
+
+// ---------------------------------------------------------------- row model
+
+#[derive(Debug, Clone)]
+struct HelpRow {
+    key: String,
+    desc: String,
+    warn: bool,
+}
+
+impl HelpRow {
+    fn new(key: impl Into<String>, desc: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            desc: desc.into(),
+            warn: false,
+        }
+    }
+
+    fn warn(key: impl Into<String>, desc: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            desc: desc.into(),
+            warn: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct HelpSection {
+    title: &'static str,
+    rows: Vec<HelpRow>,
+}
+
+/// The chord a key paints, or `None` when the chord has no legend.
+fn chord(key: Key) -> Option<String> {
+    let shown = key.display();
+    (shown != "?").then(|| shown.to_string())
+}
+
+/// One verb as a card row, under the user's remaps.
+fn verb_row(verb: &Verb, ctx: &PaletteContext) -> Option<HelpRow> {
+    let key = chord(verb.effective_keycap(ctx)?)?;
+    Some(HelpRow::new(key, verb.title))
+}
+
+/// Scene verbs that belong in the contextual card and can act right now.
+///
+/// `scene_verbs` yields groups most-specific-first; the first group is the
+/// scene's own, the rest are shared (e.g. the chat entry verbs). Both are
+/// consulted, so a thread's card teaches `Ctrl-f` as readily as `y`.
+fn now_scene_rows(ctx: &PaletteContext) -> Vec<HelpRow> {
+    let mut rows = Vec::new();
+    for group in scene_verbs(ctx.scene()) {
+        for verb in group.iter().filter(|verb| verb.now) {
+            if verb.requires.check(ctx) != crate::shell::keymap::Availability::Available {
+                continue;
+            }
+            if let Some(row) = verb_row(verb, ctx) {
+                rows.push(row);
+            }
+        }
+    }
+    rows
+}
+
+/// Registry commands that are bound, runnable, and belong on the card.
+///
+/// `CloseTab` joins only once a second tab exists, and `NewTab` is listed once:
+/// tab commands *are* workspace commands, so a separate `Tabs` section would
+/// print `Alt-t` twice on a single-tab card.
+fn now_workspace_rows(ctx: &PaletteContext) -> Vec<HelpRow> {
+    let mut rows = Vec::new();
+    for id in NOW_WORKSPACE {
+        if *id == CommandId::CloseTab && ctx.tabs.len() < 2 {
+            continue;
+        }
+        if let Some(row) = registry_row(*id, ctx) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+fn registry_row(id: CommandId, ctx: &PaletteContext) -> Option<HelpRow> {
+    let spec = find_command(id)?;
+    if (spec.availability)(&ctx.state) != crate::shell::keymap::Availability::Available {
+        return None;
+    }
+    let key = chord(ctx.global_keys.effective_binding(id)?)?;
+    let desc = match id {
+        CommandId::OpenNotices if ctx.unread_faults > 0 => {
+            return Some(HelpRow::warn(
+                key,
+                format!("Notices ({} unread)", ctx.unread_faults),
+            ));
+        }
+        _ => spec.label.to_string(),
+    };
+    Some(HelpRow::new(key, desc))
+}
+
+/// The contextual card: only what can act right now.
+fn build_now_sections(ctx: &PaletteContext) -> Vec<HelpSection> {
+    let mut sections = Vec::new();
+
+    let scene_rows = now_scene_rows(ctx);
+    if !scene_rows.is_empty() {
+        sections.push(HelpSection {
+            title: scene_title(ctx),
+            rows: scene_rows,
+        });
+    }
+    let workspace = now_workspace_rows(ctx);
+    if !workspace.is_empty() {
+        sections.push(HelpSection {
+            title: "Workspace",
+            rows: workspace,
+        });
+    }
+    sections
+}
+
+/// The scene's own heading.
+///
+/// `SceneKind::label()` is the client's own vocabulary for a scene, so the card
+/// and the palette title agree. However the chat scene's row set is about the
+/// *transcript* when the transcript owns the keyboard, and the heading has to
+/// say which half of the scene the reader is looking at.
+fn scene_title(ctx: &PaletteContext) -> &'static str {
+    if ctx.scene() == crate::shell::surfaces::SceneKind::Thread
+        && ctx.focus == crate::shell::focus::FocusPlane::Transcript
+    {
+        "Transcript"
+    } else {
+        ctx.scene().label()
+    }
+}
+
+// ------------------------------------------------------------------ all view
+
+/// Everything: every keycap-bearing scene verb, then every bound command.
+fn build_all_columns(ctx: &PaletteContext) -> (HelpSection, HelpSection) {
+    let mut scene_rows = Vec::new();
+    for group in scene_verbs(ctx.scene()) {
+        for verb in group.iter() {
+            if let Some(row) = verb_row(verb, ctx) {
+                scene_rows.push(row);
+            }
+        }
+    }
+
+    let mut command_rows = Vec::new();
+    for spec in all_commands() {
+        let bound = ctx
+            .global_keys
+            .effective_binding(spec.id)
+            .or_else(|| spec.bindings.first().copied());
+        let Some(key) = bound.and_then(chord) else {
+            continue;
+        };
+        // One chord per row: a command bound twice keeps its primary.
+        command_rows.push(HelpRow::new(key, spec.label));
+    }
+
+    (
+        HelpSection {
+            title: scene_title(ctx),
+            rows: scene_rows,
+        },
+        HelpSection {
+            title: "Workspace",
+            rows: command_rows,
+        },
+    )
+}
+
+/// Every single-word slash trigger the registry declares, as a wrapped index.
+fn slash_triggers() -> Vec<&'static str> {
+    all_commands()
+        .iter()
+        .filter_map(|spec| spec.slash)
+        .filter(|slash| !slash.contains(' '))
+        .collect()
+}
+
+/// Pack `items` into lines no wider than `width`, separated by the peer gap.
+fn pack(items: &[&'static str], width: usize) -> Vec<Vec<&'static str>> {
+    let mut lines: Vec<Vec<&'static str>> = Vec::new();
+    let mut current: Vec<&'static str> = Vec::new();
+    let mut used = 0usize;
+    for item in items {
+        let w = item.width();
+        let need = if current.is_empty() {
+            w
+        } else {
+            JOIN_ENUMERATE_COLS + w
+        };
+        if !current.is_empty() && used + need > width {
+            lines.push(std::mem::take(&mut current));
+            used = w;
+        } else {
+            used += need;
+        }
+        current.push(item);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
+// ------------------------------------------------------------------ painting
+
+fn format_key_padded(key: &str, col_width: usize) -> String {
+    let pad = col_width.saturating_sub(key.width());
+    let mut out = String::with_capacity(key.len() + pad);
+    out.push_str(key);
+    out.extend(std::iter::repeat_n(' ', pad));
+    out
+}
+
+fn section_title_span(title: &str, theme: &Theme) -> Span<'static> {
+    Span::styled(title.to_string(), Style::default().fg(theme.muted()))
+}
+
+/// Trim a label to `budget` columns, ending in `…` when it does not fit.
+///
+/// The card is width-capped, so an over-long label would otherwise be clipped
+/// by the terminal mid-word with nothing to mark the loss. Descriptions yield
+/// first; a keycap never does, because a clipped chord is a wrong chord.
+fn fit_desc(desc: &str, budget: usize) -> String {
+    if desc.width() <= budget {
+        return desc.to_string();
+    }
+    if budget <= 1 {
+        return "…".repeat(budget.max(1));
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in desc.chars() {
+        let w = ch.to_string().width();
+        if used + w > budget - 1 {
+            break;
+        }
+        used += w;
+        out.push(ch);
+    }
+    out.push('…');
+    out
+}
+
+fn desc_budget(body_width: usize, key_col_w: usize) -> usize {
+    body_width
+        .saturating_sub(key_col_w)
+        .saturating_sub(JOIN_ENUMERATE_COLS)
+        .max(1)
+}
+
+fn binding_spans(
+    row: &HelpRow,
+    key_col_w: usize,
+    budget: usize,
+    theme: &Theme,
+) -> Vec<Span<'static>> {
     let key_style = Style::default()
         .fg(theme.keycap_accent())
         .add_modifier(Modifier::BOLD);
-    let desc_style = Style::default().fg(theme.fg());
-
-    Line::from(vec![
-        Span::styled(format!("  {:<12} ", key), key_style),
-        Span::styled(desc.to_string(), desc_style),
-    ])
+    let desc_style = if row.warn {
+        Style::default().fg(theme.warn())
+    } else {
+        theme.keycap_label_style()
+    };
+    vec![
+        Span::styled(format_key_padded(&row.key, key_col_w), key_style),
+        Span::raw(" ".repeat(JOIN_ENUMERATE_COLS)),
+        Span::styled(fit_desc(&row.desc, budget), desc_style),
+    ]
 }
 
-/// Section title inside the help body.
-fn section_header(title: &str, theme: &Theme) -> Line<'static> {
-    Line::from(Span::styled(
-        title.to_string(),
-        Style::default()
-            .fg(theme.brand())
-            .add_modifier(Modifier::BOLD),
-    ))
+fn section_key_width(sections: &[HelpSection]) -> usize {
+    sections
+        .iter()
+        .flat_map(|s| s.rows.iter())
+        .map(|r| r.key.width())
+        .max()
+        .unwrap_or(0)
+        .max(MIN_KEY_COL_WIDTH)
 }
 
-/// Every chord the dialog advertises, resolved once from the live keymap.
-///
-/// Binding a row to this struct (instead of a string literal) is what keeps the
-/// documented chord and the dispatched chord the same value: a user remap
-/// changes the display, and a command that loses its chord renders as
-/// `unbound` rather than inventing a plausible keycap.
-struct Chords {
-    help: String,
-    new_tab: String,
-    close_tab: String,
-    dashboard: String,
-    notices: String,
-    settings: String,
-    command_palette: String,
-    scene_back: String,
-    scene_forward: String,
-    focus_prev: String,
-    focus_next: String,
-    switch_focus: String,
-    open_history: String,
-    toggle_send_mode: String,
+fn section_natural_width(section: &HelpSection, key_col_w: usize) -> usize {
+    let rows_w = section
+        .rows
+        .iter()
+        .map(|r| key_col_w + JOIN_ENUMERATE_COLS + r.desc.width())
+        .max()
+        .unwrap_or(0);
+    rows_w.max(section.title.width())
 }
 
-impl Chords {
-    fn resolve(global: &GlobalOverrides, surface: &SurfaceOverrides) -> Self {
-        // A command with no chord at all is an explicit, visible state, not a
-        // reason to print a key that does nothing.
-        let command = |cmd: CommandId| {
-            global
-                .effective_binding(cmd)
-                .map(|key| key.display().to_string())
-                .unwrap_or_else(|| "unbound".to_string())
-        };
-        let verb = |verb: SurfaceVerb| surface.effective_binding(verb).display().to_string();
-        Self {
-            help: command(CommandId::OpenHelp),
-            new_tab: command(CommandId::NewTab),
-            close_tab: command(CommandId::CloseTab),
-            dashboard: command(CommandId::NavigateDashboard),
-            notices: command(CommandId::OpenNotices),
-            settings: command(CommandId::NavigateSettings),
-            command_palette: command(CommandId::CommandPalette),
-            scene_back: verb(SurfaceVerb::SceneHistoryBack),
-            scene_forward: verb(SurfaceVerb::SceneHistoryForward),
-            focus_prev: verb(SurfaceVerb::FocusPrevTarget),
-            focus_next: verb(SurfaceVerb::FocusNextTarget),
-            switch_focus: command(CommandId::ToggleFocusPlane),
-            open_history: verb(SurfaceVerb::OpenHistory),
-            toggle_send_mode: verb(SurfaceVerb::ToggleSendMode),
-        }
-    }
-}
-
-/// Action kind that can be executed directly by single-key accelerator or row click in HelpDialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HelpActionKind {
-    NewTab,
-    CloseTab,
-    Dashboard,
-    Settings,
-    Palette,
-    Sessions,
-    Notices,
-    ThreadStats,
-    /// Open the measured context-plan inspector (`/context`, ADR-0220).
-    ContextPlan,
-    Connections,
-    CloseHelp,
-}
-
-/// A structured entry in the help dialog body.
-#[derive(Debug, Clone)]
-pub struct HelpEntry {
-    pub line: Line<'static>,
-    pub action: Option<HelpActionKind>,
-}
-
-/// Build the structured entries for the help dialog.
-pub fn build_help_entries(
-    scene: SceneKind,
-    viewed_session_id: Option<&str>,
-    unread_faults: usize,
-    global: &GlobalOverrides,
-    surface: &SurfaceOverrides,
+fn render_sections_single_column(
+    sections: &[HelpSection],
+    body_width: usize,
     theme: &Theme,
-) -> Vec<HelpEntry> {
-    let keys = Chords::resolve(global, surface);
-
-    struct EntryBuilder<'a> {
-        entries: Vec<HelpEntry>,
-        theme: &'a Theme,
-    }
-    impl<'a> EntryBuilder<'a> {
-        fn header(&mut self, title: &str) {
-            self.entries.push(HelpEntry {
-                line: section_header(title, self.theme),
-                action: None,
-            });
+) -> Vec<Line<'static>> {
+    let key_col_w = section_key_width(sections);
+    let budget = desc_budget(body_width, key_col_w);
+    let mut lines = Vec::new();
+    for section in sections.iter().filter(|s| !s.rows.is_empty()) {
+        if !lines.is_empty() {
+            lines.push(Line::from(""));
         }
-        fn separator(&mut self) {
-            self.entries.push(HelpEntry {
-                line: Line::from(""),
-                action: None,
-            });
-        }
-        fn row(&mut self, key: &str, desc: &str, action: Option<HelpActionKind>) {
-            self.entries.push(HelpEntry {
-                line: binding_row(key, desc, self.theme),
-                action,
-            });
+        lines.push(Line::from(section_title_span(section.title, theme)));
+        for row in &section.rows {
+            lines.push(Line::from(binding_spans(row, key_col_w, budget, theme)));
         }
     }
+    lines
+}
 
-    let mut b = EntryBuilder {
-        entries: Vec::new(),
-        theme,
+fn slash_lines(body_width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let style = Style::default()
+        .fg(theme.keycap_accent())
+        .add_modifier(Modifier::BOLD);
+    let triggers = slash_triggers();
+    let mut lines = vec![Line::from(section_title_span("Slash", theme))];
+    for chunk in pack(&triggers, body_width) {
+        let mut spans = Vec::with_capacity(chunk.len() * 2);
+        for (idx, item) in chunk.iter().enumerate() {
+            if idx > 0 {
+                spans.push(Span::raw(" ".repeat(JOIN_ENUMERATE_COLS)));
+            }
+            spans.push(Span::styled((*item).to_string(), style));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
+fn render_all_lines(ctx: &PaletteContext, body_width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let (left, right) = build_all_columns(ctx);
+    let left_key_w = section_key_width(std::slice::from_ref(&left));
+    let right_key_w = section_key_width(std::slice::from_ref(&right));
+    let left_w = section_natural_width(&left, left_key_w);
+    let right_w = section_natural_width(&right, right_key_w);
+
+    let mut lines = if body_width >= left_w + TWO_COL_GUTTER + right_w {
+        let mut out = Vec::new();
+        let header_pad = left_w.saturating_sub(left.title.width()) + TWO_COL_GUTTER;
+        out.push(Line::from(vec![
+            section_title_span(left.title, theme),
+            Span::raw(" ".repeat(header_pad)),
+            section_title_span(right.title, theme),
+        ]));
+
+        for i in 0..left.rows.len().max(right.rows.len()) {
+            let mut spans = Vec::new();
+            let left_used = match left.rows.get(i) {
+                Some(row) => {
+                    let budget = desc_budget(left_w, left_key_w);
+                    spans.extend(binding_spans(row, left_key_w, budget, theme));
+                    // Measure what was actually painted, so a trimmed label
+                    // cannot push the right column out of alignment.
+                    left_key_w + JOIN_ENUMERATE_COLS + row.desc.width().min(budget)
+                }
+                None => 0,
+            };
+            if let Some(row) = right.rows.get(i) {
+                spans.push(Span::raw(
+                    " ".repeat(left_w.saturating_sub(left_used) + TWO_COL_GUTTER),
+                ));
+                spans.extend(binding_spans(
+                    row,
+                    right_key_w,
+                    desc_budget(right_w, right_key_w),
+                    theme,
+                ));
+            }
+            out.push(Line::from(spans));
+        }
+        out
+    } else {
+        render_sections_single_column(&[left, right], body_width, theme)
     };
 
-    // 1. Current Scene Contextual Actions (ADR-0131 [INV-HELP-01])
-    match scene {
-        SceneKind::Thread => {
-            let session_tag = viewed_session_id
-                .map(|id| {
-                    let tail = if id.len() <= 4 {
-                        id
-                    } else {
-                        &id[id.len() - 4..]
-                    };
-                    format!("Thread #{}", tail)
-                })
-                .unwrap_or_else(|| "Thread (Active Conversation)".to_string());
-            b.header(&session_tag);
-            let notice_desc = if unread_faults > 0 {
-                format!("Notices & diagnostic faults ({} unread)", unread_faults)
-            } else {
-                "Notices & diagnostic fault log".to_string()
-            };
-            b.row(&keys.notices, &notice_desc, Some(HelpActionKind::Notices));
-            b.row(&keys.open_history, "Recall a prompt", None);
-            b.row(
-                "/stats",
-                "Context window & token telemetry",
-                Some(HelpActionKind::ThreadStats),
-            );
-            b.row(
-                "/context",
-                "What the next request is made of, block by block",
-                Some(HelpActionKind::ContextPlan),
-            );
-            b.row(
-                "/connections",
-                "Model route & connection details",
-                Some(HelpActionKind::Connections),
-            );
-            // The entry verbs. They are not remappable and carry no global
-            // chord — they act on the highlighted transcript entry — so the Help
-            // dialog is the only place a user can discover them without first
-            // focusing a row. Spelling them here is what makes `v`/`y` learnable
-            // rather than folklore.
-            b.row(
-                &format!("{}, Space", keys.focus_next),
-                "Highlight a transcript entry",
-                None,
-            );
-            b.row(
-                "y",
-                "Copy the highlighted entry (a folded command: the rows it hides)",
-                None,
-            );
-            b.row("v", "Read a command entry's whole log as a scene", None);
-            b.row(
-                "Shift-y",
-                "Copy the highlighted entry with its kind, route and timestamp",
-                None,
-            );
-        }
-        SceneKind::Subagent => {
-            b.header("Subagent Execution View");
-            b.row(&keys.scene_back, "Step back to the parent thread", None);
-        }
-        SceneKind::Dashboard => {
-            b.header("Dashboard (Thread Orchestration)");
-            b.row("Enter", "Inspect a thread's dossier", None);
-            b.row("/", "Filter threads by id or status", None);
-            b.row("Esc", "Leave the dashboard", None);
-        }
-        SceneKind::Settings => {
-            b.header("Settings & Preferences");
-            b.row("Enter", "Select a category or toggle a setting", None);
-            b.row("Esc", "Leave settings", None);
-        }
-        SceneKind::CommandLog => {
-            b.header("Command Log");
-            b.row("y", "Copy the log (invocation + rows)", None);
-            b.row("h", "Toggle full log / hidden rows only", None);
-            b.row("↑/↓, j/k", "Scroll the log", None);
-            b.row("Esc, q", "Back to the transcript", None);
-        }
-        SceneKind::Diff => {
-            b.header("Diff Viewer");
-            b.row("n / p", "Next / previous changed file", None);
-            b.row("r", "Toggle reviewed marker on current file", None);
-            b.row("↑/↓, j/k", "Scroll the diff", None);
-            b.row("Esc, q", "Back to the transcript", None);
-        }
-    }
-    b.separator();
-
-    // 2. Scene Navigation — the intra-tab history stack.
-    b.header("Scene Navigation");
-    b.row(
-        &format!("{} / {}", keys.scene_back, keys.scene_forward),
-        "Step back / forward through this tab's scene history",
-        None,
-    );
-    b.row(
-        &keys.switch_focus,
-        "Switch focus between the composer and the transcript",
-        None,
-    );
-    b.row(
-        &format!("{} / {}", keys.focus_prev, keys.focus_next),
-        "Walk the highlighted transcript entry (↑ / ↓ do the same once one is held)",
-        None,
-    );
-    b.separator();
-
-    // 3. Client Domain: Tabs & Workspaces
-    b.header("Tabs & Workspaces");
-    b.row(
-        &keys.new_tab,
-        "New thread in a new tab",
-        Some(HelpActionKind::NewTab),
-    );
-    b.row(
-        &keys.close_tab,
-        "Close the active tab",
-        Some(HelpActionKind::CloseTab),
-    );
-    b.row(
-        &keys.dashboard,
-        "Navigate to the dashboard tab",
-        Some(HelpActionKind::Dashboard),
-    );
-    b.row(
-        &keys.settings,
-        "Open Settings & appearance tab",
-        Some(HelpActionKind::Settings),
-    );
-    b.row("Alt-1..9", "Jump directly to tab 1 through 9", None);
-    b.separator();
-
-    // 4. Client Domain: Views & Navigation
-    b.header("Views & Navigation");
-    b.row(
-        "/threads",
-        "Open the saved threads overview picker (/threads)",
-        Some(HelpActionKind::Sessions),
-    );
-    b.separator();
-
-    // 5. Client Domain: Composer & System
-    b.header("Composer & System");
-    b.row("Enter", "Send the prompt", None);
-    b.row(
-        &keys.toggle_send_mode,
-        "Switch between steer and follow-up while a turn runs",
-        None,
-    );
-    b.row(
-        &keys.command_palette,
-        "Open the command palette",
-        Some(HelpActionKind::Palette),
-    );
-    b.row("/", "Slash commands & tool execution in the composer", None);
-    b.row(
-        &keys.help,
-        "Toggle this Help & Keybindings dialog",
-        Some(HelpActionKind::CloseHelp),
-    );
-
-    b.entries
+    lines.push(Line::from(""));
+    lines.extend(slash_lines(body_width, theme));
+    lines
 }
 
-/// Render the sovereign Help dialog.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_help_modal(
+/// Build the rendered body lines (shared by paint and tests).
+pub(crate) fn build_help_lines(
+    ctx: &PaletteContext,
+    show_all: bool,
+    body_width: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    if show_all {
+        render_all_lines(ctx, body_width, theme)
+    } else {
+        let sections = build_now_sections(ctx);
+        render_sections_single_column(&sections, body_width, theme)
+    }
+}
+
+/// The header subtitle: the scene (and thread, when it has a title).
+///
+/// ADR-0268 forbids UUID tails in chrome, so this reads the thread's authentic
+/// title or says nothing extra — never a random id fragment.
+fn subtitle(ctx: &PaletteContext, show_all: bool) -> String {
+    let scene = scene_title(ctx);
+    if show_all {
+        return format!("{scene}  all shortcuts");
+    }
+    match &ctx.thread_label {
+        Some(title) if ctx.scene() == crate::shell::surfaces::SceneKind::Thread => {
+            format!("{scene}  {title}")
+        }
+        _ => scene.to_string(),
+    }
+}
+
+/// Render the Help dialog.
+pub(crate) fn draw_help_modal(
     frame: &mut Frame,
-    _area: Rect,
-    scene: SceneKind,
-    viewed_session_id: Option<&str>,
-    unread_faults: usize,
-    global: &GlobalOverrides,
-    surface: &SurfaceOverrides,
+    ctx: &PaletteContext,
+    show_all: bool,
     scroll: &mut usize,
-    actions: &mut Vec<Option<HelpActionKind>>,
     theme: &Theme,
 ) -> Rect {
-    let entries = build_help_entries(
-        scene,
-        viewed_session_id,
-        unread_faults,
-        global,
-        surface,
-        theme,
-    );
+    let geometry = if show_all {
+        ContentModalSpec::HELP_ALL
+    } else {
+        ContentModalSpec::HELP
+    };
+    let body_width = modal_body_width(frame, geometry);
+    let body_lines = build_help_lines(ctx, show_all, body_width, theme);
 
-    actions.clear();
-    actions.extend(entries.iter().map(|e| e.action));
-
-    let geometry = ContentModalSpec::TOOLS;
-    let desired_rows = (entries.len() as u16).saturating_add(4);
+    let chrome = modal_chrome_rows(geometry.modal_spec());
+    let desired_rows = (body_lines.len() as u16).saturating_add(chrome);
     let bounds = content_modal_area(frame, geometry, desired_rows);
     let f = modal_frame(frame, bounds, theme, true, true);
 
-    modal_header(frame, f.header, "Help & Keybindings", theme);
+    let gap = " ".repeat(JOIN_ENUMERATE_COLS);
+    let subtitle = subtitle(ctx, show_all);
+    modal_header_parts(
+        frame,
+        f.header,
+        &[
+            HeaderPart::title("Help"),
+            HeaderPart::Text {
+                text: &gap,
+                accent: false,
+            },
+            HeaderPart::Text {
+                text: &subtitle,
+                accent: false,
+            },
+        ],
+        theme,
+    );
 
-    let body_lines: Vec<Line<'static>> = entries.into_iter().map(|e| e.line).collect();
-
+    let overflows = body_lines.len() > f.body.height as usize;
     render_body(
         frame,
         f.body,
         body_lines,
         scroll,
-        nuo_ui_primitives::primitives::BodyRenderOptions::new(None, 0, false),
+        BodyRenderOptions::new(None, 0, false),
         theme,
     );
 
     if let Some(fo) = f.footer {
-        let hints = [
-            FooterHint::secondary("↑/↓", "scroll"),
-            FooterHint::primary("Key/Click", "direct action"),
-            FooterHint::always("Esc/F1", "close"),
-        ];
+        let hints = footer_hints(fo.width as usize, overflows, show_all);
         render_modal_footer(frame, fo, &hints, theme);
     }
 
     bounds
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn section_header_renders_plain_title_without_dividers() {
-        let theme = Theme::default();
-        let line = section_header("Thread #d445", &theme);
-        assert_eq!(line.spans.len(), 1);
-        assert_eq!(line.spans[0].content, "Thread #d445");
-        assert!(!line.spans[0].content.contains('─'));
+/// The footer's hints, trimmed to what the ladder can paint whole (`[INV-HELP-07]`).
+///
+/// The shared keycap ladder collapses an over-long footer into `F1 more`, and
+/// inside this card `F1` *closes* — so an overflowed footer would print a second,
+/// contradictory promise beside the dismissal it already documents. The cadence
+/// is asked directly (`layout_affordances` reports `has_overflow`); nothing here
+/// sniffs the painted text.
+fn footer_hints(width: usize, overflows: bool, show_all: bool) -> Vec<FooterHint> {
+    let mut hints = Vec::with_capacity(3);
+    if overflows {
+        hints.push(FooterHint::secondary("↑↓", "scroll"));
     }
+    hints.push(FooterHint::primary(
+        if show_all { "←" } else { "→" },
+        if show_all {
+            "relevant"
+        } else {
+            "all shortcuts"
+        },
+    ));
+    hints.push(FooterHint::always("Esc/F1", "close"));
 
-    /// Canonical chords: the dialog documents the binding that actually fires.
-    #[test]
-    fn chords_resolve_from_the_canonical_keymap() {
-        let keys = Chords::resolve(&GlobalOverrides::default(), &SurfaceOverrides::default());
-        assert_eq!(keys.help, "F1");
-        assert_eq!(keys.new_tab, "Alt-t");
-        assert_eq!(keys.close_tab, "Alt-w");
-        assert_eq!(keys.notices, "Alt-o");
-        assert_eq!(keys.dashboard, "Alt-0");
-        assert_eq!(keys.settings, "Alt-,");
-        assert_eq!(keys.command_palette, "Ctrl-Shift-p");
-        // The scene verbs are `Alt-[` / `Alt-]`; before the chord vocabulary
-        // covered punctuation these rendered as `?`, which is why the chord
-        // text used to be hardcoded into the SceneBar instead.
-        assert_eq!(keys.scene_back, "Alt-[");
-        assert_eq!(keys.scene_forward, "Alt-]");
+    // `Esc/F1 close` is the last thing to go: a card that does not say how to
+    // leave is a trap.
+    while hints.len() > 1 && nuo_ui_primitives::components::footer::footer_overflows(&hints, width)
+    {
+        let drop = hints
+            .iter()
+            .position(|h| h.priority == FooterPriority::Secondary)
+            .unwrap_or(0);
+        hints.remove(drop);
     }
-
-    /// A remap must move the displayed chord, not leave a stale keycap behind.
-    #[test]
-    fn chords_follow_user_remaps() {
-        let mut surface_map = std::collections::HashMap::new();
-        // `scene_back` is a nested-table verb (`[keybindings.session]`).
-        surface_map.insert("scene_back".to_string(), "alt-b".to_string());
-        let surface = SurfaceOverrides::from_config(&surface_map);
-        let keys = Chords::resolve(&GlobalOverrides::default(), &surface);
-        assert_eq!(keys.scene_back, "Alt-b");
-        // The unremapped direction still shows its canonical chord.
-        assert_eq!(keys.scene_forward, "Alt-]");
-    }
-
-    /// A command with no chord renders `unbound` rather than a plausible lie.
-    #[test]
-    fn unbound_command_is_labelled_not_invented() {
-        let keys = Chords::resolve(&GlobalOverrides::default(), &SurfaceOverrides::default());
-        // Every advertised command has a canonical chord today; the `unbound`
-        // fallback is the contract for one that does not, and `Key::display`
-        // returning `?` for an unnamed chord is what it exists to catch.
-        for chord in [&keys.help, &keys.new_tab, &keys.close_tab, &keys.notices] {
-            assert_ne!(chord, "?", "an advertised chord must be displayable");
-        }
-    }
-
-    #[test]
-    fn help_entries_structure_and_action_mapping() {
-        let theme = Theme::default();
-        let entries = build_help_entries(
-            SceneKind::Thread,
-            Some("thread-abc1234"),
-            2,
-            &GlobalOverrides::default(),
-            &SurfaceOverrides::default(),
-            &theme,
-        );
-
-        // Header has None action
-        assert_eq!(entries[0].action, None);
-
-        // Find action entries
-        let action_kinds: Vec<HelpActionKind> = entries.iter().filter_map(|e| e.action).collect();
-        assert!(action_kinds.contains(&HelpActionKind::Notices));
-        assert!(action_kinds.contains(&HelpActionKind::ThreadStats));
-        assert!(action_kinds.contains(&HelpActionKind::Connections));
-        assert!(action_kinds.contains(&HelpActionKind::NewTab));
-        assert!(action_kinds.contains(&HelpActionKind::CloseTab));
-        assert!(action_kinds.contains(&HelpActionKind::Dashboard));
-        assert!(action_kinds.contains(&HelpActionKind::Sessions));
-        assert!(action_kinds.contains(&HelpActionKind::Settings));
-        assert!(action_kinds.contains(&HelpActionKind::Palette));
-        assert!(action_kinds.contains(&HelpActionKind::CloseHelp));
-    }
-
-    #[test]
-    fn help_modal_adaptive_height_on_large_frame() {
-        let mut terminal = graticule::TestTerminal::new(100, 60);
-        let mut scroll = 0;
-        let mut actions = Vec::new();
-        let mut bounds = Rect::default();
-        terminal.draw(|f| {
-            bounds = draw_help_modal(
-                f,
-                Rect::new(0, 0, 100, 60),
-                SceneKind::Thread,
-                Some("session-1"),
-                0,
-                &GlobalOverrides::default(),
-                &SurfaceOverrides::default(),
-                &mut scroll,
-                &mut actions,
-                &Theme::default(),
-            );
-        });
-
-        // The modal height adapts to the content and is greater than the legacy hardcoded 22
-        assert!(
-            bounds.height > 22,
-            "expected adaptive height > 22 on 60-row frame, got {}",
-            bounds.height
-        );
-        // Every row the builder produces becomes one action slot (most of them
-        // `None`), so the two counts are the same number by construction — the
-        // assertion pins that wiring rather than a magic total that has to be
-        // re-guessed every time a row is added.
-        let expected = build_help_entries(
-            SceneKind::Thread,
-            Some("session-1"),
-            0,
-            &GlobalOverrides::default(),
-            &SurfaceOverrides::default(),
-            &Theme::default(),
-        )
-        .len();
-        assert_eq!(actions.len(), expected);
-    }
+    hints
 }
+
+#[cfg(test)]
+mod tests;

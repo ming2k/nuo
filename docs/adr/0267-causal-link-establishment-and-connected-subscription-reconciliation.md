@@ -22,7 +22,7 @@ negative_knowledge: true
 
 ## Context and Problem Statement
 
-After [ADR-0260](0260-server-lifecycle-contract-session-free-handshake-and-unified-readiness-projection.md) decoupled `Wire::Hello -> Wire::ServerHello` from `Wire::Subscribe`, launching `nuo` against a warm server (already in `ServerPhase::Ready`) frequently stalled indefinitely on `preparing · thread store…` until the user manually created or opened a thread.
+After [ADR-0260](0260-server-lifecycle-contract-session-free-handshake-and-unified-readiness-projection.md) decoupled `Wire::Hello -> Wire::ServerHello` from `Wire::Subscribe`, launching `nuo` against a warm server (already in `ServerPhase::Ready`) frequently stalled indefinitely on `preparing  thread store…` until the user manually created or opened a thread.
 
 Tracing the startup sequence exposed three compounding defects:
 
@@ -70,7 +70,7 @@ Rather than destructively `.take()`-ing `pending_initial_subscribe` on send, `Se
 
 ## Consequences & Trade-offs
 
-- **Positive**: Completely eliminates the warm-server startup deadlock (`preparing · thread store…`), guarantees pre-connect control/intent sends never silently disappear into an unread channel, and preserves `pending_initial_subscribe` across mid-flush transport drops.
+- **Positive**: Completely eliminates the warm-server startup deadlock (`preparing  thread store…`), guarantees pre-connect control/intent sends never silently disappear into an unread channel, and preserves `pending_initial_subscribe` across mid-flush transport drops.
 - **Negative & Incurred Costs**: None; zero wire changes (`PROTOCOL_VERSION` unchanged) and zero runtime overhead.
 
 ---

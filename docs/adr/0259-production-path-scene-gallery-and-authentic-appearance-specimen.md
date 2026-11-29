@@ -54,14 +54,14 @@ We introduce a standalone Cargo example target, `crates/nuo/examples/scene_galle
 - **Adds zero bytes to shipped `nuo` binaries**, zero `cli.rs` subcommands, and zero new crate dependencies (honoring `[INV-TUI-SINGLE-RENDER-02]` strictly).
 - **Introduces zero parallel component abstractions or duplicate status enums** (honoring `[INV-TUI-SINGLE-RENDER-01]` strictly). Every scene constructs genuine domain/view fixtures (`TranscriptMessage`, `TabBarProps`, `ThreadContext`, `ModelBarProps`, `ComposerProps`, `MonitoredThread`, `DiffViewerState`, `SettingsProps`, `PermissionRequest`, `UserQuestionRequest`) and invokes the exact production renderers (`draw_transcript`, `draw_model_bar`, `draw_composer_with_options`, `draw_dashboard`, `draw_settings_view`, `draw_diff_scene`, `draw_permission_sheet`, `AskUser::render_with_tree`, `draw_notice_toast`).
 - **Covers eight canonical, unoccluded production scenes**:
-  1. `Transcript · Running` (3-tier head band with breathing running tab + attention tab, executing/ingesting/ok/failed/denied/cancelled tool steps, breathing `ActivityStrip`, `ModelBar`, focused `Composer`),
-  2. `Transcript · Focus & Browse` (`FocusPlane::Transcript` pane wash + gutter marker, hovered collapsed step, `QueueBar`, `TasksBar`, inactive composer),
+  1. `Transcript  Running` (3-tier head band with breathing running tab + attention tab, executing/ingesting/ok/failed/denied/cancelled tool steps, breathing `ActivityStrip`, `ModelBar`, focused `Composer`),
+  2. `Transcript  Focus & Browse` (`FocusPlane::Transcript` whole-frame focus lift + gutter marker, hovered collapsed step, `QueueBar`, `TasksBar`, inactive composer),
   3. `Diff Scene` (fullscreen `draw_diff_scene` multi-file patch inspection),
-  4. `Dashboard · Fleet` (fullscreen `draw_dashboard` with `Running`, `NeedsApproval`, `Failed`, `Idle` threads and lineage fork),
-  5. `Settings · Appearance` (fullscreen `draw_settings_view` showing the dual-pane scheme list and upgraded specimen),
-  6. `Overlay · Permission Sheet` (live transcript + unoccluded `draw_permission_sheet` + toast),
-  7. `Overlay · AskUser` (recessed transcript behind `AskUser::render_with_tree`),
-  8. `Overlay · Threads Picker [RUNNING]` (`draw_sessions_modal` with live `[⠋ RUNNING]` badges and lineage tree).
+  4. `Dashboard  Fleet` (fullscreen `draw_dashboard` with `Running`, `NeedsApproval`, `Failed`, `Idle` threads and lineage fork),
+  5. `Settings  Appearance` (fullscreen `draw_settings_view` showing the dual-pane scheme list and upgraded specimen),
+  6. `Overlay  Permission Sheet` (live transcript + unoccluded `draw_permission_sheet` + toast),
+  7. `Overlay  AskUser` (recessed transcript behind `AskUser::render_with_tree`),
+  8. `Overlay  Threads Picker [RUNNING]` (`draw_sessions_modal` with live `[⠋ RUNNING]` badges and lineage tree).
 - **Operates in two modes**:
   - **Interactive TTY workbench** (`cargo run -p nuo --example scene_gallery`): 60ms live breathing animation tick, instant theme cycling (`Zen` / `Midnight` / `Nord` / `Catppuccin` / `Paper` / `ANSI 16` / `Monochrome`), scene switching (`1`–`8`, `←`/`→`), viewport simulation (`Full`, `120×34`, `80×24`, `60×20`), and animation pause (`Space`).
   - **Headless ANSI-truecolor dump** (`--dump [--theme <id|all>] [--scene <1..8|all>] [--width N] [--height N] [--plain]`): renders frames via `graticule::TestTerminal` and writes 24-bit ANSI output (or plain text) to stdout for rapid terminal inspection or CI smoke verification.

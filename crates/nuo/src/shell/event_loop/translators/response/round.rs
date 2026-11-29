@@ -181,7 +181,7 @@ impl TranslatorState {
             RoundEvent::Text(t) => {
                 self.thread_mut(&session_id).retry_progress = None;
                 let (provider, model) = self.attribution_for(&session_id);
-                let effort = self.picker_effort_for(&session_id);
+                let effort = self.thread_effort_for(&session_id);
                 let mut message = TranscriptMessage::new(Role::Assistant, t)
                     .with_attribution(provider, model)
                     .with_effort(effort)
@@ -258,7 +258,7 @@ impl TranslatorState {
                 let round = position.map(|(round, _)| round);
                 let turn = position.map(|(_, turn)| turn);
                 let (provider, model) = self.attribution_for(&session_id);
-                let effort = self.picker_effort_for(&session_id);
+                let effort = self.thread_effort_for(&session_id);
                 let mut created = TranscriptMessage::new(Role::Assistant, delta.clone())
                     .with_attribution(provider, model)
                     .with_effort(effort)
@@ -296,7 +296,7 @@ impl TranslatorState {
                 let turn = position.map(|(_, turn)| turn);
                 let created = if !final_content.is_empty() {
                     let (provider, model) = self.attribution_for(&session_id);
-                    let effort = self.picker_effort_for(&session_id);
+                    let effort = self.thread_effort_for(&session_id);
                     let mut message =
                         TranscriptMessage::new(Role::Assistant, final_content.clone())
                             .with_attribution(provider, model)
@@ -358,7 +358,7 @@ impl TranslatorState {
                 let sent_at_ms = context.sent_at_ms;
                 let round = position.map(|(round, _)| round);
                 let turn = position.map(|(_, turn)| turn);
-                let effort = self.picker_effort_for(&session_id);
+                let effort = self.thread_effort_for(&session_id);
                 let mut created = TranscriptMessage::reasoning(delta.clone())
                     .with_attribution(provider, model)
                     .with_effort(effort)

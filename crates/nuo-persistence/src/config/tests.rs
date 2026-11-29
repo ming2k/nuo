@@ -888,50 +888,34 @@ fn merge_project_additional_roots_deduplicates_and_appends() {
     );
 }
 
+/// A user-authored `[workspace].additional_roots` entry is read into the merged
+/// config. This is the surviving half of a pair: the *writer*
+/// (`Config::add_project_additional_root`) is deleted, because it existed only so
+/// a tool-call handler could rewrite project configuration — the phase inversion
+/// `[INV-SEC-10]` names. Authoring the file is the configuration plane's job; the
+/// reader here is how that authored width reaches a session.
 #[test]
-fn add_project_additional_root_creates_preserves_and_deduplicates() {
+fn project_additional_roots_are_read_from_the_project_config() {
     let base = tempfile::tempdir().unwrap();
     let project = base.path().join("project-a");
     let sibling = base.path().join("project-b");
-    let nested = base.path().join("other-parent/project-c");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&sibling).unwrap();
-    std::fs::create_dir_all(&nested).unwrap();
 
-    // Seed an unrelated table in `.nuo/config.toml` to verify preservation.
     std::fs::create_dir_all(project.join(".nuo")).unwrap();
     std::fs::write(
         project.join(".nuo/config.toml"),
-        "[mcp.demo]\ncommand = [\"echo\", \"ok\"]\n",
+        "[mcp.demo]\ncommand = [\"echo\", \"ok\"]\n\n[workspace]\nadditional_roots = [\"../project-b\"]\n",
     )
     .unwrap();
 
-    // Direct sibling uses compact relative form `../project-b`.
-    let entry = Config::add_project_additional_root(&project, &sibling).unwrap();
-    assert_eq!(entry, "../project-b");
-
-    // Re-adding the same directory via canonical path deduplicates.
-    let dup = Config::add_project_additional_root(&project, &sibling).unwrap();
-    assert_eq!(dup, "../project-b");
-
-    // Non-sibling stores canonical absolute path.
-    let nested_entry = Config::add_project_additional_root(&project, &nested).unwrap();
-    let canonical_nested = std::fs::canonicalize(&nested).unwrap();
-    assert_eq!(nested_entry, canonical_nested.to_string_lossy());
-
     let loaded = Config::load_project_additional_roots(&project);
-    assert_eq!(loaded.len(), 2);
-    assert_eq!(loaded[0], "../project-b");
-    assert_eq!(loaded[1], canonical_nested.to_string_lossy());
+    assert_eq!(loaded, vec!["../project-b".to_string()]);
 
-    // Unrelated `[mcp.demo]` table is preserved.
-    let content = std::fs::read_to_string(project.join(".nuo/config.toml")).unwrap();
-    assert!(content.contains("[mcp.demo]"));
-
-    // Rejecting a path inside the current workspace.
-    let inside = project.join("src");
-    std::fs::create_dir_all(&inside).unwrap();
-    assert!(Config::add_project_additional_root(&project, &inside).is_err());
+    // A project with no `.nuo/config.toml` admits nothing extra.
+    let bare = base.path().join("bare");
+    std::fs::create_dir_all(&bare).unwrap();
+    assert!(Config::load_project_additional_roots(&bare).is_empty());
 }
 
 fn catalog_cache_with(connection: &str) -> RemoteCatalogCache {

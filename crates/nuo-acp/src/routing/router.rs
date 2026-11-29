@@ -12,6 +12,81 @@ use tokio::sync::{RwLock, mpsc};
 struct RemoteGateway {
     prefix: String,
     sender: Arc<dyn TransportSender>,
+    /// The enforcement a crossing must satisfy before the sender sees it.
+    enforcement: super::BoundaryEnforcement,
+}
+
+/// How the router admits an envelope that is about to leave the process.
+///
+/// `[INV-ACP-02]`: an envelope crossing a process boundary is signed and
+/// verified. The classification is **explicit** rather than a default, because a
+/// defaulted value is exactly how `SignatureEnforcement::Permissive` came to
+/// guard a boundary that shipped unsigned (`[INV-SEC-19]`).
+#[derive(Clone)]
+pub struct BoundaryEnforcement {
+    /// `None` means the crossing is exempt; `Some(verifier)` means every envelope
+    /// handed to a gateway must pass [`AgentEnvelope::enforce`] first.
+    verifier: Option<Arc<dyn crate::signature::EnvelopeVerifier>>,
+    /// The policy applied when a verifier is present.
+    policy: crate::signature::SignatureEnforcement,
+    /// The signer attached to outbound traffic, if this side signs.
+    signer: Option<Arc<dyn crate::signature::EnvelopeSigner>>,
+    /// Clock skew tolerated on an inbound timestamp.
+    max_skew: Option<std::time::Duration>,
+}
+
+impl BoundaryEnforcement {
+    /// **Crossing.** Every envelope handed to a gateway must carry a valid
+    /// signature. This is the only constructor a production gateway should use.
+    #[must_use]
+    pub fn crossing(
+        verifier: Arc<dyn crate::signature::EnvelopeVerifier>,
+        signer: Option<Arc<dyn crate::signature::EnvelopeSigner>>,
+    ) -> Self {
+        Self {
+            verifier: Some(verifier),
+            policy: crate::signature::SignatureEnforcement::Strict,
+            signer,
+            // Five minutes: enough for ordinary clock drift between two hosts,
+            // far short of a replay window worth attacking.
+            max_skew: Some(std::time::Duration::from_secs(300)),
+        }
+    }
+
+    /// **No crossing.** Same `Fabric`, same process. `[INV-ACP-02]` names the
+    /// *process* boundary, not the agent boundary, so an in-process hand-off is
+    /// legitimately exempt — and the exemption is this named value rather than an
+    /// argument someone can leave out.
+    ///
+    /// Constructed only for a gateway whose sender is an in-process transport;
+    /// `AgentRouter::route` is the only reader, and it never applies this to a
+    /// local mailbox delivery (there is nothing to verify: the envelope never
+    /// left).
+    #[must_use]
+    pub fn in_process() -> Self {
+        Self {
+            verifier: None,
+            policy: crate::signature::SignatureEnforcement::Permissive,
+            signer: None,
+            max_skew: None,
+        }
+    }
+
+    /// Whether this crossing verifies signatures at all.
+    #[must_use]
+    pub fn verifies(&self) -> bool {
+        self.verifier.is_some()
+    }
+}
+
+impl std::fmt::Debug for BoundaryEnforcement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoundaryEnforcement")
+            .field("verifies", &self.verifier.is_some())
+            .field("policy", &self.policy)
+            .field("signs", &self.signer.is_some())
+            .finish()
+    }
 }
 
 /// Message routing hub delivering envelopes between registered agent mailboxes
@@ -50,10 +125,24 @@ impl AgentRouter {
     /// Attaches a remote gateway: targets starting with `prefix` are forwarded
     /// to `sender` rather than resolved against local members. Longest prefix
     /// wins when several gateways overlap.
-    pub async fn add_remote_gateway(&self, prefix: String, sender: Arc<dyn TransportSender>) {
+    /// Attach a gateway, declaring how it admits an envelope that leaves the
+    /// process (`[INV-SEC-19]`).
+    ///
+    /// The `enforcement` parameter is required, not defaulted: the previous
+    /// signature had no such concept at all, so every crossing shipped unsigned.
+    pub async fn add_remote_gateway(
+        &self,
+        prefix: String,
+        sender: Arc<dyn TransportSender>,
+        enforcement: BoundaryEnforcement,
+    ) {
         let mut guard = self.gateways.write().await;
         guard.retain(|g| g.prefix != prefix);
-        guard.push(RemoteGateway { prefix, sender });
+        guard.push(RemoteGateway {
+            prefix,
+            sender,
+            enforcement,
+        });
     }
 
     /// Detaches a previously attached gateway.
@@ -63,13 +152,13 @@ impl AgentRouter {
     }
 
     /// Resolves the gateway responsible for `address`, if any.
-    async fn gateway_for(&self, address: &AgentAddress) -> Option<Arc<dyn TransportSender>> {
+    async fn gateway_for(&self, address: &AgentAddress) -> Option<RemoteGateway> {
         let guard = self.gateways.read().await;
         guard
             .iter()
             .filter(|g| address.as_str().starts_with(&g.prefix))
             .max_by_key(|g| g.prefix.len())
-            .map(|g| g.sender.clone())
+            .cloned()
     }
 
     /// Registers an agent address, returning its `Mailbox` for the serve loop.
@@ -155,11 +244,44 @@ impl AgentRouter {
         }
 
         if let Some(gateway) = self.gateway_for(target_addr).await {
-            return gateway.send(envelope).await;
+            return self.cross(envelope, &gateway).await;
         }
 
         Err(ProtocolError::Unreachable(format!(
             "agent `{target_addr}` is neither a local member nor covered by a remote gateway"
         )))
+    }
+
+    /// Hand one envelope to a gateway, applying its declared boundary policy.
+    ///
+    /// This is the workspace's **one** envelope-admission site
+    /// (`[INV-ACP-02]`, `[INV-SEC-20]`). It is a separate function rather than
+    /// four lines inside `route` so the policy cannot be skipped by a future
+    /// delivery path: `route` has exactly two exits that reach a sender, a local
+    /// mailbox and this, and only one of them leaves the process.
+    async fn cross(&self, mut envelope: AgentEnvelope, gateway: &RemoteGateway) -> Result<()> {
+        let enforcement = &gateway.enforcement;
+        if enforcement.verifies() {
+            // Sign what we send when this side holds a key. An unsigned outbound
+            // envelope reaching a strict peer would be rejected there, so signing
+            // is the difference between a working bridge and one that fails at
+            // the far end.
+            if let Some(signer) = enforcement.signer.as_deref() {
+                envelope.sign_with(signer).await?;
+            }
+            // Verify what we *are about to* send. This looks redundant and is
+            // not: it catches the case where this side has a signer but the far
+            // side's key is unknown, which would otherwise surface as a silent
+            // drop on the peer instead of a named error here.
+            envelope
+                .enforce(
+                    enforcement.verifier.as_deref(),
+                    enforcement.policy,
+                    enforcement.max_skew,
+                )
+                .await
+                .map_err(ProtocolError::AdmissionRejected)?;
+        }
+        gateway.sender.send(envelope).await
     }
 }

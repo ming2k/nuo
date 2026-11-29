@@ -57,7 +57,7 @@ same dispatcher. The palette has no second implementation of anything.
              └───────────────────┬───────────────────────┘
                                  ▼   Projection { entries, rows }
              ┌──────────── palette::view ────────────────┐
-             │ header · query · sections · detail · keys │
+             │ header   query   sections   detail   keys │
              └───────────────────────────────────────────┘
 ```
 
@@ -182,7 +182,7 @@ key would.
 ### 2.8 View
 
 ```text
-╭ Commands · Diff viewer ────────────────────────────────╮
+╭ Commands   Diff viewer ────────────────────────────────╮
 │ ❯ ne                                                   │
 │────────────────────────────────────────────────────────│
 │ Diff viewer                                            │

@@ -129,7 +129,7 @@ Instead, comprehensive pricing transparency is anchored strictly in on-demand in
 - **Failure Mode**: Upstream DeepSeek terms explicitly state peak hours as "周一至周五（不含中国法定节假日）" (Monday through Friday, excluding statutory holidays). Saturday is unconditionally off-peak; adding makeup workday logic would have caused erroneous overcharges contrary to upstream billing.
 
 ### 4. Bottom-Bar Ephemeral Cost and Rate-Window Badges
-- **Discarded Option**: Rendering persistent spend counters (e.g. `· $0.042`) and status glyphs (e.g. `☾ off-peak`) on the composer bottom model bar.
+- **Discarded Option**: Rendering persistent spend counters (e.g. ` $0.042`) and status glyphs (e.g. `☾ off-peak`) on the composer bottom model bar.
 - **Failure Mode**: Visual noise and horizontal column contention on constrained terminal viewports. The model bar's role is immediate operational state (context token usage and model identity). Complex time-window schedules and unit rates belong in on-demand inspection surfaces (`/models` detail and `/connections` detail).
 
 ---

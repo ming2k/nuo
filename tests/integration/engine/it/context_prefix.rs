@@ -262,13 +262,21 @@ fn the_plan_and_the_request_are_the_same_bytes() {
         Agent::builder(Arc::new(IdleProvider), Vec::new(), AgentIdentity::default()).build();
     agent.set_project_rules("Run the tests.".to_string());
     let mut messages = vec![Message::new(Role::User, "hello")];
+    // `[INV-CTXPLAN-01]` is about the *dispatched* request: a preview is an
+    // observation and deliberately records no plan (`[INV-CTXEPOCH-09]`), so the
+    // comparison must be made on the assembly the model actually receives.
     agent.prepare_request_messages_debug(&mut messages);
+    let dispatched = agent.assemble_dispatch_request(&messages[1..]);
 
     let system = messages
         .iter()
         .find(|message| message.role == Role::System)
         .expect("system message");
     let plan = agent.context_plan().expect("plan recorded");
+    assert_eq!(
+        dispatched.instructions.0, system.content,
+        "the preview and the dispatch must compose one instruction region"
+    );
 
     assert_eq!(
         system.content,
@@ -283,6 +291,9 @@ fn the_context_table_renders_every_declared_source() {
         Agent::builder(Arc::new(IdleProvider), Vec::new(), AgentIdentity::default()).build();
     let mut messages = vec![Message::new(Role::User, "hello")];
     agent.prepare_request_messages_debug(&mut messages);
+    // A preview does not record a plan; the table is the dispatched request's
+    // measurement, so ask for one.
+    let _ = agent.assemble_dispatch_request(&messages[1..]);
     let table = agent.render_context_table().expect("table");
     for id in nuo_engine::default_policy().source_ids() {
         assert!(table.contains(id), "the table omits `{id}`:\n{table}");

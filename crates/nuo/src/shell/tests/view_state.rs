@@ -816,3 +816,107 @@ fn startup_overlay_env_resolution_accepts_settings_and_nav() {
     );
     assert_eq!(test_env(None, None), None);
 }
+
+#[test]
+fn per_thread_effort_is_isolated_across_tabs_on_the_same_model() {
+    use crate::shell::event_loop::actions::effective_reasoning_effort;
+    use crate::shell::event_loop::apply::apply;
+    use crate::shell::event_loop::mutations::AppMutation;
+
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+    // Global picker advertises route default "high" for `(openai, gpt-5)`.
+    app.surfaces.provider_picker = nuo_protocol::ProviderPickerSnapshot {
+        default_id: "openai".to_string(),
+        rows: vec![nuo_protocol::ProviderPickerRow {
+            id: "openai".to_string(),
+            name: "OpenAI".to_string(),
+            provider: "openai".to_string(),
+            model: "gpt-5".to_string(),
+            models: vec!["gpt-5".to_string()],
+            model_info: vec![nuo_protocol::ProviderModelInfo {
+                model: "gpt-5".to_string(),
+                name: None,
+                protocol: "openai-responses".to_string(),
+                effort: Some("high".to_string()),
+                thinking: None,
+                effort_levels: vec!["low".to_string(), "high".to_string(), "max".to_string()],
+                favorite: false,
+                last_used_ms: None,
+                vision: Some(false),
+                context_window: 128_000,
+                max_output_tokens: None,
+                availability: None,
+                availability_overridden: false,
+                advertised: None,
+                availability_stale: false,
+            }],
+            protocol: "openai-responses".to_string(),
+            base_url: String::new(),
+            headers: Default::default(),
+            auth: nuo_protocol::ConnectionAuth::Static,
+            key_ready: true,
+            builtin: true,
+            last_used_ms: None,
+        }],
+    };
+
+    // Open two tabs (Thread A and Thread B) running the exact same model.
+    let tid_a = app.threads.foreground_id().to_string();
+    let tid_b = "thread-b".to_string();
+    app.threads
+        .register(tid_b.clone(), 1, nuo_protocol::ThreadPhase::Ready);
+
+    apply(
+        &mut app,
+        &runtime,
+        AppMutation::ProviderSwitched {
+            thread_id: Some(tid_a.clone()),
+            provider: "openai".to_string(),
+            model: "gpt-5".to_string(),
+            effort: Some("low".to_string()),
+            thinking: None,
+        },
+    );
+    apply(
+        &mut app,
+        &runtime,
+        AppMutation::ProviderSwitched {
+            thread_id: Some(tid_b.clone()),
+            provider: "openai".to_string(),
+            model: "gpt-5".to_string(),
+            effort: Some("max".to_string()),
+            thinking: None,
+        },
+    );
+
+    // Viewing Thread A sees "low" everywhere (model bar + models picker overlay).
+    app.threads.activate(&tid_a);
+    assert_eq!(effective_reasoning_effort(&app), Some("low"));
+    let rows_a = app.models_flat_filtered();
+    assert_eq!(rows_a[0].effort.as_deref(), Some("low"));
+
+    // Viewing Thread B sees "max" everywhere, completely independent of Thread A
+    // and of the global picker default ("high").
+    app.threads.activate(&tid_b);
+    assert_eq!(effective_reasoning_effort(&app), Some("max"));
+    let rows_b = app.models_flat_filtered();
+    assert_eq!(rows_b[0].effort.as_deref(), Some("max"));
+
+    // Switching thinking off on a route that declares a thinking switch
+    // suppresses the model-bar effort badge without disturbing other tabs.
+    apply(
+        &mut app,
+        &runtime,
+        AppMutation::ProviderSwitched {
+            thread_id: Some(tid_b.clone()),
+            provider: "openai".to_string(),
+            model: "gpt-5".to_string(),
+            effort: Some("max".to_string()),
+            thinking: Some(false),
+        },
+    );
+    assert_eq!(effective_reasoning_effort(&app), None);
+    app.threads.activate(&tid_a);
+    assert_eq!(effective_reasoning_effort(&app), Some("low"));
+}

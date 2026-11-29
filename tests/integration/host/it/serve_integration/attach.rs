@@ -417,8 +417,11 @@ async fn attach_receives_buffered_provider_state_after_subscribe() {
 
     bc_tx
         .send(AgentResponse::ProviderSwitched {
+            thread_id: String::new(),
             provider: "111xianyu".to_string(),
             model: "k3".to_string(),
+            effort: None,
+            thinking: None,
         })
         .unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;

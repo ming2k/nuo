@@ -327,8 +327,15 @@ fn websearch_provider_dropdown_builds_and_selects() {
         dropdown.selected_payload().map(|s| s.as_str()),
         Some("tavily")
     );
-    // The six compiled search providers plus the `disabled` entry.
-    assert_eq!(dropdown.items.len(), 7);
+    // Every advertised search provider plus the `disabled` entry: the dropdown
+    // is generated from `capabilities`, so a new vendor needs no test edit.
+    let advertised = ws
+        .capabilities
+        .iter()
+        .filter(|capability| capability.axis == nuo_protocol::WebProviderAxis::Search)
+        .count();
+    assert!(advertised > 1, "the search axis must advertise providers");
+    assert_eq!(dropdown.items.len(), advertised + 1);
     assert_eq!(
         dropdown
             .items
@@ -366,8 +373,15 @@ fn websearch_reader_dropdown_builds_and_selects() {
         dropdown.selected_payload().map(|s| s.as_str()),
         Some("jina")
     );
-    // The single compiled reader plus the `disabled` entry.
-    assert_eq!(dropdown.items.len(), 2);
+    // Every advertised reader plus the `disabled` entry, generated from
+    // `capabilities` so a new vendor needs no test edit.
+    let advertised = ws
+        .capabilities
+        .iter()
+        .filter(|capability| capability.axis == nuo_protocol::WebProviderAxis::Reader)
+        .count();
+    assert!(advertised > 1, "the reader axis must advertise providers");
+    assert_eq!(dropdown.items.len(), advertised + 1);
 
     // A snapshot that advertises no reader capability offers only `disabled`.
     ws.capabilities

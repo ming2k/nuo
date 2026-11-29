@@ -43,7 +43,7 @@ Every crate in the repository belongs strictly to one of two operational version
 │  • crates/nuo-inference-wire (model wire substrate)        │
 │  • crates/nuo-persistence (SQLite store & migrations)      │
 │  • crates/nuo-engine (cognition & orchestration)           │
-│  • crates/nuo-guardrails (execution policy & approval)     │
+│  • crates/nuo-security (execution policy & approval)     │
 │  • crates/nuo-provider (provider specs & auth)             │
 │  • crates/nuo-model-routing (catalog pipeline)             │
 │  • crates/nuo-provider-* (model provider adapters)         │
@@ -70,7 +70,7 @@ Every crate in the repository belongs strictly to one of two operational version
 | **`nuo-inference-wire`**| **Cluster B** | Model wire substrate, JSON framing & loop detection | `version.workspace = true` | crates.io package |
 | **`nuo-persistence`**| **Cluster B** | SQLite session store, migrations & memory ledger | `version.workspace = true` | crates.io package |
 | **`nuo-engine`** | **Cluster B** | Cognitive engine, ReAct orchestration & model requests | `version.workspace = true` | crates.io package |
-| **`nuo-guardrails`** | **Cluster B** | Execution policy, approvals & trajectory supervision | `version.workspace = true` | crates.io package |
+| **`nuo-security`** | **Cluster B** | Execution policy, approvals & trajectory supervision | `version.workspace = true` | crates.io package |
 | **`nuo-provider`** | **Cluster B** | Model provider specification, OAuth & transport | `version.workspace = true` | crates.io package |
 | **`nuo-model-routing`** | **Cluster B** | Single model-catalog pipeline (derive, picker, sync) ([ADR-0082](../adr/0082-single-catalog-pipeline-definition-in-a-dedicated-layer2-crate.md)) | `version.workspace = true` | crates.io package |
 | **`crates/nuo-provider-*`** | **Cluster B** | Provider channel adapters (Anthropic, OpenAI, etc.) | `version.workspace = true` | crates.io package |
@@ -93,7 +93,7 @@ nuo-tool = { version = "0.0.98", path = "crates/nuo-tool" }
 nuo-inference-wire = { version = "0.0.98", path = "crates/nuo-inference-wire", default-features = false }
 nuo-persistence = { version = "0.0.98", path = "crates/nuo-persistence" }
 nuo-engine = { version = "0.0.98", path = "crates/nuo-engine" }
-nuo-guardrails = { version = "0.0.98", path = "crates/nuo-guardrails" }
+nuo-security = { version = "0.0.98", path = "crates/nuo-security" }
 nuo-provider = { version = "0.0.98", path = "crates/nuo-provider" }
 nuo-model-routing = { version = "0.0.98", path = "crates/nuo-model-routing" }
 nuo-ui-primitives = { version = "0.0.98", path = "crates/nuo-ui-primitives" }
@@ -186,7 +186,7 @@ When releasing a new milestone of the Nuo product and workspace:
 - No production crate resides directly at the workspace root. The sole root package is the dev-only `nuo-tests` test host; all production crates reside in `crates/*`. Enforced mechanically by the nextest `governance::architecture_firewall` suite.
 
 ### 3. Unified Lockstep Invariant (`[INV-VER-01]`)
-- Host suite crates (`nuo`, `nuo-server`, `nuo-engine`, `nuo-guardrails`, `nuo-protocol`, `nuo-ui-primitives`, `nuo-view`, etc.) must **never** declare independent version numbers; they inherit `version.workspace = true` to prevent diamond dependency resolution failures and version drift.
+- Host suite crates (`nuo`, `nuo-server`, `nuo-engine`, `nuo-security`, `nuo-protocol`, `nuo-ui-primitives`, `nuo-view`, etc.) must **never** declare independent version numbers; they inherit `version.workspace = true` to prevent diamond dependency resolution failures and version drift.
 
 ---
 

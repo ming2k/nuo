@@ -41,7 +41,6 @@ pub use nuo_host::fsutil;
 pub use nuo_host::lock;
 pub use nuo_host::paths;
 
-pub mod asset_attestation;
 pub mod model_providers;
 pub mod provider_usage;
 pub mod role_memory;
@@ -49,10 +48,10 @@ pub mod roles;
 pub mod route_settings;
 pub mod thread;
 pub mod usage_stats;
+pub mod user_assets;
 pub mod workspace_effects;
 pub mod workspace_security;
 
-pub use asset_attestation::AssetAttestationLedger;
 pub use db::StorageMaintenanceReport;
 pub use db::backup::{BackupManager, BackupMetadata, DEFAULT_BACKUP_RETENTION_LIMIT};
 pub use role_memory::{RecalledMemory, RoleMemoryEntry, RoleMemoryStore, get_role_memory_store};

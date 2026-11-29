@@ -363,6 +363,88 @@ fn inv_ctxplan_07_no_reader_re_measures_a_plan() {
     );
 }
 
+/// `[INV-CTXEPOCH-03]` (ADR-0273): a reader asks `is_defect_against`, never
+/// `is_defect`.
+///
+/// The two differ on exactly the case that matters: the same `Head` movement is a
+/// defect against the previous request in this process and an upgraded build
+/// against a thread baseline. A reader that called the basis-free predicate would
+/// paint a routine upgrade as a defect, and a warning class that cries wolf is a
+/// warning class that gets ignored — which is how the defect it *does* catch goes
+/// unnoticed.
+#[test]
+fn inv_ctxepoch_03_no_reader_judges_drift_without_its_basis() {
+    let root = workspace_root();
+    let mut violations = Vec::new();
+    let mut scanned = 0;
+    for path in rust_files(&root.join("crates")) {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.ends_with("/context/plan.rs") {
+            // The definition site plus the one composed predicate.
+            continue;
+        }
+        let production = production_source(&path);
+        scanned += 1;
+        for (line_no, line) in production.lines().enumerate() {
+            if line.contains("drift.is_defect()") {
+                violations.push(format!("{rel}:{}: basis-free drift verdict", line_no + 1));
+            }
+        }
+    }
+    assert!(
+        scanned > 100,
+        "the scan read only {scanned} files; a scan that sees nothing certifies nothing"
+    );
+    assert!(
+        violations.is_empty(),
+        "drift is a defect only relative to what it was measured against \
+         ([INV-CTXEPOCH-03], ADR-0273): {violations:#?}"
+    );
+}
+
+/// `[INV-CTXEPOCH-01]` (ADR-0273): the frozen set is derived, not listed twice.
+///
+/// Asked of the crate rather than of the source text: `FROZEN_INPUT_KEYS` must
+/// name exactly the `InputKey` variants whose declared stability is `Workspace`.
+/// A hand-maintained list that drifts from the declaration is the same defect the
+/// stability band exists to prevent — a value that changes without anyone deciding
+/// silently falls out of, or into, the snapshot.
+#[test]
+fn inv_ctxepoch_01_the_frozen_keys_are_the_workspace_band() {
+    use nuo_engine::{InputKey, Stability};
+
+    let declared: Vec<&'static str> = InputKey::ALL
+        .iter()
+        .filter(|key| key.stability() == Stability::Workspace)
+        .map(|key| key.label())
+        .collect();
+    assert!(
+        !declared.is_empty(),
+        "the stability declaration names no Workspace input; the derivation is broken"
+    );
+    let mut frozen: Vec<&str> = nuo_protocol::FROZEN_INPUT_KEYS.to_vec();
+    frozen.sort_unstable();
+    let mut declared_sorted = declared.clone();
+    declared_sorted.sort_unstable();
+    assert_eq!(
+        frozen, declared_sorted,
+        "the frozen list and the Workspace band disagree ([INV-CTXEPOCH-01], ADR-0273)"
+    );
+
+    // And the rule-bearing split must be a subset of the frozen set, or a moved
+    // rules document would be classified as reference data.
+    for key in nuo_protocol::RULE_BEARING_KEYS {
+        assert!(
+            nuo_protocol::FROZEN_INPUT_KEYS.contains(key),
+            "`{key}` is rule-bearing but not frozen"
+        );
+    }
+}
+
 // ── Envelope, tool-result header, and untrusted framing (ADR-0225..0229) ─────
 
 fn production_source(path: &Path) -> String {

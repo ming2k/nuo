@@ -17,3 +17,4 @@ mod paste;
 mod queue;
 mod scenes;
 mod sessions;
+mod web_settings;

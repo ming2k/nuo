@@ -36,6 +36,7 @@ fn block(
         elision: None,
         active: true,
         inactive_reason: None,
+        digest: nuo_protocol::content_digest(body.as_bytes()),
         body: Some(body.to_owned()),
     }
 }
@@ -105,6 +106,12 @@ fn fixture() -> ContextPlanView {
         drift: PrefixDrift::Suffix {
             blocks: vec!["project.rules".to_owned()],
         },
+        drift_basis: nuo_protocol::DriftBasis::PreviousRequest,
+        baseline_drift: nuo_protocol::BaselineDrift::Moved {
+            inputs: vec!["project_rules".to_owned()],
+            instructions_moved: true,
+        },
+        epoch: Some(1),
         window_tokens: 200_000,
         instructions_ceiling_tokens: 16_000,
         estimate: Some(RequestTokenEstimate::layered(41_207, 768, 9_412)),

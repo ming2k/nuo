@@ -26,12 +26,21 @@ pub(crate) enum Requires {
     Nothing,
     /// A round is running in the viewed session.
     Running,
-    /// The composer plane owns the keyboard.
-    ComposerPlane,
+    /// The composer owns the keyboard *and* there is prompt history to recall.
+    ///
+    /// A single-valued enum, so a conjunction has to be named as one rather than
+    /// expressed by stacking two variants. Both halves are load-bearing: the
+    /// recall router declines while the transcript owns the keyboard, and an
+    /// empty history leaves the picker with nothing to show.
+    ComposerHistory,
     /// The transcript plane owns the keyboard.
     TranscriptPlane,
     /// A transcript entry is highlighted.
     FocusedEntry,
+    /// The viewed thread has at least one entry to walk.
+    TranscriptEntries,
+    /// The active tab has a scene history to step through.
+    SceneStack,
     /// The Settings detail pane owns focus.
     SettingsDetail,
     /// `SessionTrace` is on L1 (`Rounds`), where `Enter` enters a round's turns.
@@ -45,9 +54,11 @@ impl Requires {
         let met = match self {
             Requires::Nothing => true,
             Requires::Running => ctx.state.is_responding,
-            Requires::ComposerPlane => ctx.focus == FocusPlane::Composer,
+            Requires::ComposerHistory => ctx.focus == FocusPlane::Composer && ctx.has_input_history,
             Requires::TranscriptPlane => ctx.focus == FocusPlane::Transcript,
             Requires::FocusedEntry => ctx.state.has_focused_entry,
+            Requires::TranscriptEntries => ctx.has_messages,
+            Requires::SceneStack => ctx.can_scene_back || ctx.can_scene_forward,
             Requires::SettingsDetail => ctx.settings_detail,
             Requires::TraceRounds => ctx.trace_view == crate::shell::surfaces::TraceView::Rounds,
             Requires::TraceList => !ctx.trace_view.is_inspector(),
@@ -64,9 +75,11 @@ impl Requires {
         match self {
             Requires::Nothing => "",
             Requires::Running => "only while a round runs",
-            Requires::ComposerPlane => "focus the composer first (Shift-Tab)",
+            Requires::ComposerHistory => "focus the composer and send a prompt first",
             Requires::TranscriptPlane => "focus the transcript first (Shift-Tab)",
             Requires::FocusedEntry => "highlight an entry first (Ctrl-p)",
+            Requires::TranscriptEntries => "this thread has no entries yet",
+            Requires::SceneStack => "no scene to go back to",
             Requires::SettingsDetail => "focus the detail pane first",
             Requires::TraceRounds => "return to the rounds list first (Esc)",
             Requires::TraceList => "exit the inspector first (Esc)",
@@ -89,6 +102,13 @@ pub(crate) struct Verb {
     pub requires: Requires,
     pub danger: DangerLevel,
     pub action: InputAction,
+    /// Whether this verb belongs on the contextual `F1` card when it can act.
+    ///
+    /// Declared here, beside the verb, rather than in a second list inside the
+    /// help renderer: the card must be a *view* of this table, not a copy of it.
+    /// The bar for `true` is "someone who opened Help to get unstuck needs this
+    /// now"; `All` ignores the flag and lists everything.
+    pub now: bool,
 }
 
 impl Verb {
@@ -118,10 +138,17 @@ const fn verb(
         requires: Requires::Nothing,
         danger: DangerLevel::Safe,
         action,
+        now: false,
     }
 }
 
 impl Verb {
+    /// Admit this verb to the contextual `F1` card when its precondition holds.
+    const fn now(mut self) -> Self {
+        self.now = true;
+        self
+    }
+
     const fn requires(mut self, requires: Requires) -> Self {
         self.requires = requires;
         self
@@ -160,6 +187,7 @@ const THREAD: &[Verb] = &[
         Key::BACKTAB,
         InputAction::ToggleFocusPlane,
     )
+    .now()
     .keywords("plane transcript composer"),
     verb(
         "thread.search",
@@ -168,6 +196,7 @@ const THREAD: &[Verb] = &[
         Key::ctrl('f'),
         InputAction::OpenTranscriptSearch,
     )
+    .now()
     .keywords("find grep"),
     verb(
         "thread.recall",
@@ -176,8 +205,9 @@ const THREAD: &[Verb] = &[
         Key::CTRL_R,
         InputAction::OpenHistory,
     )
+    .now()
     .remap(SurfaceVerb::OpenHistory)
-    .requires(Requires::ComposerPlane)
+    .requires(Requires::ComposerHistory)
     .keywords("history"),
     verb(
         "thread.send-mode",
@@ -186,6 +216,7 @@ const THREAD: &[Verb] = &[
         Key::TAB,
         InputAction::ToggleSendMode,
     )
+    .now()
     .remap(SurfaceVerb::ToggleSendMode)
     .requires(Requires::Running)
     .keywords("queue steer"),
@@ -196,6 +227,7 @@ const THREAD: &[Verb] = &[
         Key::ESC,
         InputAction::Interrupt,
     )
+    .now()
     .requires(Requires::Running)
     .cautious()
     .keywords("stop cancel abort"),
@@ -210,7 +242,9 @@ const CHAT: &[Verb] = &[
         Key::CTRL_P,
         InputAction::FocusPrevTarget,
     )
-    .remap(SurfaceVerb::FocusPrevTarget),
+    .now()
+    .remap(SurfaceVerb::FocusPrevTarget)
+    .requires(Requires::TranscriptPlane),
     verb(
         "chat.next-entry",
         "Highlight next entry",
@@ -218,7 +252,9 @@ const CHAT: &[Verb] = &[
         Key::CTRL_N,
         InputAction::FocusNextTarget,
     )
-    .remap(SurfaceVerb::FocusNextTarget),
+    .now()
+    .remap(SurfaceVerb::FocusNextTarget)
+    .requires(Requires::TranscriptPlane),
     verb(
         "chat.expand",
         "Expand or collapse entry",
@@ -226,6 +262,7 @@ const CHAT: &[Verb] = &[
         Key::plain(' '),
         InputAction::ActivateFocusedTarget,
     )
+    .now()
     .requires(Requires::FocusedEntry)
     .keywords("open fold toggle"),
     verb(
@@ -235,6 +272,7 @@ const CHAT: &[Verb] = &[
         Key::plain('v'),
         InputAction::ViewFocusedTargetOutput,
     )
+    .now()
     .requires(Requires::FocusedEntry)
     .keywords("output"),
     verb(
@@ -244,6 +282,7 @@ const CHAT: &[Verb] = &[
         Key::plain('y'),
         InputAction::CopyFocusedTarget,
     )
+    .now()
     .requires(Requires::FocusedEntry)
     .keywords("yank clipboard"),
     verb(
@@ -253,6 +292,7 @@ const CHAT: &[Verb] = &[
         Key::plain('Y'),
         InputAction::CopyFocusedDiagnostic,
     )
+    .now()
     .requires(Requires::FocusedEntry)
     .keywords("bug report yank"),
     verb(
@@ -282,6 +322,8 @@ const CHAT: &[Verb] = &[
         F4,
         InputAction::OpenDiffViewer,
     )
+    .now()
+    .requires(Requires::TranscriptEntries)
     .keywords("diff patch changes"),
 ];
 
@@ -293,7 +335,8 @@ const SUBAGENT: &[Verb] = &[verb(
     InputAction::TabHistoryBack,
 )
 .remap(SurfaceVerb::SceneHistoryBack)
-.keywords("parent return")];
+.keywords("parent return")
+.now()];
 
 const COMMAND_LOG: &[Verb] = &[
     verb(
@@ -303,6 +346,7 @@ const COMMAND_LOG: &[Verb] = &[
         Key::plain('y'),
         InputAction::CommandLogCopy,
     )
+    .now()
     .keywords("yank clipboard"),
     verb(
         "log.scope",
@@ -310,7 +354,8 @@ const COMMAND_LOG: &[Verb] = &[
         "Switch between the hidden rows and the whole output",
         Key::plain('h'),
         InputAction::CommandLogToggleScope,
-    ),
+    )
+    .now(),
     verb(
         "log.top",
         "Jump to start",
@@ -332,6 +377,8 @@ const COMMAND_LOG: &[Verb] = &[
         Key::ESC,
         InputAction::SceneBack,
     )
+    .now()
+    .requires(Requires::SceneStack)
     .keywords("close leave"),
 ];
 
@@ -342,14 +389,16 @@ const DIFF: &[Verb] = &[
         "Jump to the next changed file",
         Key::plain('n'),
         InputAction::DiffNextFile,
-    ),
+    )
+    .now(),
     verb(
         "diff.prev-file",
         "Previous file",
         "Jump to the previous changed file",
         Key::plain('p'),
         InputAction::DiffPrevFile,
-    ),
+    )
+    .now(),
     verb(
         "diff.reviewed",
         "Mark file reviewed",
@@ -357,6 +406,7 @@ const DIFF: &[Verb] = &[
         Key::plain('r'),
         InputAction::DiffToggleReviewed,
     )
+    .now()
     .keywords("done check"),
     verb(
         "diff.top",
@@ -379,6 +429,7 @@ const DIFF: &[Verb] = &[
         Key::ESC,
         InputAction::SceneBack,
     )
+    .now()
     .keywords("close leave"),
 ];
 
@@ -389,7 +440,8 @@ const DASHBOARD: &[Verb] = &[
         "Open a read-only preview of the selected session",
         Key::ENTER,
         InputAction::HostPreviewSelected,
-    ),
+    )
+    .now(),
     verb(
         "dashboard.attach",
         "Attach to session",
@@ -397,6 +449,7 @@ const DASHBOARD: &[Verb] = &[
         Key::plain('a'),
         InputAction::HostSwitchSelected,
     )
+    .now()
     .keywords("open switch"),
     verb(
         "dashboard.prompt",
@@ -413,6 +466,7 @@ const DASHBOARD: &[Verb] = &[
         Key::plain('n'),
         InputAction::HostNewSession,
     )
+    .now()
     .keywords("create spawn"),
     verb(
         "dashboard.filter",
@@ -421,6 +475,7 @@ const DASHBOARD: &[Verb] = &[
         Key::plain('/'),
         InputAction::HostFilterOpen,
     )
+    .now()
     .keywords("search find"),
     verb(
         "dashboard.usage",
@@ -436,7 +491,8 @@ const DASHBOARD: &[Verb] = &[
         "Move focus between the list and the detail pane",
         Key::TAB,
         InputAction::HostFocusToggle,
-    ),
+    )
+    .now(),
     verb(
         "dashboard.interrupt",
         "Interrupt session",
@@ -444,6 +500,7 @@ const DASHBOARD: &[Verb] = &[
         Key::plain('i'),
         InputAction::HostInterruptSelected,
     )
+    .now()
     .cautious()
     .keywords("stop"),
     verb(
@@ -474,6 +531,7 @@ const SETTINGS: &[Verb] = &[
         Key::ENTER,
         InputAction::ConfigActivate,
     )
+    .now()
     .keywords("edit toggle"),
     verb(
         "settings.prev-segment",

@@ -174,7 +174,7 @@ nuo-ui-primitives = { version = "0.0.106", path = "crates/nuo-ui-primitives" }
 nuo-view = { version = "0.0.106", path = "crates/nuo-view" }
 nuo-host = { version = "0.0.106", path = "crates/nuo-host" }
 nuo-engine = { version = "0.0.106", path = "crates/nuo-engine" }
-nuo-guardrails = { version = "0.0.106", path = "crates/nuo-guardrails" }
+nuo-security = { version = "0.0.106", path = "crates/nuo-security" }
 nuo-model-routing = { version = "0.0.106", path = "crates/nuo-model-routing" }
 nuo-tool-fs = { version = "0.0.106", path = "crates/nuo-tool-fs" }
 nuo-tool-exec = { version = "0.0.106", path = "crates/nuo-tool-exec" }
@@ -206,7 +206,7 @@ nuo-tool-exec = { workspace = true }
 nuo-tool-fs = { workspace = true }
 nuo-tool-ast = { workspace = true }
 nuo-tool-web = { workspace = true }
-nuo-guardrails = { workspace = true }
+nuo-security = { workspace = true }
 nuo-view = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }

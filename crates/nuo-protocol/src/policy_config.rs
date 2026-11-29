@@ -2,7 +2,7 @@
 //! guardrail layer.
 //!
 //! These types are data, not storage rows. They live in the protocol layer so
-//! `nuo-guardrails` can compile without linking `nuo-persistence`
+//! `nuo-security` can compile without linking `nuo-persistence`
 //! ([ADR-0188](../../docs/adr/0188-guardrails-depend-on-contracts-not-persistence.md)).
 //! `nuo_persistence::config` re-exports them as part of its configuration
 //! facade.

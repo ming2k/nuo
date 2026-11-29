@@ -39,6 +39,7 @@ fn params(project_root: std::path::PathBuf, startup: ThreadStart) -> BootstrapPa
         teardown_token: None,
         shared_config: None,
         shared_provider_usage: None,
+        shared_fs_watcher: None,
         phase_sink: None,
     }
 }

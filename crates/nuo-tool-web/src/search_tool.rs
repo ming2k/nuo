@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::sync::{OnceLock, RwLock};
 
 use async_trait::async_trait;
-use nuo_protocol::{SharedWebConfig, WebRuntimeConfig, WebSearchProvider};
+use nuo_protocol::{SharedWebConfig, WebRuntimeConfig};
 use nuo_tool::Tool;
 
 use nuo_tool::{BuiltinTool, ToolSchema};
@@ -102,30 +102,14 @@ impl Tool for WebSearchTool {
         BuiltinTool::SearchWeb.aliases()
     }
     fn is_available(&self) -> bool {
-        let snapshot = self.config.get();
-        match snapshot.behavior.provider {
-            WebSearchProvider::Disabled => false,
-            WebSearchProvider::Tavily | WebSearchProvider::Bocha => snapshot
-                .search_credential
-                .as_ref()
-                .map(|key| !key.expose_secret().trim().is_empty())
-                .unwrap_or(false),
-            WebSearchProvider::Searxng => snapshot
-                .behavior
-                .searxng_url
-                .as_deref()
-                .is_some_and(|url| !url.trim().is_empty()),
-            WebSearchProvider::Exa
-            | WebSearchProvider::Parallel
-            | WebSearchProvider::DuckDuckGo => true,
-        }
+        crate::readiness::search_ready(&self.config.get())
     }
     fn description(&self) -> &str {
         static DESC: OnceLock<String> = OnceLock::new();
         DESC.get_or_init(Self::description_text)
     }
     fn timeout(&self) -> Option<std::time::Duration> {
-        Some(std::time::Duration::from_secs(30))
+        Some(crate::tool_timeout(&self.config.get().behavior))
     }
 
     fn parameters_schema(&self) -> serde_json::Value {

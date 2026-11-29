@@ -224,7 +224,7 @@ fn src_root() -> PathBuf {
 
 #[test]
 fn governance_is_a_strict_inner_layer() {
-    let guardrails_src = crate::common::crate_dir("nuo-guardrails").join("src");
+    let guardrails_src = crate::common::crate_dir("nuo-security").join("src");
     let mut files = Vec::new();
     sources(&guardrails_src, &mut files);
     assert!(

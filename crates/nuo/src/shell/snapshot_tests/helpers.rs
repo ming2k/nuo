@@ -75,22 +75,22 @@ pub(crate) fn tool_step_streaming(
     m
 }
 
-/// Render the PreAttach interstitial into a fresh `width x height` buffer and
-/// return the painted grid as trimmed text rows.
+/// Render the workspace-trust review card into a fresh `width x height` buffer
+/// and return the painted grid as trimmed text rows.
 ///
-/// The gate owns the whole terminal when mounted, so its painted output *is* the
-/// user's entire view — and it had no render coverage at all. That is how it
-/// shipped telling users `Esc` would quit, and describing a re-review as a first
-/// contact: the copy was only ever asserted in `PreAttachState`, never in what
-/// actually reached the screen.
-pub(crate) fn render_pre_attach_grid(
-    state: &crate::shell::PreAttachState,
+/// The card is the contract: it is the only thing on the body while a decision
+/// pends, so its pixels *are* what the user decides from. Copy that only exists
+/// in `TrustReviewState` — "Esc skips", a re-review described as a first
+/// contact, a status spliced into the asset name — reached users before because
+/// nothing asserted the painted output.
+pub(crate) fn render_trust_review_grid(
+    state: &crate::shell::trust_review::TrustReviewState,
     width: u16,
     height: u16,
 ) -> String {
     let mut terminal = graticule::TestTerminal::new(width, height);
     terminal.draw(|f| {
-        crate::shell::pre_attach::draw_pre_attach(f, state, &Theme::default());
+        crate::shell::trust_review::draw_trust_review(f, f.area(), state, &Theme::default());
     });
     painted_rows(terminal.buffer(), width, height).0
 }
@@ -289,7 +289,9 @@ pub(crate) fn render_transcript_frame(
     scroll: usize,
     height_cache: Option<&mut crate::shell::render::HeightCache>,
 ) -> RenderedTranscript {
-    use crate::shell::render::{QueueBarProps, Theme, TranscriptProps, draw_transcript};
+    use crate::shell::render::{
+        QueueBarProps, StageProps, Theme, TranscriptProps, draw_transcript,
+    };
     use nuo_view::model::layout::LayoutMap;
 
     let theme = Theme::default();
@@ -306,30 +308,32 @@ pub(crate) fn render_transcript_frame(
                 scroll,
                 selection: &selection,
                 cell_selection: None,
-                backoff: None,
-                activity: "",
-                awaiting_permission: false,
-                spinner_phase: 0,
-                input: "",
-                chrome_hidden: false,
-                queue_bar: QueueBarProps {
-                    items: &[],
-                    blocked: false,
-                    expand_key: Some(crate::shell::keymap::Key::CTRL_Q),
-                },
-                tasks_bar: Default::default(),
-                interrupt_key: None,
                 subagent_bar: None,
-                page_hints: None,
-                tab_bar: None,
-                thread_context: None,
-                round_started_at: None,
                 hovered_step: None,
                 focused_entry: None,
-                focus_plane: crate::shell::render::FocusPlane::Composer,
-                theme: &theme,
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache,
+                stage: StageProps {
+                    backoff: None,
+                    activity: "",
+                    awaiting_permission: false,
+                    spinner_phase: 0,
+                    input: "",
+                    chrome_hidden: false,
+                    queue_bar: QueueBarProps {
+                        items: &[],
+                        blocked: false,
+                        expand_key: Some(crate::shell::keymap::Key::CTRL_Q),
+                    },
+                    tasks_bar: Default::default(),
+                    interrupt_key: None,
+                    page_hints: None,
+                    tab_bar: None,
+                    thread_context: None,
+                    round_started_at: None,
+                    focus_plane: crate::shell::render::FocusPlane::Composer,
+                    theme: &theme,
+                },
             },
         ));
     });

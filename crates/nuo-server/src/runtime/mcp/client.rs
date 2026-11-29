@@ -42,12 +42,12 @@ pub fn is_sandbox_trusted(root: &Path) -> bool {
     TRUST_VERIFIER.get().map(|v| v(root)).unwrap_or(true)
 }
 
-/// Pluggable universal asset attestation verifier.
-pub type McpAttestationVerifier = Arc<
-    dyn Fn(&nuo_protocol::security::AssetLocator, &nuo_protocol::security::AssetSpec) -> bool
-        + Send
-        + Sync,
->;
+/// Pluggable user-asset decision verifier.
+///
+/// Keyed on `UserAsset` (axis + name) rather than a locator enum, because the one
+/// ledger keys the user plane that way (`[INV-SEC-11]`).
+pub type McpAttestationVerifier =
+    Arc<dyn Fn(&nuo_protocol::UserAsset, &nuo_protocol::security::AssetSpec) -> bool + Send + Sync>;
 
 static ATTESTATION_VERIFIER: OnceLock<McpAttestationVerifier> = OnceLock::new();
 
@@ -57,12 +57,12 @@ pub fn set_attestation_verifier(verifier: McpAttestationVerifier) {
 }
 
 pub fn is_asset_attested(
-    locator: &nuo_protocol::security::AssetLocator,
+    asset: &nuo_protocol::UserAsset,
     spec: &nuo_protocol::security::AssetSpec,
 ) -> bool {
     ATTESTATION_VERIFIER
         .get()
-        .map(|v| v(locator, spec))
+        .map(|v| v(asset, spec))
         .unwrap_or(true)
 }
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -875,23 +875,24 @@ impl McpServer {
             }
         };
 
-        let locator = match &self.config.sandbox_root {
-            Some(root) => nuo_protocol::security::AssetLocator::WorkspaceMcp {
-                workspace_root: root.to_string_lossy().to_string(),
-                name: self.server_name.clone(),
-            },
-            None => nuo_protocol::security::AssetLocator::UserMcp {
-                name: self.server_name.clone(),
-            },
-        };
-
-        if !is_asset_attested(&locator, &spec) {
-            *self.client.lock().await = None;
-            return Err(format!(
-                "MCP server '{}' is quarantined or expired: external executable [{}] has not been attested in AssetAttestationLedger (run `/trust` to authorize)",
-                self.server_name,
-                spec.summary()
-            ));
+        // Only a host-wide server needs a *user* decision. A sandboxed one is
+        // governed by its workspace root's trust (`is_sandbox_trusted` below),
+        // because the sandbox is what bounds it — asking the user about the
+        // executable as well would be two answers for one boundary.
+        if self.config.sandbox_root.is_none() {
+            let asset = nuo_protocol::UserAsset::new(
+                nuo_protocol::UserAssetAxis::Mcp,
+                self.server_name.clone(),
+            );
+            if !is_asset_attested(&asset, &spec) {
+                *self.client.lock().await = None;
+                return Err(format!(
+                    "MCP server '{}' is quarantined or changed: external executable [{}] has no \
+                     decision recorded (run `/trust` to authorize)",
+                    self.server_name,
+                    spec.summary()
+                ));
+            }
         }
 
         if let Some(root) = &self.config.sandbox_root

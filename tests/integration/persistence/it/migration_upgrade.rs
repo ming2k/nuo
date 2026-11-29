@@ -15,12 +15,41 @@ use nuo_persistence::role_memory::RoleMemoryStore;
 
 fn seed_sql_for_version(version: u32, workspace: &Path) -> String {
     let ws = workspace.display().to_string().replace('\'', "''");
+    // `status` is live runtime state since v9, not a `threads` column: seeding it
+    // must follow the schema of the version being built, not the schema of the
+    // day the fixture was written. `spawned_from_fact_id` went with it.
+    let thread_columns = if version >= 9 {
+        "id, title, origin, created_at_ms, updated_at_ms"
+    } else {
+        "id, title, status, origin, created_at_ms, updated_at_ms"
+    };
+    let thread_values = if version >= 9 {
+        "'t-hist', 'Historical Thread', 'trunk', 1000, 4000"
+    } else {
+        "'t-hist', 'Historical Thread', 'idle', 'trunk', 1000, 4000"
+    };
     let mut sql = format!(
         r#"
-        INSERT INTO threads(id, title, status, origin, created_at_ms, updated_at_ms)
-            VALUES('t-hist', 'Historical Thread', 'idle', 'trunk', 1000, 4000);
+        INSERT INTO threads({thread_columns})
+            VALUES({thread_values});
         INSERT INTO thread_policies(thread_id, workspace_root, system_role, updated_at_ms)
             VALUES('t-hist', '{ws}', 'developer', 4000);
+        INSERT INTO input_history(text, session_id, workspace, created_at_ms)
+            VALUES('latest question', 't-hist', '{ws}', 1300);
+        INSERT INTO kv_store(key, value, updated_at)
+            VALUES('it:legacy_key', 'preserved-value', 1300);
+        "#
+    );
+
+    // The content plane (`causal_nodes`, `thread_branches`, `workspace_effects`)
+    // and the lease/command bookkeeping were **dropped** in v9: they live in the
+    // session journal and project into versioned content shards (ADR-0242,
+    // ADR-0255, ADR-0256). Seeding them into a v9+ fixture would reference tables
+    // that no longer exist, so the seed follows the schema of the version it is
+    // building — which is the whole point of a versioned fixture.
+    if version < 9 {
+        sql.push_str(&format!(
+            r#"
         INSERT INTO thread_branches(thread_id, branch_id, name, created_at_ms, updated_at_ms)
             VALUES('t-hist', 'main', 'main', 1000, 4000);
         INSERT INTO causal_nodes(id, thread_id, seq, kind, payload_json, timestamp_ms) VALUES
@@ -30,14 +59,11 @@ fn seed_sql_for_version(version: u32, workspace: &Path) -> String {
             ('n4', 't-hist', 4, 'compaction',  '{{"type":"compaction","summary":"trimmed"}}', 1400);
         INSERT INTO thread_commands(thread_id, command_id, ack_json, created_at_ms)
             VALUES('t-hist', 'cmd-1', '{{"ok":true}}', 1300);
-        INSERT INTO input_history(text, session_id, workspace, created_at_ms)
-            VALUES('latest question', 't-hist', '{ws}', 1300);
-        INSERT INTO kv_store(key, value, updated_at)
-            VALUES('it:legacy_key', 'preserved-value', 1300);
         INSERT INTO workspace_effects(thread_id, round_id, turn_id, call_id, seq, tool_name, path, op, effect_class, created_at_ms)
             VALUES('t-hist', 'r1', 'turn1', 'c1', 1, 'write_file', '{ws}/src.rs', 'create', 'file_bytes', 1300);
         "#
-    );
+        ));
+    }
 
     if (1..=3).contains(&version) {
         sql.push_str(

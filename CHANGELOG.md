@@ -6,6 +6,477 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/), and
 the project adheres to the federated SemVer model described in
 [ADR-0004](docs/adr/0004-federated-cluster-semver-and-release-topology.md).
 
+## [Unreleased]
+
+### Added
+
+- **Security topology census: a policy that is declared but not wired is now a
+  counted defect ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md),
+  [RFC-0007](docs/rfc/0007-admission-and-enforcement-one-security-model.md)
+  `[INV-SEC-32]`).**
+  The failure mode this closes is not a missing feature: `SecretScrubMiddleware`
+  implements redaction and is called by nothing, `AgentEnvelope::enforce`
+  documents itself as the single source of zero-trust admission and is called
+  only by tests, and `Tool::path_bound`'s doc comment claimed an architecture
+  test that did not exist. All three are present, idiomatic, and green — a diff
+  cannot show them, so a count must.
+  - **One committed census, drifted in neither direction.**
+    `crates/nuo-test-support/src/dev/security_topology.rs` derives fifteen counts
+    from the tree; `security-census.txt` records them; the gate fails when
+    current and committed disagree, in *either* direction, row by row. A fix
+    cannot land silently and a regression cannot either — the number's movement
+    is a reviewable diff. An inner-loop copy runs from `nuo-test-support` alone
+    so the gate works while `nuo-server` is mid-edit.
+  - **A row is enforced or it is debt.** An `at_target` row pins a number that is
+    already correct; a `debt` row records outstanding work and carries the count
+    the rule requires, so the distance to done is always on the page. A debt row
+    that reaches its target must graduate, which the gate enforces by refusing an
+    incoherent row.
+  - **Writing the census found three defects the RFC's own review missed**
+    (`[INV-SEC-33..35]`), including one live security bug: an `--unconfined`
+    session short-circuited *before* the canonical pass, so turning confinement
+    off also disabled the symlink check.
+
+### Changed
+
+- **The policy crate is `nuo-security`, split into the two phases it actually
+  has ([RFC-0007](docs/rfc/0007-admission-and-enforcement-one-security-model.md),
+  [ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)).**
+  `nuo-guardrails` is renamed and re-rooted. The old name described a grab bag;
+  the crate has exactly two jobs and now says so.
+  - **`admission/`** — may this content enter? A `GrantLedger` **port** with
+    three single-statement verbs (`record`, `revoke`, `status`) and no way to
+    express a read-modify-write; the SQL lives in `nuo-persistence` and the
+    adapter at the composition seam, so the policy crate still links no storage
+    (`[INV-GUARD-01]`).
+  - **`enforcement/`** — may this act happen? The eight gates (`bash`, `command`,
+    `flow`, `guard`, `interaction`, `scoped_tools`, `shell`, `trajectory`) moved
+    under one module whose doc states what each decides.
+  - **The authority seam stays at the root**: `permission_store` and
+    `permission_policy`, because "who is asked" and "what decides" are different
+    questions and flattening them is how the two trust stores happened.
+  - **Every reference follows**: 33 files by rename, 6 by module path. The two
+    historical ADRs that record the *old* name are deliberately left untouched —
+    rewriting history to hide a rename is the one thing an ADR set must not do.
+
+- **The inter-agent boundary admits what crosses it, and no handler rewrites
+  project configuration ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)
+  `[INV-SEC-19]`, `[INV-SEC-10]`, `[INV-ACP-02]`).**
+  The last two census rows, both of the same shape: a complete mechanism with no
+  production caller.
+  - **`AgentRouter::route` now applies a boundary policy.** `AgentEnvelope::enforce`
+    documented itself as "the single source of truth for the zero-trust admission
+    decision" and was called only by tests, so the shipped build accepted unsigned
+    inter-agent envelopes at exactly the boundary ADR-0002 says must reject them.
+    `add_remote_gateway` takes a **required** `BoundaryEnforcement`:
+    `crossing(verifier, signer)` signs what this side sends and verifies it under
+    `Strict` with a 5-minute skew bound; `in_process()` is the named exemption for
+    a same-process hand-off. A refusal is `ProtocolError::AdmissionRejected` and
+    nothing reaches the transport.
+  - **`Agent::persist_cross_workspace_root` no longer calls
+    `Config::add_project_additional_root`.** A tool-call handler was rewriting
+    `<workspace>/.nuo/config.toml` and then attesting `ExWorkspace` over the
+    content it had just mutated — a handler authoring project configuration, the
+    phase inversion RFC-0007 §5.1 forbids, with a non-atomic write and an
+    attestation that described its own edit. The grant is now the session's
+    admitted set plus a durable trust decision; the config writer is deleted and
+    the reader stays, because a durable width is authored by the user.
+  - **The security topology census is at 22 enforced rows and zero debt.**
+
+- **The tool contract stops expressing authority ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)
+  `[INV-SEC-24]`, `[INV-SEC-28]`, `[INV-SEC-29]`, `[INV-SEC-30]`).**
+  Four declarations on `Tool` each answered a question that belongs to the policy
+  layer. All four were present, idiomatic, and green.
+  - **`path_bound()` is derived, not opted into.** It defaulted to `false`, so a
+    tool that declared `accesses()` and forgot the flag had **no path gate at
+    all** — while its doc comment claimed an architecture test that did not exist.
+    The default now reads the declaration the tool already had to make, and the
+    engine gate unions it with any override. Forgetting leaves the gate **on**.
+    Five fs-tool overrides deleted; a regression test drives a tool with no
+    override through the gate and asserts the refusal.
+  - **A tool can no longer exempt itself from the permission chain.**
+    `permission_submission` began with `if !hazard.requires_permission() { return
+    None }`, and the broker's fast path keyed off that `None` — the authority
+    model deciding its own applicability. The declaration always arrives now;
+    `BrokerPolicy` decides. `HazardLevel::requires_permission` deleted.
+  - **`ProcessKillSpec` deleted.** Four fields describing how to reap a child,
+    consumed by nothing, with one fabricated production construction.
+    Cancellation goes through `ToolContext`'s cancellation token. `HazardTier`
+    (zero consumers) went with it.
+  - **`PermissionRequest::hazard` is rendered.** It was populated on every prompt
+    and read by no surface, so a read-only prompt and an arbitrary-execution
+    prompt looked identical. The overlay now shows the hazard label, graded by
+    severity.
+  - **`RiskProfile::from(HazardLevel)` deleted** — the lossy inverse with zero
+    call sites; hazard mapping is now one direction with one definition.
+
+- **The permission chain is synchronous, and output sanitization finally has
+  call sites ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)
+  `[INV-SEC-12]`, `[INV-SEC-15]`).**
+  Two declared policies were not wired. `SecretScrubMiddleware` implemented
+  redaction and was invoked by nothing; the policy chain was `async` all the way
+  down because two gates performed I/O mid-decision.
+  - **Deciding is not I/O.** `PermissionPolicy::evaluate` and
+    `PermissionChain::evaluate` are plain `fn`s. The hook verdict and the tool
+    preview are resolved by `Agent::resolve_policy_facts` before the chain and
+    ride `PolicyContext`, so the decision can no longer be suspended between the
+    denial check and the grant check — and a hard denial stops depending on
+    nothing having mutated the store in between.
+  - **`nuo-guardrails` lost `async-trait` and its `time` feature.** A gate that
+    wants to `.await` now cannot compile there, which makes the invariant a
+    manifest fact instead of a review convention.
+  - **`ToolMiddleware` is deleted** with both its impls. The redaction policy
+    moved to `nuo_guardrails::flow`, and it is called at exactly two sinks: once
+    on the `ToolOutput` value that the transcript row and the spool file are both
+    rendered from, and once per streamed chunk in the `ToolStreamSink` adapter.
+  - **The sweep is exhaustive with no wildcard arm**, so a new `ToolOutput`
+    variant cannot ship unscrubbed. The old `_ => {}` was the same
+    declared-but-not-wired shape one level down.
+  - **`WorkspaceJailMiddleware` is deleted, not moved.** It re-checked a path the
+    engine already admits and the fs provider re-checks; it was the third copy of
+    a rule `[INV-SEC-14]` reduced to one.
+
+- **One trust vocabulary: the user-asset ledger joins the workspace ledger
+  ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)
+  `[INV-SEC-11]`).**
+  Two ledgers answered one question — "has a human decided about this external
+  thing?" — with two key spaces, two six-variant status enums, and two expiry
+  constants. The user plane now uses `workspace_trust_grants` with
+  `workspace_key = 'user'`, and a user asset's `AssetSpec` fingerprint is the same
+  `digest` column a project asset's content digest fills.
+  - **`AttestationStatus`, `AssetLocator`, and `AssetAttestationLedger` are
+    deleted.** `WorkspaceTrustState` is the only trust-state enum;
+    `GRANT_LEASE_TTL_SECS` the only lease; a refusal carries `0` on both planes.
+  - **`compute_user_assets_trust` no longer counts.** It walked the MCP config,
+    asked the second ledger per server, and folded four `usize` counters into a
+    state — which cannot tell "one asset changed" from "one quarantined and
+    another changed". `aggregate_user_assets` reads the decisions and applies one
+    escalation order.
+  - **One projection for both planes.** A changed command line and a changed
+    `AGENTS.md` both reach `Changed` through `trust_state`.
+  - **The user plane is asked only where the sandbox is not.** A sandboxed MCP
+    server is bounded by its workspace root's trust; asking about the executable
+    as well would be two answers for one boundary.
+  - **Migration 12 deletes the old `attestation:loc:*` keys rather than
+    translating them** — those fingerprints came from a different serialization,
+    and a mistranslated fingerprint is a widened grant. Every user asset comes up
+    quarantined once and is re-trusted through the gate the user already knows.
+  - **Schema version 12.**
+
+- **Workspace trust is one table, and a grant is one statement
+  ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)
+  `[INV-SEC-31]`, `[INV-SEC-11]`, `[INV-SEC-21]`).**
+  The durable trust store was a serialized map under one `kv_store` key, and
+  every decision read the map, mutated one entry, and rewrote the whole map —
+  the lost-update anomaly ADR-0212 already fixed for permission rules one table
+  over. The security store, which is the more dangerous of the two, kept it.
+  - **`workspace_trust_grants`, one row per `(workspace, domain)`**, with the
+    content digest the decision was made against. The mutation surface is two
+    single-statement verbs (`upsert_grant`, `delete_workspace`); there is no
+    `save(state)` and no `load_for_update`, so the shape that loses an update
+    cannot be written. Two concurrent approvals on different domains both land.
+  - **One projection instead of two state machines.** `trust_state` is a total
+    function of the stored row and the bytes on disk, and it is the only
+    definition of the six presentation states. A refusal carries no lease: it
+    stands until the content moves. A grant carries the 30-day deadline.
+  - **A read no longer writes.** `snapshot` is a `SELECT` plus one digest per
+    domain; the in-read legacy JSON import and the silent `.json` → `.db`
+    rewrite are gone.
+  - **The old map is dropped rather than translated** (migration 11). A
+    translation would have to reconcile two key spaces and two expiry models,
+    and a mistranslation is a *widened* grant — the one failure this subsystem
+    exists to prevent. Every present domain comes up `Quarantined` once and the
+    user re-trusts.
+  - **Schema version 11.** Two migrations, each checksummed and immutable.
+
+- **A thread's project context is frozen at birth and restored on open
+  ([ADR-0273](docs/adr/0273-a-thread-freezes-its-project-context-at-birth-and-restores-it-on-open.md)
+  `[INV-CTXEPOCH-01..08]`).**
+  `AGENTS.md`, `.nuo/instructions/**`, and the workspace topology change on disk
+  without anyone deciding anything, so re-reading them on every open made one
+  conversation see two different rule sets: turn 1 assembled under one `AGENTS.md`,
+  turn 40 after a `git pull` under another, with nothing in the transcript to
+  explain it.
+  - **The frozen set is derived, not listed.** A thread's baseline captures
+    exactly the inputs whose declared stability is `Workspace`
+    (`[INV-CTXEPOCH-01]`), so a new workspace-derived input joins the snapshot the
+    day it is declared.
+  - **Assembly reads the baseline; only the drift comparison reads the disk.** One
+    seam (`context_inputs_with(.., restore_workspace)`), one loader for the three
+    inputs (`cognition::context::workspace`), so "what the project says" cannot
+    grow a second answer (`[INV-CTXEPOCH-02]`).
+  - **The baseline is session state, not a transcript fact.** It rides the journal
+    as a `#[serde(default)]` field, so a pre-contract thread loads with `None` —
+    and a thread that predates this contract is marked `first-recorded`, never
+    credited with a birth capture it never had (`[INV-CTXEPOCH-05]`).
+  - **The kernel captures; the host persists.** The `Agent` hands the record over
+    and the round's turn-boundary save point stores it, so the freeze lands on the
+    same durable boundary as the messages it froze the context for
+    (`[INV-CTXEPOCH-04]`).
+  - **A moved rules document is disclosed once per epoch**, in band: a
+    `ContextBaseline` notice plus a `Context` row in `/context`. Reference data
+    moving (the topology) is shown and never announced
+    (`[INV-CTXEPOCH-06]`). Opening a thread is the first disclosure point, because
+    a thread reopened after months may never make a request.
+  - **Trust outranks the freeze** (`[INV-CTXEPOCH-07]`). The Instructions trust
+    domain is read live on every request: `/untrust` or an expired attestation
+    blanks the frozen band exactly as it blanks the live one — all three inputs,
+    never two out of three — and a revocation is not reported as drift (a decision
+    is not a file that moved).
+  - **A subagent inherits the thread's epoch, and never captures one**
+    (`[INV-CTXEPOCH-08]`). The baseline cell is shared by handle, so a child
+    assembles the same rules as the thread it reports into and a `/context rebase`
+    reaches both; its drift witness is keyed `<thread>#subagent`, because a child
+    that wrote to the parent's key would make the parent's next request report a
+    `Head` defect that never happened.
+  - **Only a dispatch commits.** `AssemblyPurpose::{Dispatch, Observe}` splits
+    "build the bytes" from "this is the prompt the thread now runs on": estimation
+    (which runs on the blocking pool), `/debug preview`, and the payload-relief /
+    overflow-compaction re-projections read the witness without moving it, record
+    no measurement, and capture no baseline. They used to do all three.
+  - **`/context rebase`** is the one act the command carries: it adopts the current
+    files as the next epoch. The bare form stays a reading; the subcommand is
+    declared `Mutation`.
+- **Prefix drift is per thread and names what it was measured against
+  ([ADR-0273](docs/adr/0273-a-thread-freezes-its-project-context-at-birth-and-restores-it-on-open.md)
+  amends [ADR-0217](docs/adr/0217-context-projection-is-inspectable-and-prefix-drift-is-reported.md)
+  §2).** `PrefixWitness` lived on the `Agent`, one per process, keyed by nothing:
+  the first request of thread B was compared against the last request of thread A,
+  and a restarted process had no witness at all, so the first request of every
+  reopened thread reported `unchanged` by construction.
+  - The witness is keyed by thread id, and `ContextPlan::drift_basis` states the
+    comparison point (`None` / `PreviousRequest` / `ThreadBaseline { epoch }`).
+  - A `Head` movement against the previous request is still a **defect**; the same
+    movement against a thread baseline is an upgraded build. `is_defect_against`
+    is the only predicate a reader may use, and a governance scan enforces it
+    (`[INV-CTXEPOCH-03]`).
+  - `PlannedBlock` and `PlannedBlockView` carry a SHA-256 `digest` of their
+    rendered bytes — never the bytes — so drift can name *which* block moved after
+    a restart (`[INV-CTXPLAN-06]` still holds: no prompt text is durable).
+  - The persisted request projection carries `drift_basis` and `context_epoch`,
+    so a forensic reader re-opening the archive knows what the movement was
+    compared against without needing the process that wrote it.
+- **`PROTOCOL_VERSION` 37 → 38, and the notice vocabulary enters the census.**
+  `NoticeKind::ContextBaseline` is a new variant of an enum that already crosses
+  the wire on `RoundEvent::Notice`; `ContextPlanView` gains `drift_basis`,
+  `baseline_drift`, and `epoch` on a variant payload of `AgentResponse`. The
+  larger defect the bump closes: `NoticeKind`, `NoticeSeverity`, `NoticeSource`,
+  and `AgentNotice` were **outside** `wire-census.txt`, so `PayloadRelief` and
+  `ImageInputWithheld` had been added across two releases without moving the
+  number. They are in the census now, so the next variant cannot slip past it
+  (`[INV-WIRE-10]`, ADR-0275).
+
+- **One path authority, and `--unconfined` no longer skips it
+  ([ADR-0274](docs/adr/0274-security-is-two-phases-and-one-census.md)
+  `[INV-SEC-14]`, `[INV-SEC-33]`, `[INV-SEC-35]`).**
+  `nuo_protocol::execution::resolve_contained` is now the only function that
+  admits a caller-supplied string into a filesystem path. The three guards that
+  re-implemented it are gone:
+  - `ExecutionEnvironment::resolve_path` had the lexical pass and **no** canonical
+    one, and returned the *unnormalized* spelling it had never checked — a
+    check-then-use mismatch;
+  - `WorkspaceFsProvider::confined` had the canonical pass and no lexical one;
+  - `Agent::admit_model_path` had both, written differently again.
+
+  All three now delegate, and the fourth copy (`resolve_existing_ancestor` in
+  `nuo-engine`) is deleted. Two behaviour changes follow, both now pinned:
+  - **`--unconfined` widens the admitted root set; it does not skip
+    canonicalization.** The flag is a statement about roots, not a licence to
+    stop resolving links, so a symlinked path is still resolved to its real
+    target before the call uses it.
+  - **The returned path is the checked path.** `resolve_path` returned the
+    caller's spelling after testing containment on the normalized form; it now
+    returns the normalized/canonical form it tested.
+  - **A dangling symlink fails closed** instead of being rebuilt lexically
+    beneath an admitted parent, and a refusal is a typed `PathEscape`
+    (`OutsideRoots` / `SymlinkEscape` / `EscapeUnverifiable`) rather than one
+    formatted string, so the prompt can name the remedy.
+
+- **Web search and page reading are two vendor axes with a full backend catalog
+  ([ADR-0271](docs/adr/0271-web-vendors-are-modules-behind-capability-declared-readiness.md)).**
+  Search grew from seven backends to nine — added Serper (`google.serper.dev`,
+  `X-API-KEY`), Brave Search (independent index, `X-Subscription-Token`), and
+  DeepSeek Search (`/v1/tools/search`, preferring its model-facing `summary` over
+  the display `snippet`, with `need_content: false` so a search never pays for
+  every hit's page body) — and the reader axis from one to three: Jina, Firecrawl
+  (`/v2/scrape`, distinguishing Firecrawl's own quota status from
+  `data.metadata.statusCode`, which is the *target's* status), and DeepSeek Fetch
+  (`/v1/tools/fetch`). Tavily and Bocha moved onto the same request/response
+  contract, and Exa/Parallel now share the `tools/call` dialect with their
+  credentials in headers rather than in the URL (a key in a query string is echoed
+  by every transport error this crate formats). Availability, the settings rows,
+  and the credential store all derive from one `WebProviderCapability`
+  declaration, so `search_web`/`read_url` availability and the Settings → Web
+  Search / Web Reader panels are generated from the same catalog instead of a
+  per-vendor `match` in each tool.
+
+- **Keyboard ownership is a property of the frame, not of the transcript band
+  ([ADR-0145](docs/adr/0145-composer-and-transcript-are-peer-focus-planes.md)
+  `[INV-FOCUS-04]` amended for the second time).**
+  With the transcript plane owning the keyboard, the focus cue used to lift only
+  `transcript_area`. Everything around it — the TabBar/SceneBar head band, the
+  activity strip, the composer slot, and the model bar — stayed on the unlifted
+  page, so one screen carried three page levels separated by two full-width hard
+  edges with no glyph to explain either of them. The composer panel made it worse
+  than a seam: `input_bg_inactive` sits only a hair above the page, so once the
+  page rose and the panel did not, the inert panel nearly fused with the body
+  above it — the composer stopped reading as recessed chrome and the crossing
+  looked like one surface smeared into another.
+  - **One page tone per frame.** `focus_plane::FramePaint::resolve` asks the base
+    palette once and returns both the theme to paint with and the cue the theme
+    cannot carry. `begin_stage_frame` paints the frame surface, the head band, the
+    body and the footer stack through it; `StageRender::paint` hands the same
+    contract to the shell's composer, model bar, find bar, completion popup,
+    overlay family, provider-delete confirm and toasts, so "one frame, one page
+    tone" is a property of the return value rather than a convention half a dozen
+    call sites had to remember.
+  - **The lift now covers every background the frame paints.** `Theme::frame_lifted`
+    and its headroom classifier include `panel_bg`, both input tones, `toast_bg`,
+    `which_key_bg`, `backdrop`, `input_selection_bg`, `crate_bg` and `keycap_bg`.
+    Leaving the composer pair out is what compressed the panel; leaving the floats
+    out would have compressed every card the frame can raise.
+  - **The entry marker sits on the frame's page.** It is painted from the frame's
+    theme, so it can never punch an unlifted notch into a lifted frame.
+  - **Clean break, no deprecation debt.** The pane-scoped vocabulary is retired:
+    `pane_focus*` / `pane_lifted*` / `has_pane_wash` / `pane_bands` become
+    `focus_lift*` / `frame_lifted` / `has_focus_lift` / `lift_bands`; the free
+    painters `draw_pane_focus` / `draw_entry_marker` become the methods
+    `FramePaint::paint_cue` / `FramePaint::paint_entry_marker`, so neither can be
+    handed a bare `&Theme` and punch an unlifted notch into a lifted frame;
+    `transcript_theme` becomes `FramePaint`; the theme tokens are `focus_lift_bg` /
+    `entry_marker_fg`; and the config section moves from `[components.pane]` to
+    `[components.frame]` (`lift_bg` / `marker_fg`) — an old `[components.pane]`
+    table is ignored rather than reinterpreted, since the tokens it names no
+    longer exist.
+  - **One plane source, one palette measurement.** `begin_stage_frame` reads the
+    plane from the `StageProps` its caller already filled instead of taking a
+    second `FocusPlane` argument that could disagree with it, and
+    `FramePaint::resolve` walks the palette's headroom **once** per frame
+    (`focus_lift_delta` → `frame_lifted_by`). The classification that walk uses
+    returns an `Iterator` rather than a `Vec`, so the per-frame paint path no
+    longer allocates the 46-entry tuple list to consume it immediately.
+  - **Painted-grid gates.** `no_row_of_the_frame_is_left_on_the_unlifted_page`
+    asserts the *absence* of the seam as a pixel fact on every shipped scheme,
+    `the_composer_panel_keeps_its_rung_across_the_crossing` pins the relationship
+    the band-scoped lift compressed, and
+    `the_cue_is_resolved_from_the_base_theme_exactly_once` makes the double-lift
+    trap unrepresentable rather than merely documented.
+- **Workspace trust is a thread body with a mandatory two-verb decision
+  ([ADR-0270](docs/adr/0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md)).**
+  The gate owned the whole terminal and early-returned from the render pass, which
+  stopped being true the moment the shell grew tabs: `Alt+1..9` / `Alt+w` / `Alt+,`
+  are resolved *above* the gate's keyboard claim, so the keys moved the user to
+  another tab while the screen stayed black on the old one, and the tab strip — the
+  frame's only visible answer to "where am I?" — was painted over by the very
+  surface asking for a decision.
+  - **A body, not an interstitial.** `TrustReviewState` lives on
+    `ThreadInstance` beside the per-thread `WorkspaceSecuritySnapshot`, and
+    `draw_trust_review_body` paints it between the shared head band and an empty
+    footer stack. The head band stays live; parking an undecided workspace and
+    coming back is a real option, and the decision waits on the thread
+    (`[INV-TRUST-17]`). No composer, hint bar, interaction sheet, or completion
+    menu is mounted behind it, and the body is a pointer barrier: a click is not an
+    answer.
+  - **A mandatory decision, stated as a closed type.** `TrustReviewAction` has
+    navigation, toggling, verb focus and one commit — no `Cancel`, no `Skip` — so
+    no key *can* be routed to a dismissal; `Esc` and every unbound key are inert
+    (`[INV-TRUST-18]`). That closes two shipped defects: `Esc` was labelled `skip`
+    while *durably denying* every offered asset, and every unbound key (`j`, `Tab`,
+    a stray letter) fell through a `_ => Cancel` arm and did the same thing
+    silently.
+  - **A verb over assets, not an option list.** `TrustReviewVerb`
+    (`Trust selected` / `Decline all`) names the wire `TrustDecision` it commits,
+    and `TrustReviewOutcome { decision, domains }` is the only shape that reaches
+    the control plane. The verb band replaces the `Esc skip` footer, and the
+    confirm key reads the verb it will commit. A grant with nothing ticked is not a
+    decision and does not submit.
+  - **No process-wide latch.** Every `HarnessSnapshot` reconciles *its own
+    thread*: owes a decision → mount; owes nothing → retire; decision in flight →
+    leave alone. A parked review keeps owing, a settled workspace can never leave
+    one up, and an attestation failure
+    (`TrustReviewAttestationError { thread_id, message }`) resumes the decision on
+    the thread it belongs to. A pending review projects `Attention` in the TabBar,
+    so a parked decision never paints as idle.
+
+- **`F1` Help is a contextual card first, generated from the declarations that
+  own the keys
+  ([ADR-0272](docs/adr/0272-help-is-a-contextual-card-first-progressive-disclosure-two-views-and-the-middle-dot-ban.md)).**
+  The Help modal no longer opens on a five-section, thirty-row manual, and it
+  keeps **no second copy of the keybindings**: both views render from
+  `palette::verbs::scene_verbs` and `keymap::COMMAND_REGISTRY`. A row exists only
+  because a verb or a command exists, so a remap moves the painted chord, a new
+  verb reaches `All` without touching the card, and a verb whose `Requires`
+  predicate is unmet is dropped from `Now` by the same function the palette dims
+  it with (`[INV-HELP-05]`). `→` expands to the two-column `All` reference and
+  `←` returns (`[INV-HELP-06]`); `Tab` is inert inside the card because the card
+  documents `Tab` as the composer's steer/follow-up verb. `DialogKind::Help` is
+  now `Ephemeral` and sized by `ContentModalSpec::HELP` / `HELP_ALL`, which also
+  gain the new `min_width_cols` floor. Section titles are `SceneKind::label()`,
+  the subtitle is the thread's authentic title or nothing (no id tails,
+  ADR-0268), key columns are measured per view, and the body has zero leading
+  indent.
+- **`PaletteContext` is the one frame projection for every discovery surface.**
+  It also carries `has_messages`, `unread_faults`, `has_input_history`,
+  `can_scene_back` / `can_scene_forward`, and `thread_label`, so the palette, the
+  in-dialog key reference, and `F1` read one snapshot instead of three locally
+  built ones. `Requires` gains `TranscriptEntries`, `SceneStack`, and
+  `ComposerHistory` (a named conjunction, because the enum is single-valued);
+  `Verb` gains a `now` flag declaring which verbs belong on the contextual card.
+- **The review never paints a decision it cannot show.** A `Paragraph` in a
+  too-tall rect clips from the bottom, and this card's bottom is its footer, so on
+  the app's own 44x12 minimum the six-asset gate painted every row and silently
+  dropped both verbs and every key: a *mandatory* decision with no visible way to
+  answer it. The card now degrades in a fixed order (separators, then the context
+  line, then the consequence, then the headline) and never drops the rows, the
+  verbs, or the confirm key; below even that it states the geometry instead of
+  painting half a question (`[INV-TRUST-20]`).
+- **The footer drops its lowest-ranked key instead of advertising `F1 more`.** The
+  shared keycap ladder's overflow slot promises a legend; here `F1` is the global
+  Help dialog, which cannot answer, reorder, or even name this surface's keys. A
+  legend nobody can open is a lie the footer told at 44 to 50 columns
+  (`[INV-TRUST-21]`).
+- **A colorless palette keeps every cue.** The focused verb was filled with
+  `brand()`/`err()` and the cursor band rose to `selected()`; on a `Structured`
+  palette all four are `Reset`, so the verbs were told apart by weight alone and the
+  cursor band vanished, leaving a cursor that exists only in the state machine.
+  Both degrade to reverse video, the archetype's own focus vocabulary
+  (`[INV-TRUST-22]`).
+- **A row never mangles its status to fit.** The two fields share one budget, so the
+  **label** yields first: a status is a one-word closed-vocabulary token where a
+  truncation reads as a *different* status (`new` clipped to `ne` is not an
+  abbreviation), while a path abbreviates legibly and still names the asset family.
+- **A decision the link cannot carry is not a decision in flight.** The send
+  result was discarded, so an unreachable server left the surface in `Submitting`
+  forever: the failure mode this surface exists to prevent, reached from the one
+  direction the snapshot cannot correct. An undelivered decision now resumes the
+  question with the reason on screen.
+- **The chrome-hiding set is the scene's capability, not a literal.** `Dashboard`,
+  `Settings`, `CommandLog` and `Diff` were written out at seven call sites, so a
+  seventh scene could be added and still inherit a composer measured behind a body
+  that never draws one. `SceneKind::is_chat_pane()` (plus `SceneKind::ALL`)
+  declares it once; the review is a second reason the composer keeps no height. The
+  dead `is_reading_scene`, which claimed this job and named a different, narrower
+  set, is gone.
+
+### Removed
+
+- **`F1` Help's in-modal row-click dispatch.** `HelpActionKind`,
+  `SurfacesState::pending_help_action`, `execute_help_action`, and the stale
+  `Key/Click direct action` footer hint are deleted; the card is a read-only
+  reference in both views (`[INV-HELP-07]`, ADR-0272 completes ADR-0151
+  `[INV-PLANE-02]`).
+- **The `ask_user` borrow on the trust gate.** `nuo_view::trust_gate::gate_request`,
+  `answer_to_domains`, `TRUST_GATE_REQUEST_ID`, the two defensive reply-path
+  interceptions, and `QuestionModel::open_closed` / `FreeText` are deleted: a closed
+  binary decision was never a question, and the label→domain mapping made a painted
+  string load-bearing. `QuestionModel` has one shape again — the AI-authored open
+  question, which is the only thing that actually asks one.
+- **`PreAttach` vocabulary.** `pre_attach.rs`, `UiKey::PreAttach`,
+  `InputAction::PreAttach*`, `AppMutation::PreAttach`,
+  `UiRuntime::trust_gate_dismissed`, and `NUO_FORCE_PRE_ATTACH` are gone;
+  `NUO_FORCE_TRUST_REVIEW` mounts the acceptance fixture on the initial thread,
+  which is where a real review lives.
+
 ## [0.0.106] - 2026-11-27
 
 ### Changed

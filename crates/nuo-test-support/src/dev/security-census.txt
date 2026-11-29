@@ -1,0 +1,28 @@
+# Security topology census (RFC-0007, ADR-0274).
+# Regenerate with the ignored bless test; a change here is a review.
+# invariant | key | fact | count | expected | target
+# key:      the stable symbol this row counts; never prose
+# expected: a number = enforced at that value; - = recorded debt
+# target:   the count RFC-0007 requires; - = already there
+INV-SEC-29 | Tool::scopes() | `Tool::scopes()` call sites (zero readers, zero writes) | 0 | 0 | 0
+INV-SEC-33 | !self.is_confined() || | `!self.is_confined() ||` bypasses before any canonical pass (Phase 3) | 0 | 0 | 0
+INV-SEC-34 | the architecture tests assert | `the architecture tests assert` doc claims with no test behind them | 0 | 0 | 0
+INV-SEC-15 | ToolMiddleware | `ToolMiddleware` impls or declarations (the trait is deleted) | 0 | 0 | 0
+INV-SEC-15 | sanitize:: | `sanitize::` call sites in nuo-engine (two sinks, both wired) | 2 | 2 | 2
+INV-SEC-19 | .enforce( | `.enforce(` call sites outside tests (the router's one crossing site) | 1 | 1 | 1
+INV-SEC-30 | .hazard | `.hazard` readers in the presentation crates | 1 | 1 | 1
+INV-SEC-28 | fn path_bound | `fn path_bound` declarations (derived from `accesses`) | 1 | 1 | 1
+INV-SEC-28 | declares_path || | `declares_path ||` engine gate that unions declared access with the override | 1 | 1 | 1
+INV-SEC-14 | fn resolve_contained | `fn resolve_contained` — the one path authority | 1 | 1 | 1
+INV-SEC-14 | resolve_contained( | `resolve_contained(` consumers outside the authority (all guards delegate) | 4 | 4 | 4
+INV-SEC-35 | admits_temp_path( | `admits_temp_path(` + `admits_skills_path(` containment policy outside the authority | 0 | 0 | 0
+INV-SEC-24 | requires_permission | `requires_permission` call sites (the tool no longer decides) | 0 | 0 | 0
+INV-SEC-24 | declared_safe | `declared_safe` gate in `evaluate_permission` | 2 | 2 | 2
+INV-SEC-29 | ProcessKillSpec | `ProcessKillSpec` declarations or consumers | 0 | 0 | 0
+INV-SEC-10 | .nuo/config.toml | `.nuo/config.toml` write sites under nuo-engine (the handler writes none) | 0 | 0 | 0
+INV-SEC-10 | add_project_additional_root | `add_project_additional_root` — the config writer the handler drove | 0 | 0 | 0
+INV-SEC-31 | read_state_for_update | `read_state_for_update` read-modify-write sites | 0 | 0 | 0
+INV-SEC-11 | workspace_trust_grants | `workspace_trust_grants` single-statement write verbs | 2 | 2 | 2
+INV-SEC-11 | enum AttestationStatus | `enum AttestationStatus` — the second trust-status enum | 0 | 0 | 0
+INV-SEC-11 | enum WorkspaceTrustState | `enum WorkspaceTrustState` — the one trust-state vocabulary | 1 | 1 | 1
+INV-SEC-12 | async fn | `async fn` declarations in nuo-security (the crate is synchronous) | 0 | 0 | 0

@@ -222,14 +222,8 @@ pub(crate) fn enter_scene(
             let active_category =
                 crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category);
             if active_category == crate::shell::overlays::ConfigCategory::Appearance {
-                app.surfaces.config_detail_index = crate::shell::config::color_scheme_index(
-                    &app.surfaces.color_scheme,
-                    if app.threads.current_workspace.is_empty() {
-                        None
-                    } else {
-                        Some(std::path::Path::new(&app.threads.current_workspace))
-                    },
-                );
+                app.surfaces.config_detail_index =
+                    crate::shell::config::color_scheme_index(&app.surfaces.color_scheme);
             } else {
                 app.surfaces.config_detail_index = 0;
             }

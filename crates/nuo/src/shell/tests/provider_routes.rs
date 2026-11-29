@@ -1440,7 +1440,7 @@ fn oauth_mouse_selection_during_verification_does_not_break_typing_in_name_edito
         crate::shell::input::Dispatch {
             overlay: app.surfaces.surfaces.active_overlay(),
             sheet: None,
-            pre_attach: false,
+            trust_review: false,
             scene: app.current_scene(),
             key_overrides: Default::default(),
             focus: app.threads.focus.plane(),

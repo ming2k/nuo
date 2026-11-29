@@ -75,9 +75,9 @@ suite to compile alongside it — a visible, reviewable act rather than a silent
 Its position is **Layer 2 (Core Runtime Substrate)**, beside `nuo-persistence`:
 
 ```text
-Layer 1  nuo-protocol · nuo-provider · nuo-model-codec
+Layer 1  nuo-protocol  nuo-provider  nuo-model-codec
              ▲
-Layer 2  nuo-model-routing · nuo-persistence · nuo-agent · nuo-harness
+Layer 2  nuo-model-routing  nuo-persistence  nuo-agent  nuo-harness
              ▲
 Layer 3  nuo-server
 ```

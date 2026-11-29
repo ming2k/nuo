@@ -769,6 +769,22 @@ fn build_permission_body_lines(
                 .add_modifier(Modifier::BOLD),
         ));
     }
+    // `[INV-SEC-30]`: the hazard the tool declared reaches the human. It used to
+    // be populated on every request and read by nothing, so a prompt for a
+    // read-only tool and a prompt for an arbitrary-execution tool looked
+    // identical. The label is the one classification the tool actually made.
+    if let Some(hazard) = request.hazard {
+        header.push(Span::styled("  ", Style::default()));
+        header.push(Span::styled(
+            hazard.label(),
+            Style::default().fg(match hazard {
+                nuo_tool::HazardLevel::Safe => theme.muted(),
+                nuo_tool::HazardLevel::FileModification => theme.info(),
+                nuo_tool::HazardLevel::NetworkOrExternal => theme.warn(),
+                nuo_tool::HazardLevel::CommandExecution => theme.err(),
+            }),
+        ));
+    }
     if confirm_always {
         let prompt = if request.elevation {
             " — save to .nuo/config.toml?"

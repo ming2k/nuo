@@ -1,73 +1,34 @@
-//! Pre-view workspace trust gate.
+//! Workspace-trust decision vocabulary.
 //!
-//! When the client attaches to a session whose project root carries
-//! project-authored contributions (skills, MCP, hooks, rules) awaiting a human
-//! decision — any `WorkspaceTrustState::needs_review` value from the durable
-//! `WorkspaceSecurityStore`: never trusted (`Quarantined`), trusted content that
-//! then changed on disk (`Changed`), or a lapsed lease (`Expired`) — the
-//! server's attach-sync `HarnessState` already carries the security snapshot.
-//! This module turns that snapshot into the *first* thing the user sees: a
-//! blocking decision opened before the composer takes input, so the trust
-//! decision happens up front instead of via a passive banner the user can (and
-//! usually does) scroll past.
+//! When a thread's workspace carries project-authored contributions awaiting a
+//! human decision — any [`WorkspaceTrustState::needs_review`] value from the
+//! durable `WorkspaceSecurityStore`: never trusted (`Quarantined`), trusted
+//! content that then changed on disk (`Changed`), or a lapsed lease
+//! (`Expired`) — the server's `HarnessSnapshot` already carries the security
+//! snapshot. This module turns that snapshot into the *rows* the review
+//! surface paints, and into the closed status/title/consequence vocabulary it
+//! paints them with.
 //!
-//! `Changed` belongs here for the same reason `Quarantined` does: a trust
-//! decision is bound to specific content, so content that moved after approval
-//! is exactly as unauthorized as content that was never approved. Excluding it
-//! (which this module used to do) demoted the highest-risk posture to a
-//! transient toast.
+//! # Scope
 //!
-//! # Two seams, two different jobs
+//! This module owns **presentation language and domain projection**. It owns
+//! no interaction state and no decision type:
 //!
-//! The surface reuses the `ask_user` question model for its navigation and
-//! selection state machine, so `Enter`/`Space`/`Esc` semantics and multi-select
-//! toggling are the ones the user already knows. That reuse stops at *state*:
+//! - the decision surface's state machine (`TrustReviewState`) and its two
+//!   verbs live in the shell (`crate::shell::trust_review`), because the gate
+//!   is a *thread-scene body*, not a modal-policy component of the view crate;
+//! - the persisted grant/refusal lives in `nuo-persistence`, driven by the
+//!   server's `TrustWorkspace` handler.
 //!
-//! - **The painted row is built from domain data** ([`domain_rows`]), never from
-//!   a `UserQuestionOption`'s `label`. A row carries its own status as a
-//!   [`TrustStatus`] value, which the surface renders as a right-aligned column.
-//!   Folding the status into the label string (`"Project instructions  |
-//!   [Changed]"`) made a display string the only place the fact existed, so the
-//!   fact could not be toned, aligned, or dropped under width pressure — and it
-//!   had to be *parsed back out* to answer the question
-//!   ([`answer_to_domains`]), which made presentation syntax load-bearing.
-//! - **The answer maps through the offered set.** [`answer_to_domains`] takes
-//!   the domains the surface actually offered and resolves each returned label
-//!   against [`TrustDomain::label`]. A label that names a domain nobody offered
-//!   maps to nothing, so a stale or hand-built answer can never grant authority
-//!   the gate did not ask about.
-//!
-//! # Identity
-//!
-//! The request id is the constant [`TRUST_GATE_REQUEST_ID`]. The reply path
-//! intercepts that id and turns it into the control-plane
-//! `AgentRequest::TrustWorkspace` decision — never a slash command typed into
-//! the transcript and never a `UserQuestionReply` (the server has no parked
-//! round waiting for one). Persistence and the atomic live reload stay owned by
-//! the one server path that handles them.
-//!
-//! # Lifecycle
-//!
-//! The gate is fed by `HarnessState` snapshots. It opens once per attach while
-//! anything is awaiting review, and closes as soon as a snapshot reports nothing
-//! left to decide — whether that is because the user trusted the content
-//! (`Trusted`) or refused it (`Denied`, which is equally settled). A stale
-//! dialog can never linger after the decision.
-//!
-//! Dismissing is a recorded refusal, not an exit: the offered domains are
-//! refused for their current content, so they stay inactive and are not asked
-//! about again until the bytes change. The session then continues on the chat
-//! surface — the gate also opens for content that changed mid-session, where
-//! quitting the terminal would be an absurd answer.
+//! The earlier shape had this module synthesize a `UserQuestionRequest` so the
+//! `ask_user` sheet's state machine could carry the selection, which forced a
+//! reply path to *parse labels back out* of an answer (`answer_to_domains`, now
+//! deleted) and needed a reserved request id to stop that synthesized request
+//! from reaching a server that never parked a round for it. A closed, two-verb decision does not fit an ask-a-question model,
+//! and the mapping cost more than it saved.
 use graticule_canvas::Color;
 use nuo_protocol::{TrustDomain, WorkspaceSecuritySnapshot, WorkspaceTrustState};
-use nuo_tool::{UserQuestion, UserQuestionOption, UserQuestionRequest};
 use nuo_ui_primitives::Theme;
-
-/// Request id marking the synthesized trust-gate question. Recognized by the
-/// reply path (`super::event_loop`) and never sent to the server as a
-/// `UserQuestionReply`.
-pub const TRUST_GATE_REQUEST_ID: &str = "__workspace_trust_gate__";
 
 /// The gate's title line.
 ///
@@ -78,16 +39,60 @@ pub const GATE_TITLE: &str = "Workspace trust";
 
 /// The consequence line, painted beneath the rows in a secondary tone.
 ///
-/// It states the two facts that make a *partial* selection safe to consider —
-/// refused content stays off, and it is not re-asked until the bytes move — and
-/// nothing else. `Apply`/`Review`/`Authorize` need no sentence: those are what
-/// the rows and the confirm key already are.
+/// It states the one fact that makes a *partial* selection safe to consider —
+/// refused content stays off and is not re-asked until the bytes move — and
+/// nothing else. `Trust`/`Decline` need no sentence: those are what the verbs
+/// and the confirm key already are.
 ///
-/// Kept out of the question body so the surface can paint it in its own tone
-/// rather than the question body's: it answers a different question ("what
-/// happens if I leave this unchecked?") than the headline does.
+/// Kept out of the headline so the surface can paint it in its own tone rather
+/// than the headline's: it answers a different question ("what happens to what
+/// I leave unchecked?") than the headline does.
 pub const GATE_CONSEQUENCE: &str =
     "Unselected content stays off and is not asked about again until it changes.";
+
+/// The two verbs a review gate offers. There is no third: a trust decision is
+/// a grant or a refusal, and the review exists so neither is implied.
+///
+/// Stated as a type rather than as two booleans (`grant`, `deny_all`) because
+/// the pair is closed and mutually exclusive, and because the confirm key has
+/// to name which one it will commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TrustReviewVerb {
+    /// Grant the ticked assets; record a refusal for the unticked ones.
+    Trust,
+    /// Refuse every offered asset.
+    Decline,
+}
+
+impl TrustReviewVerb {
+    /// Both verbs, in decision-band order (`Trust` first: it is the primary).
+    pub const ALL: [Self; 2] = [Self::Trust, Self::Decline];
+
+    /// The label painted on the verb band.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Trust => "Trust selected",
+            Self::Decline => "Decline all",
+        }
+    }
+
+    /// The one-word key label the footer advertises for `Enter` while this verb
+    /// holds the decision focus.
+    pub fn key_label(self) -> &'static str {
+        match self {
+            Self::Trust => "trust",
+            Self::Decline => "decline",
+        }
+    }
+
+    /// Which verb a confirm would commit.
+    pub fn decision(self) -> nuo_protocol::TrustDecision {
+        match self {
+            Self::Trust => nuo_protocol::TrustDecision::Grant,
+            Self::Decline => nuo_protocol::TrustDecision::Deny,
+        }
+    }
+}
 
 /// Why one asset is awaiting a decision.
 ///
@@ -187,40 +192,21 @@ pub fn domain_rows(snapshot: &WorkspaceSecuritySnapshot) -> Vec<TrustDomainView>
         .collect()
 }
 
-/// Build the trust-gate question request for assets awaiting a decision, or
-/// `None` when nothing needs gating (absent, trusted, or explicitly denied).
+/// Whether this snapshot owes a human a decision.
 ///
-/// The options exist so the question sheet's own state machine can carry the
-/// selection; their `label` is the plain asset name and nothing else. The status
-/// lives on [`TrustDomainView`], where the surface can render it as a column.
-pub fn gate_request(snapshot: &WorkspaceSecuritySnapshot) -> Option<UserQuestionRequest> {
-    let rows = domain_rows(snapshot);
-    if rows.is_empty() {
-        return None;
-    }
-
-    // One asset is a binary decision, not a selection: `Enter` trusts it and
-    // `Esc` skips it, the highlighted row *is* the choice, and there is no
-    // checkbox to read. Declaring it multi-select would leave `Space` as a live
-    // toggle for a row the footer does not advertise — a key that silently
-    // deselects, so the next `Enter` refuses what the user just meant to grant.
-    let multi_select = rows.len() > 1;
-    Some(UserQuestionRequest {
-        id: TRUST_GATE_REQUEST_ID.to_string(),
-        questions: vec![UserQuestion {
-            header: None,
-            question: gate_question(&rows),
-            options: rows
-                .iter()
-                .map(|row| UserQuestionOption {
-                    label: row.label.to_string(),
-                    description: None,
-                })
-                .collect(),
-            multi_select,
-        }],
-        origin: Some("workspace trust".to_string()),
-    })
+/// The head of the **one** chain, not a second opinion: it delegates to
+/// `WorkspaceSecuritySnapshot::needs_review` (the wire type's own total
+/// definition) and is what [`domain_rows`] filters through, so "does the gate
+/// mount?" and "what rows does it show?" cannot disagree. Two independent lists
+/// is how `Changed` came to gate in one place while escalating as a warning in
+/// another.
+///
+/// The review's mount decision is `TrustReviewState::mounted` in the shell: this
+/// predicate with the rows attached. Deliberately one chain rather than a call to
+/// this function followed by a second "what should I show?" call — that pairing
+/// is the drift this doc warns about.
+pub fn needs_review(snapshot: &WorkspaceSecuritySnapshot) -> bool {
+    snapshot.needs_review()
 }
 
 /// The gate's headline: *why is this being asked right now?*
@@ -234,7 +220,7 @@ pub fn gate_request(snapshot: &WorkspaceSecuritySnapshot) -> Option<UserQuestion
 /// The *assets* are not named here. They are named on the rows, with their own
 /// status column, one line each; repeating them in prose was a second, weaker
 /// copy of the same list (and the copy that had to break words to fit).
-fn gate_question(rows: &[TrustDomainView]) -> String {
+pub fn headline(rows: &[TrustDomainView]) -> String {
     let present = |status: TrustStatus| rows.iter().any(|row| row.status == status);
     let mut lines: Vec<&str> = Vec::new();
     if present(TrustStatus::Changed) {
@@ -247,24 +233,6 @@ fn gate_question(rows: &[TrustDomainView]) -> String {
         lines.push("Content in this workspace has not been reviewed.");
     }
     lines.join("\n")
-}
-
-/// Map a trust-gate answer back to the selected trust domains.
-///
-/// `offered` is the set the surface actually put in front of the user. Labels
-/// resolve through [`TrustDomain::label`], the one naming authority; anything
-/// that does not name an offered domain is dropped rather than guessed at, so an
-/// answer can never grant or refuse authority the user was not shown.
-///
-/// The result is in `offered` order, not selection order: the decision is a set,
-/// and a stable order keeps the request it becomes reproducible.
-pub fn answer_to_domains(answers: &[Vec<String>], offered: &[TrustDomain]) -> Vec<TrustDomain> {
-    let selected = answers.first().map(Vec::as_slice).unwrap_or_default();
-    offered
-        .iter()
-        .copied()
-        .filter(|domain| selected.iter().any(|label| label == domain.label()))
-        .collect()
 }
 
 #[cfg(test)]

@@ -8,8 +8,9 @@ use crate::shell::keymap::{Availability, DangerLevel};
 use crate::shell::render::Theme;
 use nuo_ui_primitives::components::list::row_style;
 use nuo_ui_primitives::design::INPUT_PROMPT_PREFIX;
+use nuo_ui_primitives::elevation::{HeaderPart, modal_header_parts};
 use nuo_ui_primitives::primitives::{
-    FixedModalSpec, FooterHint, modal_area, modal_frame, modal_header, render_modal_footer,
+    FixedModalSpec, FooterHint, modal_area, modal_frame, render_modal_footer,
 };
 use nuo_view::components::selectable_body::{SelectableRow, render_selectable_body};
 use nuo_view::model::layout::LayoutMap;
@@ -34,7 +35,7 @@ fn placeholder() -> String {
         .iter()
         .map(|(sigil, _, label)| format!("{sigil} {label}"))
         .collect();
-    format!("Search actions  ·  {}", facets.join("  "))
+    format!("Search actions  {}", facets.join("  "))
 }
 
 /// Draw the palette and return its outer rect.
@@ -55,10 +56,20 @@ pub(crate) fn draw(
     } = props;
     let outer = modal_area(frame, FixedModalSpec::PROVIDER);
     let f = modal_frame(frame, outer, theme, true, true);
-    modal_header(
+    modal_header_parts(
         frame,
         f.header,
-        &format!("Commands · {}", projection.here),
+        &[
+            HeaderPart::title("Commands"),
+            HeaderPart::Text {
+                text: "  ",
+                accent: false,
+            },
+            HeaderPart::Text {
+                text: &projection.here,
+                accent: false,
+            },
+        ],
         theme,
     );
 

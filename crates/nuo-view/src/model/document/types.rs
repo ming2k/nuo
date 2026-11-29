@@ -140,6 +140,9 @@ pub enum SystemNoticeTopic {
     Payload,
     /// A user-authored configuration surface was rejected.
     Configuration,
+    /// The frozen project context a thread's prompt is assembled from no longer
+    /// matches the workspace on disk (ADR-0273).
+    ContextBaseline,
     Custom(String),
 }
 
@@ -438,6 +441,7 @@ pub fn notice_topic_label(kind: nuo_tool::NoticeKind) -> &'static str {
         nuo_tool::NoticeKind::ImageInputWithheld => "images",
         nuo_tool::NoticeKind::PayloadRelief => "payload",
         nuo_tool::NoticeKind::Configuration => "config",
+        nuo_tool::NoticeKind::ContextBaseline => "context",
     }
 }
 

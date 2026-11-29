@@ -633,18 +633,7 @@ pub(super) fn handle_dialog_click(
             }
             DialogOutcome::Consumed
         }
-        DialogKind::Help => {
-            let e = view
-                .as_any_mut()
-                .downcast_mut::<HelpDialog>()
-                .expect("kind");
-            let target_line = e.scroll + visual_row;
-            if let Some(Some(action_kind)) = e.actions.get(target_line) {
-                app.surfaces.pending_help_action = Some(*action_kind);
-                return DialogOutcome::Dismiss;
-            }
-            DialogOutcome::Consumed
-        }
+        DialogKind::Help => DialogOutcome::Consumed,
         _ => DialogOutcome::Consumed,
     }
 }

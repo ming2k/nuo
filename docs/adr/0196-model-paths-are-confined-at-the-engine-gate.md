@@ -6,12 +6,15 @@ date: 2026-11-15
 scope: engine/tools, security, workspace
 superseded_by: null
 supersedes: []
+amended_by:
+  - "[ADR-0257](0257-read-boundary-hardening-virtual-path-confinement-and-modular-dispatch.md) (hardens `is_virtual_path` against `..` traversal and confines spool fallback)"
+  - "[ADR-0274](0274-security-is-two-phases-and-one-census.md) (retires the four superseded guards left behind; single `resolve_contained` path authority)"
 negative_knowledge: true
 ---
 
 # 0196. Model Paths Are Confined at the Engine Gate
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR-0257](0257-read-boundary-hardening-virtual-path-confinement-and-modular-dispatch.md), [ADR-0274](0274-security-is-two-phases-and-one-census.md)
 - Date: 2026-11-15
 - Amends: [ADR-0125](0125-workspace-effect-journal-reversibility-as-a-declared-property.md)
 - Amended: [ADR-0257](0257-read-boundary-hardening-virtual-path-confinement-and-modular-dispatch.md)

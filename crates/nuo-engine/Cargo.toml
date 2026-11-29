@@ -7,7 +7,7 @@ license.workspace = true
 
 publish = false
 [dependencies]
-nuo-guardrails = { workspace = true }
+nuo-security = { workspace = true }
 nuo-tool = { workspace = true }
 nuo-provider = { workspace = true }
 nuo-model-routing = { workspace = true }

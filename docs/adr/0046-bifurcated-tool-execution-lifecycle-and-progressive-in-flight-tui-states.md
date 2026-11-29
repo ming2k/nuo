@@ -24,12 +24,12 @@ negative_knowledge: true
 
 In modern Agent architectures, function calling is no longer a passive append-only log entry. It is an **autonomous, interactive execution slot** with distinct temporal phases, causal boundaries, and rendering modalities.
 
-[ADR-0026](0026-streamed-tool-input-progress.md) introduced early announcement (`ToolCallStarted` + `ToolInputProgress`) to inform the user that a tool call was initiated before arguments finished streaming. However, bound by historical conservative constraints, ADR-0026 made a severe compromise: it treated partial streaming arguments purely as unparseable byte counts (`receiving input · X KB`), refusing to expose any semantic content until the entire JSON payload completed.
+[ADR-0026](0026-streamed-tool-input-progress.md) introduced early announcement (`ToolCallStarted` + `ToolInputProgress`) to inform the user that a tool call was initiated before arguments finished streaming. However, bound by historical conservative constraints, ADR-0026 made a severe compromise: it treated partial streaming arguments purely as unparseable byte counts (`receiving input  X KB`), refusing to expose any semantic content until the entire JSON payload completed.
 
 In practice, this compromise produces significant user-experience and architectural failures:
 
 1. **Semantic Blindness During Ingestion (The "Edit text" Void)**:
-   When an LLM streams a large `edit_text` or `write_file` invocation, the target `path` is emitted within the first ~50 bytes, while the `old_string` / `new_string` arguments stream for several seconds or minutes. Because the parser insisted on strict `serde_json::from_str` completion, the presenter fell back to a generic `Edit text · receiving input (4.2 KB)`. The user was kept blind to *which file was being edited* throughout the entire streaming duration.
+   When an LLM streams a large `edit_text` or `write_file` invocation, the target `path` is emitted within the first ~50 bytes, while the `old_string` / `new_string` arguments stream for several seconds or minutes. Because the parser insisted on strict `serde_json::from_str` completion, the presenter fell back to a generic `Edit text  receiving input (4.2 KB)`. The user was kept blind to *which file was being edited* throughout the entire streaming duration.
 2. **Monolithic In-Flight Conflation (`Running` Ambiguity)**:
    The lifecycle conflated two physically opposite bottlenecks into a single `ToolStepStatus::Running`:
    - **Phase A (Model Ingestion)**: Controlled by upstream LLM inference latency and token streaming.
@@ -58,7 +58,7 @@ In practice, this compromise produces significant user-experience and architectu
 - Implement a fault-tolerant partial JSON streaming extractor for tool arguments.
 - Instantly project semantic fields (such as `path`, `command`, `query`) the moment they close in the stream.
 - Formally bifurcate the in-flight lifecycle into `Ingesting` and `Executing`.
-- Render dynamic elapsed execution timers (`· applying (0.4s)`, `· running (2.1s)`) synchronized with the terminal heartbeat.
+- Render dynamic elapsed execution timers (` applying (0.4s)`, ` running (2.1s)`) synchronized with the terminal heartbeat.
 - Render pre-commit Diff previews in the expanded body as soon as arguments are established.
 
 ### Option 2: Retain Pure Count-Only Progress and Monolithic `Running`
@@ -91,7 +91,7 @@ The in-flight state is bifurcated across the model and presentation layers:
                       │              Autonomous Tool Execution Slot            │
                       │                                                        │
 [ToolCallStarted] ────► Ingesting (Model Generating Arguments)                 │
-                      │   • Streaming Input Progress: `receiving input · X KB` │
+                      │   • Streaming Input Progress: `receiving input  X KB` │
                       │   • Fault-Tolerant Semantic Header (Path / Command)    │
                       │                                                        │
 [ToolCall / Complete] ─► Executing (Local Host / Sandbox In-Flight)            │
@@ -110,13 +110,13 @@ The in-flight state is bifurcated across the model and presentation layers:
    - `status == Ingesting` indicates active model streaming. (ADR-0166: the
      state is the lifecycle itself; the `announcement` flag this ADR originally
      named was deleted, and the key is the call id.)
-   - Summary displays projected semantic target + input progress: `Edit src/auth.rs · receiving input (2.4 KB)`.
+   - Summary displays projected semantic target + input progress: `Edit src/auth.rs  receiving input (2.4 KB)`.
 2. **Executing Phase**:
    - `status` advances to `Executing` on dispatch (`execution_started_at` captured; `input_bytes` cleared).
    - Summary shifts from byte progress to active execution duration:
-     - `edit_text` / `write_file`: `Edit src/auth.rs +12 -3 · applying (0.3s)`
-     - `execute_command`: `Run cargo test · running (4.8s)`
-     - Generic: `<summary> · running (1.1s)`
+     - `edit_text` / `write_file`: `Edit src/auth.rs +12 -3  applying (0.3s)`
+     - `execute_command`: `Run cargo test  running (4.8s)`
+     - Generic: `<summary>  running (1.1s)`
    - Diff preview is rendered in the expanded body immediately without waiting for disk commit.
 3. **Terminal Phase**:
    - Live elapsed timers freeze into immutable duration badges `(310ms)` or failure indicators.
@@ -136,7 +136,7 @@ The in-flight state is bifurcated across the model and presentation layers:
 - **`[INV-SLOT-03]` Non-Animated In-Flight Liveness**:
   In-flight liveness in the transcript MUST be represented via semantic text clauses, elapsed time readouts, and theme hues. Per-step animated spinners or pulsing glyphs remain prohibited. The Activity Bar is the sole animated anchor ([ADR-0008]).
 - **`[INV-SLOT-04]` Heartbeat-Bound Elapsed Timing**:
-  Live execution timers (`· running (Xs)`, `· applying (Xs)`) MUST derive from monotonic wall-clock timestamps at paint time, refreshed via the canvas heartbeat (~100ms). They MUST NOT generate per-tick async event loop wake-ups.
+  Live execution timers (the parenthesized `running (Xs)` / `applying (Xs)` clause) MUST derive from monotonic wall-clock timestamps at paint time, refreshed via the canvas heartbeat (~100ms). They MUST NOT generate per-tick async event loop wake-ups.
 - **`[INV-SLOT-05]` In-Flight Pre-Commit Diff Projection**:
   An expanded diff-capable step with complete arguments MUST render its diff preview during the `Executing` phase prior to receiving `ToolResult`.
 

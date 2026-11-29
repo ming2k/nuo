@@ -61,6 +61,34 @@ impl PersistenceCommand {
                 let res = guarded(|| crate::db::kv_store::set_kv(&engine.conn, &key, &value));
                 let _ = ack.send(res);
             }
+            Self::UpsertWorkspaceTrustGrant {
+                workspace_key,
+                domain,
+                effect,
+                digest,
+                expires_at_s,
+                decided_at_s,
+                ack,
+            } => {
+                let res = guarded(|| {
+                    crate::db::workspace_trust::upsert_grant(
+                        &engine.conn,
+                        &workspace_key,
+                        &domain,
+                        effect,
+                        &digest,
+                        expires_at_s,
+                        decided_at_s,
+                    )
+                });
+                let _ = ack.send(res);
+            }
+            Self::DeleteWorkspaceTrustGrants { workspace_key, ack } => {
+                let res = guarded(|| {
+                    crate::db::workspace_trust::delete_workspace(&engine.conn, &workspace_key)
+                });
+                let _ = ack.send(res);
+            }
             Self::DeleteKV { key, ack } => {
                 let res = guarded(|| crate::db::kv_store::delete_kv(&engine.conn, &key));
                 let _ = ack.send(res);
@@ -216,6 +244,12 @@ impl PersistenceCommand {
                 }
             }
             Self::DeleteKV { ack, .. } => {
+                let _ = ack.send(Err(error));
+            }
+            Self::UpsertWorkspaceTrustGrant { ack, .. } => {
+                let _ = ack.send(Err(error));
+            }
+            Self::DeleteWorkspaceTrustGrants { ack, .. } => {
                 let _ = ack.send(Err(error));
             }
             Self::RebuildEngine { ack } => {

@@ -123,8 +123,16 @@ fn resolve(verb: &Verb, scene: SceneKind, overlay: Option<OverlaySurface>) -> In
     let mut scene_keys = SceneKeys::default();
     let mut modal_keys = ModalKeys::default();
     match verb.requires {
-        Requires::Nothing | Requires::ComposerPlane => {}
+        // The key state a verb declares is exactly the state its `check`
+        // predicate reads, so this match is the test-side mirror of
+        // `Requires::check` and must stay total.
+        Requires::Nothing | Requires::ComposerHistory => {}
         Requires::Running => scene_keys.is_responding = true,
+        // Nothing in the *router* gates these three: they are disclosure
+        // preconditions (is there anything to act on?), not routing guards, and
+        // `check` is the only consumer. Leaving the key state alone is the
+        // honest fixture for them.
+        Requires::TranscriptEntries | Requires::SceneStack => {}
         Requires::TranscriptPlane => {
             dispatch.focus = FocusPlane::Transcript;
             scene_keys.focus = FocusPlane::Transcript;
@@ -474,7 +482,11 @@ fn draw(width: u16, height: u16, query: &str, ctx: &PaletteContext) -> String {
 #[test]
 fn the_view_names_the_context_and_explains_the_selection() {
     let screen = draw(100, 30, "", &ctx_in(SceneKind::Diff));
-    assert!(screen.contains("Commands · Diff viewer"), "{screen}");
+    assert!(screen.contains("Commands  Diff viewer"), "{screen}");
+    assert!(
+        !screen.contains('\u{00B7}'),
+        "palette must not use middle dot:\n{screen}"
+    );
     assert!(screen.contains("Next file"));
     assert!(
         screen.contains("Jump to the next changed file"),

@@ -264,6 +264,10 @@ impl Provider for GoogleInteractionsProvider {
         Some(WireProtocol::GoogleInteractions)
     }
 
+    fn effort(&self) -> Option<Effort> {
+        self.reasoning_effort
+    }
+
     fn prompt_hints(&self) -> ProviderPromptHints {
         ProviderPromptHints {
             system_guidance: "",

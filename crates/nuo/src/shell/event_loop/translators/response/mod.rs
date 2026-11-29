@@ -6,7 +6,7 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 
 use crate::shell::{STREAM_FRAME_INTERVAL, event_loop, is_coalescible_stream_update};
-use nuo_protocol::{AgentResponse, LoopStatus, ProviderPickerSnapshot};
+use nuo_protocol::{AgentResponse, LoopStatus};
 
 /// Translator-side alias for the mutation type (formerly a `use` inside the
 /// event loop).
@@ -40,6 +40,8 @@ struct ThreadTranslatorState {
     needs_round_rebase: bool,
     provider: String,
     model: String,
+    effort: Option<String>,
+    thinking: Option<bool>,
     harness: nuo_protocol::HarnessSnapshot,
     retry_progress: Option<nuo_view::retry::RetryProgress>,
     reasoning_start: Option<std::time::Instant>,
@@ -51,6 +53,8 @@ impl ThreadTranslatorState {
             needs_round_rebase: false,
             provider,
             model,
+            effort: None,
+            thinking: None,
             harness: nuo_protocol::HarnessSnapshot {
                 loop_status: LoopStatus::Idle,
                 round_counter,
@@ -72,7 +76,8 @@ struct TranslatorState {
     /// Fallback attribution for global/un-scoped responses.
     current_provider: String,
     current_model: String,
-    picker: ProviderPickerSnapshot,
+    current_effort: Option<String>,
+    current_thinking: Option<bool>,
     /// Per-thread translation state keyed by `thread_id` (ADR-0251).
     threads: std::collections::HashMap<String, ThreadTranslatorState>,
     /// The live primary session id: the translator updates it on
@@ -84,7 +89,6 @@ struct TranslatorState {
     thread_generations: std::collections::HashMap<String, u64>,
     mutations: event_loop::mutations::MutationSink,
     tui_config: Arc<nuo_view::tui_config::TuiConfig>,
-    trust_gate_dismissed: Arc<std::sync::atomic::AtomicBool>,
     awaiting_oauth_add: Arc<std::sync::atomic::AtomicBool>,
     viewed_session_id: Arc<tokio::sync::Mutex<Option<String>>>,
 }
@@ -114,7 +118,6 @@ pub(crate) fn spawn_response_translator(config: ResponseTranslatorConfig) {
     let dirty_clone = runtime.dirty.clone();
     let dirty_notify_clone = runtime.dirty_notify.clone();
     let ir_clone = runtime.is_responding.clone();
-    let trust_gate_dismissed_clone = runtime.trust_gate_dismissed.clone();
     let awaiting_oauth_add_clone = runtime.awaiting_oauth_add.clone();
     let viewed_session_id_clone = runtime.viewed_session_id.clone();
     let tui_config_clone = tui_config.clone();
@@ -141,13 +144,13 @@ pub(crate) fn spawn_response_translator(config: ResponseTranslatorConfig) {
         let mut state = TranslatorState {
             current_provider: initial_provider_for_translator.clone(),
             current_model: initial_model_for_translator.clone(),
-            picker: ProviderPickerSnapshot::default(),
+            current_effort: None,
+            current_thinking: None,
             threads: initial_threads,
             live_session: live_session_for_translator.clone(),
             thread_generations: std::collections::HashMap::new(),
             mutations,
             tui_config: tui_config_clone,
-            trust_gate_dismissed: trust_gate_dismissed_clone,
             awaiting_oauth_add: awaiting_oauth_add_clone,
             viewed_session_id: viewed_session_id_clone,
         };
@@ -228,15 +231,13 @@ impl TranslatorState {
         (self.current_provider.clone(), self.current_model.clone())
     }
 
-    /// Effort derivation from the translator-owned picker mirror for `thread_id`.
-    fn picker_effort_for(&self, thread_id: &str) -> Option<String> {
-        let (provider, model) = self.attribution_for(thread_id);
-        self.picker
-            .rows
-            .iter()
-            .find(|row| row.id == provider)
-            .and_then(|row| row.model_info.iter().find(|m| m.model == model))
-            .and_then(|m| m.effort.clone())
+    /// Effort derivation from the per-thread translator mirror (ADR-0277
+    /// `[INV-THREAD-TUNING-03]`). Never falls back to the global picker table.
+    fn thread_effort_for(&self, thread_id: &str) -> Option<String> {
+        if let Some(ts) = self.threads.get(thread_id) {
+            return ts.effort.clone();
+        }
+        self.current_effort.clone()
     }
 
     async fn transcript(&self, thread_id: &str, edit: E) {

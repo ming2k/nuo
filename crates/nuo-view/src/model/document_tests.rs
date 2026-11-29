@@ -901,6 +901,7 @@ fn notice_topic_labels_cover_the_contract_vocabulary() {
         (nuo_tool::NoticeKind::CommandAck, "command"),
         (nuo_tool::NoticeKind::ImageInputWithheld, "images"),
         (nuo_tool::NoticeKind::PayloadRelief, "payload"),
+        (nuo_tool::NoticeKind::ContextBaseline, "context"),
     ] {
         assert_eq!(notice_topic_label(kind), label);
     }

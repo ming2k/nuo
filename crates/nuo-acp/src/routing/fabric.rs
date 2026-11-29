@@ -452,8 +452,20 @@ impl Fabric {
     }
 
     /// Attaches a remote gateway forwarding a prefix to an external transport sender.
-    pub async fn add_remote_gateway(&self, prefix: String, sender: Arc<dyn TransportSender>) {
-        self.router.add_remote_gateway(prefix, sender).await;
+    /// Attach a gateway, declaring how it admits an envelope that leaves the
+    /// process (`[INV-ACP-02]`, `[INV-SEC-19]`).
+    ///
+    /// The enforcement value is required. A default would be a policy nobody
+    /// chose, which is how the boundary shipped unsigned in the first place.
+    pub async fn add_remote_gateway(
+        &self,
+        prefix: String,
+        sender: Arc<dyn TransportSender>,
+        enforcement: super::BoundaryEnforcement,
+    ) {
+        self.router
+            .add_remote_gateway(prefix, sender, enforcement)
+            .await;
     }
 
     pub async fn get_member(&self, address: &AgentAddress) -> Option<FabricMember> {

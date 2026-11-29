@@ -455,13 +455,29 @@ impl App {
     /// `models_flat_filtered_from` so the input handler and the renderer
     /// share one filter+sort implementation.
     pub fn models_flat_filtered(&self) -> Vec<RankedModel> {
-        models_flat_filtered_from_with_quotas(
+        let mut rows = models_flat_filtered_from_with_quotas(
             &self.surfaces.provider_picker,
             &self.threads.current_provider,
             &self.threads.current_model,
             self.picker_query(),
             self.telemetry.provider_quotas.as_ref(),
-        )
+        );
+        // Overlay the viewed thread's authoritative per-thread tunings onto
+        // its active `(connection, model)` row so the picker, inspector, and
+        // model editor agree with the model bar (ADR-0277).
+        for row in &mut rows {
+            if row.provider_id == self.threads.current_provider
+                && row.model == self.threads.current_model
+            {
+                if self.threads.current_effort.is_some() {
+                    row.effort = self.threads.current_effort.clone();
+                }
+                if self.threads.current_thinking.is_some() {
+                    row.thinking = self.threads.current_thinking;
+                }
+            }
+        }
+        rows
     }
 
     /// Return the authoritative model info for the currently active route

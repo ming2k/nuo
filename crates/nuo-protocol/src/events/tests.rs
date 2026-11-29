@@ -231,6 +231,9 @@ fn a_context_plan_reply_round_trips_with_its_bodies() {
             active: true,
             inactive_reason: None,
             body: Some("<policy source=\"AGENTS.md\">\nFollow the rules.\n</policy>".to_owned()),
+            digest: crate::context::content_digest(
+                b"<policy source=\"AGENTS.md\">\nFollow the rules.\n</policy>",
+            ),
         }],
         fixed_tokens: 12,
         window_tokens: 200_000,

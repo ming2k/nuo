@@ -98,17 +98,19 @@ pub struct CommandTokens {
     pub hover_bg: Color,
 }
 
-/// The transcript pane's keyboard-ownership pair (ADR-0145).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PaneTokens {
-    pub wash_bg: Color,
+pub struct FrameTokens {
+    /// The page tone every background of the frame is lifted to while the
+    /// transcript plane owns the keyboard.
+    pub lift_bg: Color,
+    /// The foreground of the single entry-marker accent bar.
     pub marker_fg: Color,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComponentsTokens {
     pub input: InputTokens,
-    pub pane: PaneTokens,
+    pub frame: FrameTokens,
     pub diff: DiffTokens,
     pub command: CommandTokens,
     pub crate_tag: Color,
@@ -219,9 +221,9 @@ impl Theme {
                 make_swatch("Diff Add", "Diff inserted row tint", self.diff_add_bg()),
                 make_swatch("Diff Del", "Diff deleted row tint", self.diff_del_bg()),
                 make_swatch(
-                    "Pane Marker",
+                    "Entry Marker",
                     "Gutter keyboard focus accent bar",
-                    self.pane_marker_style().fg,
+                    self.entry_marker_style().fg,
                 ),
                 make_swatch("Keycap", "Keyboard shortcut badge text", self.keycap_fg()),
             ],

@@ -73,7 +73,7 @@ pub(crate) struct ToolManager {
     /// across all sources.
     disabled: Arc<Mutex<HashSet<String>>>,
     /// In-memory hook-scoped disable mask (per RestorePoint).
-    scoped_disabled: Arc<Mutex<nuo_guardrails::ScopedToolDisable>>,
+    scoped_disabled: Arc<Mutex<nuo_security::ScopedToolDisable>>,
     /// Role-level admitted MCP patterns.
     admit_mcp: Arc<RwLock<Vec<String>>>,
     /// Session-scoped deferred-tool activation discovered by `tool_search`.
@@ -88,7 +88,7 @@ impl ToolManager {
         resolved: Arc<RwLock<Vec<Arc<dyn Tool>>>>,
         dynamic: Arc<DynamicToolRegistry>,
         disabled: Arc<Mutex<HashSet<String>>>,
-        scoped_disabled: Arc<Mutex<nuo_guardrails::ScopedToolDisable>>,
+        scoped_disabled: Arc<Mutex<nuo_security::ScopedToolDisable>>,
         admit_mcp: Arc<RwLock<Vec<String>>>,
         activated: Arc<ToolActivation>,
     ) -> Self {
@@ -160,7 +160,7 @@ impl ToolManager {
     ///
     /// Preserves a stable, deterministic tool schema across delegated-posture transitions
     /// to prevent KV-cache invalidation. Delegated-mode restrictions on `ask_user`
-    /// are enforced at execution time via PermissionPolicy Gate 6 (Runtime Gating).
+    /// are enforced at execution time via runtime permission gating (`evaluate_permission`).
     pub(crate) fn loop_tools(&self, _delegated: bool) -> Vec<Arc<dyn Tool>> {
         let mut direct = Vec::new();
         let mut deferred = Vec::new();
@@ -304,7 +304,7 @@ mod tests {
         // Publish dynamic tools under a synthetic MCP source.
         dynamic.replace("mcp:test", dynamic_tools);
         let disabled = Arc::new(Mutex::new(disabled.iter().map(|s| s.to_string()).collect()));
-        let scoped = Arc::new(Mutex::new(nuo_guardrails::ScopedToolDisable::default()));
+        let scoped = Arc::new(Mutex::new(nuo_security::ScopedToolDisable::default()));
         let admit_mcp = Arc::new(RwLock::new(vec!["*".to_string()]));
         ToolManager::new(
             resolved,
@@ -362,7 +362,7 @@ mod tests {
         let names: Vec<&str> = live.iter().map(|t| t.name()).collect();
         assert_eq!(names, vec!["ask_user"], "bash disabled; ask_user kept");
 
-        // Delegated mode keeps ask_user in schema (Runtime Gating via PermissionPolicy Gate 6) for KV-cache stability.
+        // Delegated mode keeps ask_user in schema (runtime gating in `execute_tool`) for KV-cache stability.
         let live_delegated = m.loop_tools(true);
         let names_ap: Vec<&str> = live_delegated.iter().map(|t| t.name()).collect();
         assert_eq!(
@@ -403,7 +403,7 @@ mod tests {
             Arc::new(RwLock::new(vec![Arc::new(DeferredTool)])),
             Arc::new(DynamicToolRegistry::default()),
             Arc::new(Mutex::new(HashSet::new())),
-            Arc::new(Mutex::new(nuo_guardrails::ScopedToolDisable::default())),
+            Arc::new(Mutex::new(nuo_security::ScopedToolDisable::default())),
             Arc::new(RwLock::new(vec!["*".to_string()])),
             Arc::clone(&activation),
         );

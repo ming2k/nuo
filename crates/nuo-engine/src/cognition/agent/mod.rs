@@ -74,7 +74,7 @@ pub(crate) fn subagent_result_text(
 // `ScopedToolDisable` is a governance-layer type (`[INV-HARNESS-03]`, ADR-0100).
 // Re-exported here so the agent's submodules (`use super::*`) and the dispatch
 // tool manager keep their existing paths without the agent owning it.
-pub(crate) use nuo_guardrails::ScopedToolDisable;
+pub(crate) use nuo_security::ScopedToolDisable;
 
 /// Mid-turn save-point closure installed by orchestration (ADR-0048).
 ///
@@ -246,7 +246,7 @@ pub(crate) struct RoundState {
     /// `ReadLoopGuard`) and tool-call data for the ReAct turn just dispatched.
     /// It lives and dies with this `RoundState`, so loop
     /// state never crosses user rounds.
-    pub(crate) guards: nuo_guardrails::guard::RoundGuardState,
+    pub(crate) guards: nuo_security::enforcement::guard::RoundGuardState,
     /// Exact tool calls that reached a terminal result in this round. The set
     /// becomes an idempotency fence only after a transient provider retry;
     /// normal ReAct turns retain their existing repeat-call behavior.
@@ -267,9 +267,9 @@ impl RoundState {
     /// `RoundState`, so loop state never crosses user rounds.
     fn guards_default(
         config: nuo_tool::TrajectoryGuardConfig,
-    ) -> nuo_guardrails::guard::RoundGuardState {
-        nuo_guardrails::guard::RoundGuardState::new().with_trajectory(
-            nuo_guardrails::trajectory_guard::TrajectoryLoopGuard::new(config),
+    ) -> nuo_security::enforcement::guard::RoundGuardState {
+        nuo_security::enforcement::guard::RoundGuardState::new().with_trajectory(
+            nuo_security::enforcement::trajectory::TrajectoryLoopGuard::new(config),
         )
     }
 
@@ -1133,6 +1133,8 @@ pub struct RoundOutcome {
     pub generation_ms: u64,
 }
 
+mod baseline;
+mod context_inputs;
 mod execution;
 mod rounds;
 mod state;
@@ -1236,37 +1238,20 @@ pub(crate) fn remove_empty_assistant_messages(messages: &mut Vec<Message>) {
 }
 
 // PermissionContext: the agent's implementation of the policy-chain capability
-// trait. Policies reach the agent's async machinery (hooks, bash policy,
-// permission store) through this, keeping permission_policy.rs decoupled from
-// the concrete Agent type.
+// trait. Policies reach the agent's state (bash policy, permission store) through
+// this, keeping permission_policy.rs decoupled from the concrete Agent type.
+//
+// **Synchronous** (`[INV-SEC-12]`). The async work a gate used to perform — the
+// PreToolUse hooks — now happens in `execute_tool` *before* the chain, and its
+// verdict rides `PolicyContext`. What is left here is a store read and a pure
+// policy evaluation.
 
-#[async_trait::async_trait]
-impl nuo_guardrails::permission_policy::PermissionContext for Agent {
-    async fn check_pre_tool_use(
-        &self,
-        tool_name: &str,
-        tool_input: &serde_json::Value,
-    ) -> crate::runtime::hooks::PreToolUseVerdict {
-        self.hooks()
-            .check_pre_tool_use(
-                tool_name,
-                tool_input,
-                &self.hook_session_id(),
-                self.hook_cwd().as_deref(),
-            )
-            .await
-    }
-
-    fn apply_scoped_disables(&self, disables: &[(String, nuo_protocol::RestorePoint)]) {
-        // Delegate to the existing agent method (same signature).
-        Agent::apply_scoped_disables(self, disables);
-    }
-
-    async fn check_bash_policy(
+impl nuo_security::permission_policy::PermissionContext for Agent {
+    fn bash_verdict(
         &self,
         command: &str,
         _arguments: &str,
-    ) -> nuo_guardrails::permission_policy::BashVerdict {
+    ) -> nuo_security::permission_policy::BashVerdict {
         // The single source of truth for the chain's BashPolicy gate. Returns
         // a disjoint Allow / Confirm / Deny verdict so the gate can decide
         // everything (including the interactive confirm) without the caller
@@ -1278,25 +1263,25 @@ impl nuo_guardrails::permission_policy::PermissionContext for Agent {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let Some(decision) = policy.evaluate(command) else {
-            return nuo_guardrails::permission_policy::BashVerdict::Allow;
+            return nuo_security::permission_policy::BashVerdict::Allow;
         };
         match decision.action {
-            nuo_guardrails::bash_policy::BashPolicyAction::Deny => {
+            nuo_security::enforcement::bash::BashPolicyAction::Deny => {
                 tracing::warn!(command = %command, rule = %decision.name, "bash command blocked by policy");
-                nuo_guardrails::permission_policy::BashVerdict::Deny {
+                nuo_security::permission_policy::BashVerdict::Deny {
                     output: decision.blocked_output(command),
                 }
             }
-            nuo_guardrails::bash_policy::BashPolicyAction::Confirm => {
-                nuo_guardrails::permission_policy::BashVerdict::Confirm { match_: decision }
+            nuo_security::enforcement::bash::BashPolicyAction::Confirm => {
+                nuo_security::permission_policy::BashVerdict::Confirm { match_: decision }
             }
-            nuo_guardrails::bash_policy::BashPolicyAction::Allow => {
-                nuo_guardrails::permission_policy::BashVerdict::Allow
+            nuo_security::enforcement::bash::BashPolicyAction::Allow => {
+                nuo_security::permission_policy::BashVerdict::Allow
             }
         }
     }
 
-    fn permissions(&self) -> &nuo_guardrails::permission_store::PermissionStore {
+    fn permissions(&self) -> &nuo_security::permission_store::PermissionStore {
         &self.context.permissions
     }
 }

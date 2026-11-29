@@ -105,14 +105,14 @@ impl Agent {
             // Pre-dispatch trajectory check, mirroring the native path: catch a repeat
             // *before* the text-fallback tool runs.
             let trajectory_action = if checkpoint_replay {
-                nuo_guardrails::guard::GuardAction::Continue
+                nuo_security::enforcement::guard::GuardAction::Continue
             } else {
                 state
                     .guards
                     .check_trajectory_ahead(&[(call.name.as_str(), call.arguments.as_str())])
             };
             let trajectory_message: Option<String> = match &trajectory_action {
-                nuo_guardrails::guard::GuardAction::Block { message, .. } => {
+                nuo_security::enforcement::guard::GuardAction::Block { message, .. } => {
                     tracing::warn!(
                         tool = %call.name,
                         args = %call.arguments,
@@ -277,6 +277,15 @@ impl Agent {
         // ADR-0166: the call id is the call's identity — events, the journal,
         // and the persisted `tool_call_id` all read the same value.
         let call_id = call.id.as_str();
+        // Sink 1 of 2 (RFC-0007 §8.5). Both the transcript row and the spool
+        // file are rendered from the value produced below, so scrubbing the value
+        // covers both; scrubbing after formatting would need a second site that
+        // would drift.
+        //
+        // `[INV-SEC-30]`: the sweep is exhaustive over `ToolOutput`, so a new
+        // variant cannot ship unscrubbed.
+        let scrubbed = nuo_security::enforcement::flow::sanitize::output(result);
+        let result = scrubbed.as_ref().unwrap_or(result);
         let text = result.to_text();
         // Cost attribution: a subagent's true token consumption can be 100x
         // the byte-estimate of its final summary, so accumulate the real

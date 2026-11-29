@@ -396,7 +396,10 @@ impl Policy {
             let meta = row.meta();
             if row.emitted() {
                 let Row::Active {
-                    tokens, elision, ..
+                    block,
+                    tokens,
+                    elision,
+                    ..
                 } = row
                 else {
                     unreachable!("only an active row is emitted")
@@ -411,6 +414,7 @@ impl Policy {
                     elision: elision.clone(),
                     active: true,
                     inactive_reason: None,
+                    digest: digest_block(block),
                 });
                 continue;
             }
@@ -798,4 +802,14 @@ fn truncate_on_line_boundary(text: &str) -> String {
 /// budget bounds what the provider actually receives.
 fn measure(block: &Block) -> usize {
     nuo_tool::count_tokens(&nuo_protocol::render_blocks(std::slice::from_ref(block)))
+}
+
+/// SHA-256 identity of one block's rendered bytes.
+///
+/// The same rendering `measure` counts, so a block's cost and its identity are
+/// derived from one call and cannot describe two different bodies.
+fn digest_block(block: &Block) -> String {
+    nuo_protocol::content_digest(
+        nuo_protocol::render_blocks(std::slice::from_ref(block)).as_bytes(),
+    )
 }

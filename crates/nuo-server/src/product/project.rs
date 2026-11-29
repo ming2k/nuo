@@ -1,185 +1,159 @@
-//! nuo configuration initialization.
+//! nuo configuration initialization and the workspace-context seam.
 //!
 //! `init_nuo_config` materializes a `.nuo/` configuration tree in a
-//! directory (skills, commands, agents) for the `/init` slash command.
+//! directory (skills, instructions) for the `/init` slash command. It does not
+//! create `.nuo/commands` or `.nuo/agents`: no loader reads either, and a
+//! scaffold that creates a directory is a promise of a capability (RFC-0007 §7.2
+//! records both as excluded sources).
+//!
+//! The rest of this module is the **server's** half of the thread context
+//! baseline (ADR-0273): reading the live workspace context through the trust
+//! gate, and installing the one a thread is frozen against. The loaders
+//! themselves live in `nuo_engine::cognition::context::workspace` — one reader for
+//! `AGENTS.md`, `.nuo/instructions/**`, and the topology — so this module only
+//! decides *which* context the request path gets, never *what* the workspace says.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 
-/// Repository-owned instruction files with scope frontmatter.
+use nuo_engine::Agent;
+use nuo_persistence::thread::ThreadSession;
+
+/// Load the workspace context as the running session sees it: trust first.
 ///
-/// Every `.md` under this directory is one instruction entry. Frontmatter
-/// selects its scope (`role`, `provider`, `connection`, `model`); no
-/// frontmatter means project-global. The directory is part of the Instructions
-/// trust domain digest, so its contents are attested before this loader runs.
-pub const PROJECT_INSTRUCTIONS_DIR: &str = nuo_host::PROJECT_INSTRUCTIONS_DIR;
-
-/// The files whose contents are injected into the system prompt as project
-/// rules.
-///
-/// Bound to [`nuo_host::PROJECT_RULE_FILES`] so this loader and the Instructions
-/// trust digest can never disagree about *which* files are governed by the
-/// domain. They used to be two independent lists, and the loader read one file
-/// more than the digest covered.
-const PROJECT_RULE_FILES: &[&str] = nuo_host::PROJECT_RULE_FILES;
-
-/// Load the trusted project instruction files into one explicitly delimited
-/// system-prompt section. Slash-command templates share the Rules trust domain
-/// but are discovered by `commands` rather than copied into the prompt.
-///
-/// Every file read here is covered by the Instructions domain digest, so this
-/// function is only ever called after that domain is trusted — the two are one
-/// trust boundary, not two.
-pub fn load_project_rules(base: &Path) -> Result<String, String> {
-    let mut sections = Vec::new();
-    for relative in PROJECT_RULE_FILES {
-        let path = base.join(relative);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(format!(
-                    "Failed to read project rule file '{}': {error}",
-                    path.display()
-                ));
-            }
-        };
-        sections.push(format!(
-            "[BEGIN PROJECT RULES: {relative}]\n{text}\n[END PROJECT RULES: {relative}]"
-        ));
-    }
-    Ok(sections.join("\n\n"))
+/// One call site for "what does this project contribute", so bootstrap, the trust
+/// path, the resume path, and `/context rebase` cannot disagree about the gate.
+pub fn load_workspace_context(
+    root: Option<&Path>,
+    security: &nuo_protocol::WorkspaceSecuritySnapshot,
+) -> Result<nuo_protocol::WorkspaceContextSnapshot, String> {
+    nuo_engine::cognition::context::load_workspace_context(root, security.instructions.is_trusted())
 }
 
-/// Load the scoped project instructions under `.nuo/instructions`.
+/// What installing the thread's context produced.
 ///
-/// Each Markdown file is one entry. Optional YAML frontmatter selects its
-/// scope; an absent frontmatter block means project-global. Files are returned
-/// in repository-relative path order, which is the deterministic declaration
-/// order the composer uses after scope ranking.
-///
-/// This loader only runs behind the Instructions trust domain, whose digest
-/// covers this directory (`nuo_host::PROJECT_INSTRUCTION_PATHS`). Symlinks are
-/// rejected here as well as in the digest: trust must not be bypassable by
-/// swapping a file for a link between attestation and load.
-pub fn load_project_instructions(
-    base: &Path,
-) -> Result<Vec<nuo_protocol::ScopedInstruction>, String> {
-    let root = base.join(PROJECT_INSTRUCTIONS_DIR);
-    let mut files = Vec::new();
-    collect_instruction_files(&root, &mut files)?;
-    files.sort();
-
-    let mut instructions = Vec::with_capacity(files.len());
-    for path in files {
-        let relative = path
-            .strip_prefix(base)
-            .map_err(|error| {
-                format!(
-                    "project instruction '{}' escaped the workspace root: {error}",
-                    path.display()
-                )
-            })?
-            .to_str()
-            .ok_or_else(|| {
-                format!(
-                    "project instruction path '{}' is not valid UTF-8",
-                    path.display()
-                )
-            })?
-            .replace('\\', "/");
-        let text = std::fs::read_to_string(&path)
-            .map_err(|error| format!("failed to read '{relative}': {error}"))?;
-        let (frontmatter, body) = split_frontmatter(&text)
-            .map_err(|error| format!("invalid frontmatter in '{relative}': {error}"))?;
-        let selector = match frontmatter {
-            Some(yaml) => serde_yaml::from_str::<nuo_protocol::InstructionSelector>(yaml)
-                .map_err(|error| format!("invalid frontmatter in '{relative}': {error}"))?,
-            None => nuo_protocol::InstructionSelector::default(),
-        };
-        selector
-            .validate()
-            .map_err(|error| format!("invalid selector in '{relative}': {error}"))?;
-        let body = body.trim();
-        if body.is_empty() {
-            return Err(format!("project instruction '{relative}' has no body"));
-        }
-        instructions.push(nuo_protocol::ScopedInstruction {
-            id: relative,
-            source: nuo_protocol::InstructionSource::Project,
-            ordinal: instructions.len(),
-            selector,
-            text: body.to_string(),
-        });
-    }
-    Ok(instructions)
+/// The notice is a *result*, not a side effect: the caller owns the event channel,
+/// and a restore that raised a disclosure nobody published would be the same
+/// silence the baseline exists to end.
+pub struct InstalledContext {
+    /// The epoch the agent is now on, when the thread has one.
+    pub epoch: Option<u64>,
+    /// The moved-project-context disclosure, when opening the thread is its first
+    /// opportunity to be heard.
+    pub notice: Option<nuo_tool::AgentNotice>,
 }
 
-fn collect_instruction_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let meta = match std::fs::symlink_metadata(dir) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+/// Install the context a thread's prompt must be assembled from.
+///
+/// Three cases, and the difference between the last two is a claim about
+/// provenance that a reader can verify (`[INV-CTXEPOCH-05]`):
+///
+/// - the thread has a durable baseline → install it; this is the restore;
+/// - the thread has none and has never spoken → the birth capture happens on the
+///   first request, so nothing is installed here;
+/// - the thread has none and **has** spoken → it predates the contract, so what
+///   gets installed is marked `first-recorded`, never `birth`.
+///
+/// Opening a thread is itself the moment to disclose that the repository's rules
+/// moved on: a thread reopened after months may never make a request, and the
+/// consistency guarantee is *invisible* without the notice — a frozen `AGENTS.md`
+/// looks like a rules file that stopped being tracked (ADR-0273
+/// `[INV-CTXEPOCH-06]`).
+pub async fn install_context_baseline(
+    agent: &Agent,
+    session: &Arc<ThreadSession>,
+) -> InstalledContext {
+    if let Some(baseline) = session.context_baseline().await {
+        let epoch = baseline.epoch;
+        agent.set_context_baseline(Some(baseline));
+        return InstalledContext {
+            epoch: Some(epoch),
+            notice: agent.announce_baseline_drift_at_restore(),
+        };
+    }
+    // A fresh thread's birth capture is the request path's job — it is the only
+    // place that knows the prompt identity the epoch produced. Installing an
+    // unmeasured `birth` here would make the first request treat a prediction as a
+    // measurement.
+    //
+    // "Has spoken" is read from the durable round counter, not from the projected
+    // window: a thread whose history was compacted away still spoke, and it still
+    // needs its provenance named honestly.
+    if session.round_counter().await == 0 {
+        return InstalledContext {
+            epoch: None,
+            notice: None,
+        };
+    }
+    // The thread has spoken without a baseline, so it predates this contract.
+    // Name that with `first_recorded` rather than crediting it with a birth
+    // capture it never had (`[INV-CTXEPOCH-05]`).
+    let snapshot = match load_workspace_context(
+        session.workspace_root().as_deref(),
+        &agent.workspace_security(),
+    ) {
+        Ok(snapshot) => snapshot,
         Err(error) => {
-            return Err(format!("cannot inspect '{}': {error}", dir.display()));
+            tracing::warn!(
+                %error,
+                "could not read the workspace context for this thread; it will be \
+                 captured on the next request"
+            );
+            return InstalledContext {
+                epoch: None,
+                notice: None,
+            };
         }
     };
-    if meta.file_type().is_symlink() {
-        return Err(format!(
-            "project instruction path '{}' is a symlink; symlinked content cannot be trusted",
-            dir.display()
-        ));
-    }
-    if meta.is_file() {
-        if dir.extension().and_then(|extension| extension.to_str()) == Some("md") {
-            out.push(dir.to_path_buf());
+    let mut baseline = nuo_protocol::ThreadContextBaseline::first_recorded(
+        snapshot.clone(),
+        nuo_engine::runtime::time::unix_epoch_ms(),
+    );
+    baseline.inputs = snapshot.digests();
+    let epoch = baseline.epoch;
+    // Persist before installing. A `first-recorded` epoch that lived only in the
+    // agent was recomputed on every process start: the same bytes, but a new
+    // `recorded_at_ms` each time, and no durable record that this thread's
+    // provenance was ever decided. The kernel-captured path already persists at
+    // the turn boundary; this one is a *host* decision (the thread has spoken
+    // without a baseline, so it predates the contract), and the host is what
+    // writes it (`[INV-CTXEPOCH-04]`).
+    match session.ensure_context_baseline(baseline.clone()).await {
+        Ok(true) => {
+            // Resolve the id *before* the macro: an `await` inside a `tracing!`
+            // argument holds a `format_args!` across a suspension point, which
+            // makes the enclosing host future non-`Send`.
+            let thread = session.id().await;
+            tracing::info!(
+                thread = %thread,
+                epoch,
+                "recorded this pre-contract thread's first context baseline"
+            );
         }
-        return Ok(());
-    }
-    if !meta.is_dir() {
-        return Ok(());
-    }
-    let mut entries = std::fs::read_dir(dir)
-        .map_err(|error| format!("cannot read '{}': {error}", dir.display()))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("cannot read '{}': {error}", dir.display()))?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        collect_instruction_files(&entry.path(), out)?;
-    }
-    Ok(())
-}
-
-/// Split an optional YAML frontmatter block from the Markdown body.
-///
-/// A document without an opening `---` line has no frontmatter. An opened
-/// block must close with a line that is exactly `---`; otherwise the author
-/// made a structural mistake and the file is rejected rather than silently
-/// treated as body text.
-fn split_frontmatter(text: &str) -> Result<(Option<&str>, &str), String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if !text.starts_with("---") {
-        return Ok((None, text));
-    }
-    let after_open = text[3..]
-        .strip_prefix("\r\n")
-        .or_else(|| text[3..].strip_prefix('\n'));
-    let Some(rest) = after_open else {
-        return Ok((None, text));
-    };
-    let mut offset = 0;
-    for line in rest.split_inclusive('\n') {
-        if line.trim_end_matches(['\r', '\n']) == "---" {
-            return Ok((Some(&rest[..offset]), &rest[offset + line.len()..]));
+        Ok(false) => {}
+        Err(error) => {
+            // Install anyway: the running thread is better off frozen on the bytes
+            // it just read than on whatever the next `git pull` brings, and the
+            // write retries on the next open.
+            tracing::warn!(
+                %error,
+                "could not persist this thread's first context baseline; \
+                 it will be written again on the next open"
+            );
         }
-        offset += line.len();
     }
-    Err("unterminated frontmatter (missing closing `---`)".to_string())
+    agent.set_context_baseline(Some(baseline));
+    InstalledContext {
+        epoch: Some(epoch),
+        notice: None,
+    }
 }
 
 /// Materialize a `.nuo/` tree. Returns the list of newly created relative
 /// paths (existing files are left untouched and not reported).
 pub fn init_nuo_config(base: &Path) -> Result<Vec<String>, String> {
     let mut created = Vec::new();
-    let dirs = ["skills", "agents", "instructions"];
+    let dirs = ["skills", "instructions"];
     for dir in dirs {
         let path = base.join(".nuo").join(dir);
         if !path.exists() {
@@ -278,107 +252,135 @@ mod tests {
     }
 
     #[test]
-    fn project_rules_are_delimited_by_source() {
+    fn an_untrusted_project_contributes_no_context() {
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("AGENTS.md"), "Run nextest.").unwrap();
-        std::fs::write(temp.path().join(".cursorrules"), "Keep changes small.").unwrap();
-        let rules = load_project_rules(temp.path()).unwrap();
-        assert!(rules.contains("[BEGIN PROJECT RULES: AGENTS.md]"));
-        assert!(rules.contains("Run nextest."));
-        assert!(rules.contains("[BEGIN PROJECT RULES: .cursorrules]"));
-    }
-
-    fn write_instruction(root: &Path, relative: &str, contents: &str) {
-        let path = root.join(relative);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
+        let security = nuo_protocol::WorkspaceSecuritySnapshot::new("root");
+        let snapshot = load_workspace_context(Some(temp.path()), &security).unwrap();
+        assert_eq!(snapshot, nuo_protocol::WorkspaceContextSnapshot::default());
     }
 
     #[test]
-    fn scoped_instructions_parse_frontmatter_and_body() {
+    fn a_trusted_project_contributes_its_rules_through_the_one_loader() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        write_instruction(root, ".nuo/instructions/global.md", "Global rule.");
-        write_instruction(
-            root,
-            ".nuo/instructions/reviewer.md",
-            "---\nrole: reviewer\nmodel: \"*deepseek*\"\n---\nReview rule.",
+        std::fs::write(temp.path().join("AGENTS.md"), "Run nextest.").unwrap();
+        let mut security = nuo_protocol::WorkspaceSecuritySnapshot::new("root");
+        security.instructions = nuo_protocol::WorkspaceTrustState::Trusted;
+        let snapshot = load_workspace_context(Some(temp.path()), &security).unwrap();
+        assert!(
+            snapshot
+                .project_rules
+                .contains("[BEGIN PROJECT RULES: AGENTS.md]")
         );
-        let instructions = load_project_instructions(root).unwrap();
-        assert_eq!(instructions.len(), 2);
-        // Path order is the declaration order.
-        assert_eq!(instructions[0].id, ".nuo/instructions/global.md");
-        assert!(instructions[0].selector.is_global());
-        assert_eq!(instructions[0].text, "Global rule.");
-        assert_eq!(instructions[1].id, ".nuo/instructions/reviewer.md");
-        assert_eq!(instructions[1].selector.role.as_deref(), Some("reviewer"));
+        assert!(
+            snapshot
+                .digests()
+                .iter()
+                .all(|record| record.digest.starts_with("sha256:"))
+        );
+    }
+
+    /// The restore is a *record*, not a read: a durable baseline wins over
+    /// whatever the workspace says now (`[INV-CTXEPOCH-02]`).
+    #[tokio::test]
+    async fn a_restored_baseline_wins_over_the_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("AGENTS.md"), "rules on disk").unwrap();
+        let session = Arc::new(ThreadSession::for_path(temp.path().join("session.json")));
+        let baseline = nuo_protocol::ThreadContextBaseline::birth(
+            nuo_protocol::WorkspaceContextSnapshot {
+                project_rules: "rules at birth".to_string(),
+                ..Default::default()
+            },
+            1,
+        );
+        session
+            .ensure_context_baseline(baseline)
+            .await
+            .expect("store the baseline");
+
+        let agent = Agent::new(
+            Arc::new(nuo_engine::NoProvider),
+            vec![],
+            nuo_protocol::AgentIdentity::default(),
+        );
+        let mut security = nuo_protocol::WorkspaceSecuritySnapshot::new("root");
+        security.instructions = nuo_protocol::WorkspaceTrustState::Trusted;
+        agent.set_workspace_security(security);
+
+        let installed = install_context_baseline(&agent, &session).await;
+        assert_eq!(installed.epoch, Some(0));
         assert_eq!(
-            instructions[1].selector.model.as_deref(),
-            Some("*deepseek*")
+            agent
+                .context_baseline()
+                .expect("installed")
+                .snapshot
+                .project_rules,
+            "rules at birth"
         );
-        assert_eq!(instructions[1].text, "Review rule.");
+        assert!(
+            installed.notice.is_none(),
+            "the baseline has no digests, so no movement can be claimed"
+        );
     }
 
-    #[test]
-    fn instruction_frontmatter_rejects_unknown_keys() {
+    /// A thread that has spoken without a baseline predates the contract, and is
+    /// named `first-recorded` — never `birth` (`[INV-CTXEPOCH-05]`).
+    ///
+    /// The name must also be **durable**: a name that lived only in the agent was
+    /// recomputed on every process start, so "this thread's provenance was
+    /// decided" was never true for longer than one run.
+    #[tokio::test]
+    async fn a_pre_contract_thread_is_named_first_recorded() {
         let temp = tempfile::tempdir().unwrap();
-        write_instruction(
-            temp.path(),
-            ".nuo/instructions/bad.md",
-            "---\nscope: reviewer\n---\nBody.",
+        std::fs::write(temp.path().join("AGENTS.md"), "rules now").unwrap();
+        let session = Arc::new(ThreadSession::for_path(temp.path().join("session.json")));
+        session
+            .set_round_counter(3)
+            .await
+            .expect("a thread that has spoken");
+
+        let agent = Agent::new(
+            Arc::new(nuo_engine::NoProvider),
+            vec![],
+            nuo_protocol::AgentIdentity::default(),
         );
-        let error = load_project_instructions(temp.path()).unwrap_err();
-        assert!(error.contains("bad.md"), "{error}");
+        let mut security = nuo_protocol::WorkspaceSecuritySnapshot::new("root");
+        security.instructions = nuo_protocol::WorkspaceTrustState::Trusted;
+        agent.set_workspace_security(security);
+
+        let installed = install_context_baseline(&agent, &session).await;
+        assert_eq!(installed.epoch, Some(0));
+        let stored = session
+            .context_baseline()
+            .await
+            .expect("the provenance decision must be durable, not per-process");
+        assert_eq!(stored.origin, nuo_protocol::BaselineOrigin::Upgrade);
+        assert_eq!(
+            agent.context_baseline().expect("installed").origin,
+            nuo_protocol::BaselineOrigin::Upgrade,
+            "claiming a birth capture for a thread that already spoke would be a lie"
+        );
+        assert_eq!(
+            stored,
+            agent.context_baseline().expect("installed"),
+            "the session and the live agent must hold the same epoch"
+        );
     }
 
-    #[test]
-    fn unterminated_frontmatter_is_rejected() {
+    /// A thread that has never spoken gets no baseline here: the request path is
+    /// the only place that knows the prompt identity the epoch produced.
+    #[tokio::test]
+    async fn a_fresh_thread_is_left_to_its_first_request() {
         let temp = tempfile::tempdir().unwrap();
-        write_instruction(
-            temp.path(),
-            ".nuo/instructions/bad.md",
-            "---\nrole: reviewer\nBody without a closer.",
+        let session = Arc::new(ThreadSession::for_path(temp.path().join("session.json")));
+        let agent = Agent::new(
+            Arc::new(nuo_engine::NoProvider),
+            vec![],
+            nuo_protocol::AgentIdentity::default(),
         );
-        let error = load_project_instructions(temp.path()).unwrap_err();
-        assert!(error.contains("unterminated frontmatter"), "{error}");
-    }
-
-    #[test]
-    fn empty_instruction_body_is_rejected() {
-        let temp = tempfile::tempdir().unwrap();
-        write_instruction(
-            temp.path(),
-            ".nuo/instructions/empty.md",
-            "---\nrole: reviewer\n---\n   \n",
-        );
-        let error = load_project_instructions(temp.path()).unwrap_err();
-        assert!(error.contains("no body"), "{error}");
-    }
-
-    #[test]
-    fn non_markdown_instruction_files_are_ignored() {
-        let temp = tempfile::tempdir().unwrap();
-        write_instruction(
-            temp.path(),
-            ".nuo/instructions/README.txt",
-            "not an instruction",
-        );
-        assert!(load_project_instructions(temp.path()).unwrap().is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn symlinked_instruction_is_rejected() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        write_instruction(root, "shared.md", "Shared.");
-        std::fs::create_dir_all(root.join(".nuo/instructions")).unwrap();
-        std::os::unix::fs::symlink(
-            root.join("shared.md"),
-            root.join(".nuo/instructions/link.md"),
-        )
-        .unwrap();
-        let error = load_project_instructions(root).unwrap_err();
-        assert!(error.contains("symlink"), "{error}");
+        let installed = install_context_baseline(&agent, &session).await;
+        assert_eq!(installed.epoch, None);
+        assert!(agent.context_baseline().is_none());
     }
 }

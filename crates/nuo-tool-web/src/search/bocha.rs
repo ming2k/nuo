@@ -1,19 +1,32 @@
 //! Bocha backend — hosted AI search REST API (requires an API key). Directly
 //! reachable from mainland China networks (unlike Exa/Parallel/Tavily), which
 //! makes it a useful key-based provider when proxy access is unavailable.
+//!
+//! Request: `POST /v1/web-search` with `Authorization: Bearer` and
+//! `summary: true` so each hit carries a model-facing excerpt. Response:
+//! `data.webPages.value[]` entries carry `name`, `url`, `summary`.
+
+use async_trait::async_trait;
+use http::Method;
+use nuo_protocol::BOCHA_SEARCH_ENDPOINT;
+use serde_json::Value;
 
 use super::{ProviderOutput, SearchProvider, SearchResult};
-use async_trait::async_trait;
-use nuo_protocol::BOCHA_SEARCH_ENDPOINT;
+use crate::rest::{self, Call};
 
 pub(crate) struct BochaProvider {
     pub api_key: Option<String>,
 }
 
+/// Bocha's documented `count` ceiling used by this tool.
+const MAX_RESULTS: u8 = 10;
+
+const NAME: &str = "Bocha";
+
 #[async_trait]
 impl SearchProvider for BochaProvider {
     fn name(&self) -> &'static str {
-        "Bocha"
+        NAME
     }
 
     fn clone_box(&self) -> Box<dyn SearchProvider> {
@@ -27,77 +40,50 @@ impl SearchProvider for BochaProvider {
         client: &crate::http::WebHttp,
         query: &str,
     ) -> Result<ProviderOutput, String> {
-        let key = self
-            .api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                "Bocha backend selected but `[websearch].bocha_api_key` is not set.".to_string()
-            })?;
-        let mut headers = http::HeaderMap::new();
-        headers.insert(
-            http::header::AUTHORIZATION,
-            http::HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| "Bocha key is not a valid header value".to_string())?,
-        );
-        let response = client
-            .post_json(
-                BOCHA_SEARCH_ENDPOINT,
-                headers,
-                &serde_json::json!({
-                    "query": query,
-                    "summary": true,
-                    "freshness": "noLimit",
-                    "count": 10
-                }),
-            )
-            .await
-            .map_err(|e| format!("Bocha request failed: {e}"))?;
-        let status = response.status;
-        if !status.is_success() {
-            return Err(format!(
-                "Bocha returned HTTP {status} (check bocha_api_key): {}",
-                response.body.chars().take(300).collect::<String>()
-            ));
-        }
-        let body = response.body;
-        let json: serde_json::Value =
-            serde_json::from_str(&body).map_err(|e| format!("Bocha returned invalid JSON: {e}"))?;
-        let results = json
-            .get("data")
-            .and_then(|d| d.get("webPages"))
-            .and_then(|w| w.get("value"))
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(parse_item)
-            .take(10)
-            .collect();
-        Ok(ProviderOutput::Results(results))
+        let key = rest::require_search_credential(
+            nuo_protocol::WebSearchProvider::Bocha,
+            self.api_key.as_deref(),
+        )?;
+        let json = request(BOCHA_SEARCH_ENDPOINT, key, query)?
+            .send(client, NAME)
+            .await?
+            .json(NAME)?;
+        Ok(ProviderOutput::Results(parse(&json)))
     }
 }
 
-fn parse_item(item: &serde_json::Value) -> Option<SearchResult> {
-    let url = item.get("url")?.as_str()?.to_string();
-    let title = item
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let snippet = item
-        .get("summary")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if url.is_empty() || title.trim().is_empty() {
-        return None;
-    }
-    Some(SearchResult {
-        title,
-        url,
-        snippet,
+/// The exact request Bocha expects. Pure, so the auth header and body are
+/// testable without a network.
+fn request(endpoint: &str, key: &str, query: &str) -> Result<Call, String> {
+    Ok(Call {
+        method: Method::POST,
+        url: endpoint.to_string(),
+        headers: rest::bearer(NAME, key)?,
+        body: serde_json::json!({
+            "query": query,
+            "summary": true,
+            "freshness": "noLimit",
+            "count": MAX_RESULTS,
+        }),
     })
+}
+
+fn parse(json: &Value) -> Vec<SearchResult> {
+    json.get("data")
+        .and_then(|data| data.get("webPages"))
+        .and_then(|web| web.get("value"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            super::hit(
+                rest::text(item, "name"),
+                rest::text(item, "url"),
+                rest::text(item, "summary"),
+            )
+        })
+        .take(MAX_RESULTS as usize)
+        .collect()
 }
 
 #[cfg(test)]
@@ -105,23 +91,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_item_maps_name_url_summary() {
-        let raw = serde_json::json!({
-            "name": "Reqwest docs",
-            "url": "https://docs.rs/reqwest",
-            "summary": "An ergonomic HTTP client",
-            "siteName": "docs.rs",
-            "datePublished": "2026-01-01"
-        });
-        let r = parse_item(&raw).unwrap();
-        assert_eq!(r.title, "Reqwest docs");
-        assert_eq!(r.url, "https://docs.rs/reqwest");
-        assert_eq!(r.snippet, "An ergonomic HTTP client");
+    fn the_request_is_a_bearer_post_asking_for_summaries() {
+        let call = request("https://bocha.invalid/v1/web-search", "b-1", "q")
+            .expect("a valid key builds a request");
+        assert_eq!(call.method, Method::POST);
+        assert_eq!(
+            call.headers.get(http::header::AUTHORIZATION).unwrap(),
+            "Bearer b-1"
+        );
+        assert_eq!(call.body["summary"], true);
+        assert_eq!(call.body["count"], MAX_RESULTS);
     }
 
     #[test]
-    fn parse_item_rejects_missing_url_or_title() {
-        assert!(parse_item(&serde_json::json!({ "name": "x" })).is_none());
-        assert!(parse_item(&serde_json::json!({ "url": "https://e.com" })).is_none());
+    fn an_unencodable_key_fails_to_build_the_request() {
+        assert!(request("https://bocha.invalid/", "b\n1", "q").is_err());
+    }
+
+    #[test]
+    fn parse_maps_name_url_summary() {
+        let json = serde_json::json!({
+            "data": {
+                "webPages": {
+                    "value": [{
+                        "name": "Reqwest docs",
+                        "url": "https://docs.rs/reqwest",
+                        "summary": "An ergonomic HTTP client",
+                        "siteName": "docs.rs",
+                        "datePublished": "2026-01-01"
+                    }]
+                }
+            }
+        });
+        let hits = parse(&json);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Reqwest docs");
+        assert_eq!(hits[0].url, "https://docs.rs/reqwest");
+        assert_eq!(hits[0].snippet, "An ergonomic HTTP client");
+    }
+
+    #[test]
+    fn parse_rejects_missing_url_or_title() {
+        let json = serde_json::json!({
+            "data": { "webPages": { "value": [
+                { "name": "x" },
+                { "url": "https://e.com" }
+            ] } }
+        });
+        assert!(parse(&json).is_empty());
     }
 }

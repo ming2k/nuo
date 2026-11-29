@@ -157,3 +157,45 @@ fn test_inv_ws_01_lockfile_has_no_unpinned_external_path_overrides() {
          ([INV-WS-01]): {unpinned:?}"
     );
 }
+
+/// `[INV-SEC-15]`, `[INV-SEC-29]`, `[INV-SEC-30]` and friends (RFC-0007, ADR-0274):
+/// a policy that is declared but not wired is a defect, and the only way to see
+/// it is to count.
+///
+/// This gate is deliberately stricter than "at least one": a count that moves in
+/// either direction fails. A deleted call site is a regression, and a new
+/// duplicate implementation is a drift — both are invisible in a diff, because
+/// the code that remains is present, idiomatic, and green.
+#[test]
+fn test_inv_security_topology_census() {
+    let root = nuo_test_support::dev::find_workspace_root();
+    if let Err(e) = nuo_test_support::dev::security_topology::check_census(&root) {
+        panic!("Security topology census violation:\n{e}");
+    }
+}
+
+/// RFC-0007 §13.2: the rules the census cannot express as numbers.
+///
+/// The census above counts shapes; these gates state which shape is allowed.
+/// Both are needed: a count that reaches two can be satisfied by deleting the
+/// good call site, while a rule names the property that must survive.
+#[test]
+fn test_rfc0007_section13_gates() {
+    let root = nuo_test_support::dev::find_workspace_root();
+    if let Err(e) = nuo_test_support::dev::security_gates::check_gates(&root) {
+        panic!("RFC-0007 §13 gate violation:\n{e}");
+    }
+}
+
+/// Rewrites `crates/nuo-test-support/src/dev/security-census.txt` from the tree.
+///
+/// Ignored by default because it mutates the repository: run it deliberately, in
+/// the same commit as the change that moves a number, so the diff of the census
+/// file is a review of the security surface.
+#[test]
+#[ignore = "writes security-census.txt; run deliberately when a count legitimately moves"]
+fn bless_security_census() {
+    let root = nuo_test_support::dev::find_workspace_root();
+    let path = nuo_test_support::dev::security_topology::bless_census(&root).expect("bless census");
+    eprintln!("blessed {}", path.display());
+}

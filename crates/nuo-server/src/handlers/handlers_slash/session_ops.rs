@@ -357,6 +357,18 @@ pub(crate) async fn restore_session_runtime(
         .unwrap_or_else(|| "developer".to_string());
     agent.set_permission_scope(permission_role, session.workspace_root());
 
+    // Restore the thread's frozen project context (ADR-0273). A resume is exactly
+    // the moment the live workspace has most likely moved on, and it is the one
+    // moment a thread must *not* adopt what it finds: the prompt has to be the one
+    // its own transcript describes.
+    let installed = crate::product::project::install_context_baseline(agent, session).await;
+    if let Some(notice) = installed.notice {
+        let _ = resp_tx.send(round_response(
+            &session.id().await,
+            RoundEvent::Notice(notice),
+        ));
+    }
+
     let todos = session.todos().await;
     agent.set_todos(todos.clone());
     let _ = resp_tx.send(round_response(

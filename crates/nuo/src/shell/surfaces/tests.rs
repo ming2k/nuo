@@ -50,6 +50,12 @@ fn retention_policies_follow_scope() {
         DialogKind::Palette.retention_policy(),
         RetentionPolicy::Ephemeral
     );
+    // Help is a always-fresh reference card: it re-opens on `Now` every time,
+    // never remembering an expanded `All` view or a stale scroll offset.
+    assert_eq!(
+        DialogKind::Help.retention_policy(),
+        RetentionPolicy::Ephemeral
+    );
     assert_eq!(
         DialogKind::Models.retention_policy(),
         RetentionPolicy::Retained
@@ -109,6 +115,21 @@ fn ephemeral_switcher_resets_on_pop() {
     // Ephemeral: the entity is dropped on pop; a fresh one is default.
     assert_eq!(router.dlg::<PaletteDialog>().selected, 0);
     assert!(router.dlg::<PaletteDialog>().query.is_empty());
+}
+
+/// Progressively disclosed Help must never reopen on the expanded view a user
+/// left behind: `F1` is the always-reachable safety net, so it opens on the
+/// contextual card every single time.
+#[test]
+fn help_reopens_on_the_contextual_now_card() {
+    let mut router = SurfaceRouter::new();
+    router.present_dialog(DialogKind::Help);
+    router.dlg_mut::<HelpDialog>().show_all = true;
+    router.dlg_mut::<HelpDialog>().scroll = 6;
+    router.pop_overlay();
+    router.present_dialog(DialogKind::Help);
+    assert!(!router.dlg::<HelpDialog>().show_all);
+    assert_eq!(router.dlg::<HelpDialog>().scroll, 0);
 }
 
 #[test]

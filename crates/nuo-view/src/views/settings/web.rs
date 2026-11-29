@@ -53,8 +53,8 @@ fn build_provider_dropdown(
                 WebProviderAxis::Reader => ws.map(|view| view.reader_credential),
             };
             let missing = readiness == Some(WebCredentialStatus::RequiredMissing)
-                || (capability.id == "searxng"
-                    && ws.and_then(|view| view.searxng_url.as_deref()).is_none());
+                || (capability.endpoint == nuo_protocol::WebEndpointRequirement::UserSupplied
+                    && !endpoint_configured(ws));
             item.with_indicator(if missing {
                 DropdownIndicator::Warning
             } else {
@@ -86,6 +86,16 @@ fn build_provider_dropdown(
 
 pub fn search_item_count(ws: Option<&WebSearchConfigView>) -> usize {
     2 + usize::from(setup_capability(ws, WebProviderAxis::Search).is_some())
+}
+
+/// Whether the single user-supplied endpoint slot holds a usable value.
+///
+/// A whitespace-only value is "not configured", exactly as the server's
+/// `WebConfig::search_endpoint` decides it — the panel and the runtime must not
+/// disagree about whether a provider is ready.
+fn endpoint_configured(ws: Option<&WebSearchConfigView>) -> bool {
+    ws.and_then(|view| view.searxng_url.as_deref())
+        .is_some_and(|value| !value.trim().is_empty())
 }
 
 pub fn reader_item_count(ws: Option<&WebSearchConfigView>) -> usize {
@@ -162,7 +172,10 @@ fn draw_web_detail(
         .unwrap_or("Disabled");
     let ready = provider_id != "disabled"
         && credential != WebCredentialStatus::RequiredMissing
-        && !(provider_id == "searxng" && ws.searxng_url.is_none());
+        && !(capability.is_some_and(|capability| {
+            capability.endpoint == nuo_protocol::WebEndpointRequirement::UserSupplied
+                && !endpoint_configured(Some(ws))
+        }));
 
     let mut lines = vec![Line::from(vec![
         Span::styled(
@@ -226,7 +239,7 @@ fn draw_web_detail(
                 focused,
                 "Endpoint",
                 ws.searxng_url.as_deref().unwrap_or("Not configured"),
-                if ws.searxng_url.is_some() {
+                if endpoint_configured(Some(ws)) {
                     "Ready"
                 } else {
                     "Required"

@@ -4,7 +4,7 @@ use super::*;
 fn domain_content_is_quarantined_then_invalidated_by_change() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
     assert_eq!(store.snapshot(root).skills, WorkspaceTrustState::Absent);
 
     std::fs::create_dir_all(root.join(".nuo/skills/demo")).unwrap();
@@ -29,7 +29,7 @@ fn grant_then_refuse_leaves_each_domain_with_its_own_decision() {
     // Deny path: deny exactly what was named, touching nothing else.
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
 
     std::fs::write(root.join("AGENTS.md"), "agents").unwrap();
     std::fs::create_dir_all(root.join(".nuo/skills/demo")).unwrap();
@@ -89,10 +89,10 @@ fn every_project_rule_file_is_attested_by_the_instructions_domain() {
     // with no attestation at all. That is the prompt-injection-by-clone
     // hazard the trust gate exists to prevent, so the digest must cover
     // every file the loader reads.
-    for rule_file in nuo_host::PROJECT_RULE_FILES {
+    for rule_file in nuo_protocol::PROJECT_RULE_FILES {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+        let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
 
         std::fs::write(root.join("AGENTS.md"), "agents").unwrap();
         std::fs::write(root.join(rule_file), "rules v1").unwrap();
@@ -120,20 +120,21 @@ fn the_attested_rule_list_is_the_loaded_rule_list() {
     // One constant, two consumers. The digest covers every rule file the
     // loader reads *and* the scoped instruction directory; a new path is
     // added once and both consumers pick it up.
-    for rule_file in nuo_host::PROJECT_RULE_FILES {
+    let attested = nuo_protocol::domain_paths(nuo_protocol::TrustDomain::Instructions);
+    for rule_file in nuo_protocol::PROJECT_RULE_FILES {
         assert!(
-            INSTRUCTION_PATHS.contains(rule_file),
+            attested.contains(rule_file),
             "{rule_file} is loaded but not attested"
         );
     }
-    assert!(INSTRUCTION_PATHS.contains(&nuo_host::PROJECT_INSTRUCTIONS_DIR));
+    assert!(attested.contains(&nuo_protocol::PROJECT_INSTRUCTIONS_DIR));
 }
 
 #[test]
 fn scoped_project_instructions_are_attested() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
     std::fs::create_dir_all(root.join(".nuo/instructions")).unwrap();
     std::fs::write(root.join(".nuo/instructions/reviewer.md"), "review v1").unwrap();
     assert!(
@@ -162,7 +163,7 @@ fn executable_mode_change_revokes_trust() {
     permissions.set_mode(0o600);
     std::fs::set_permissions(&hook, permissions).unwrap();
 
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
     assert!(store.trust_domain(root, TrustDomain::Hooks).unwrap());
     let mut permissions = std::fs::metadata(&hook).unwrap().permissions();
     permissions.set_mode(0o700);
@@ -180,7 +181,7 @@ fn symlinked_domain_content_cannot_be_trusted() {
     std::fs::create_dir_all(root.join(".nuo/skills/demo")).unwrap();
     std::os::unix::fs::symlink(&outside, root.join(".nuo/skills/demo/SKILL.md")).unwrap();
 
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
     let error = store.trust_domain(root, TrustDomain::Skills).unwrap_err();
     assert!(error.contains("symlink"));
     assert_eq!(
@@ -193,7 +194,7 @@ fn symlinked_domain_content_cannot_be_trusted() {
 fn domains_are_granted_persisted_and_revoked_independently() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let file = root.join("state/workspace_security.json");
+    let file = root.join("state/workspace_security.db");
     let store = WorkspaceSecurityStore::load_from(file.clone());
 
     std::fs::create_dir_all(root.join(".nuo/skills/demo")).unwrap();
@@ -246,7 +247,7 @@ fn config_projections_do_not_cross_invalidate_domains() {
         "[mcp.demo]\ncommand = [\"demo\"]\n\n[[hooks]]\nevent = \"SessionStart\"\ncommand = \"echo one\"\n",
     )
     .unwrap();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
     store
         .trust_domains(root, &[TrustDomain::Mcp, TrustDomain::Hooks])
         .unwrap();
@@ -268,7 +269,7 @@ fn ex_workspace_domain_projection_tracks_workspace_table() {
     std::fs::create_dir_all(root.join(".nuo")).unwrap();
     let config = root.join(".nuo/config.toml");
     std::fs::write(&config, "[workspace]\nadditional_roots = [\"../optics\"]\n").unwrap();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
     let snap = store.snapshot(root);
     assert_eq!(snap.ex_workspace, WorkspaceTrustState::Quarantined);
 
@@ -289,7 +290,7 @@ fn ex_workspace_domain_projection_tracks_workspace_table() {
 fn denied_domain_lifecycle_and_invalidation() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
+    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.db"));
 
     std::fs::create_dir_all(root.join(".nuo/skills/demo")).unwrap();
     let skill_file = root.join(".nuo/skills/demo/SKILL.md");
@@ -318,62 +319,4 @@ fn denied_domain_lifecycle_and_invalidation() {
     // 4. User trusts it now -> becomes Trusted
     store.trust_domains(root, &[TrustDomain::Skills]).unwrap();
     assert_eq!(store.snapshot(root).skills, WorkspaceTrustState::Trusted);
-}
-
-#[test]
-fn legacy_roots_and_rules_normalized_automatically() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let store = WorkspaceSecurityStore::load_from(root.join("state/workspace_security.json"));
-
-    std::fs::write(root.join("AGENTS.md"), "test agents rules").unwrap();
-    std::fs::create_dir_all(root.join(".nuo")).unwrap();
-    std::fs::write(
-        root.join(".nuo/config.toml"),
-        "[workspace]\nadditional_roots = []\n",
-    )
-    .unwrap();
-
-    let root_key = canonical_string(&workspace_identity(root));
-
-    // Manually inject legacy state with "rules" and "roots"
-    let mut digests = BTreeMap::new();
-    let instructions_digest = domain_digest(root, TrustDomain::Instructions)
-        .unwrap()
-        .unwrap();
-    let ex_workspace_digest = domain_digest(root, TrustDomain::ExWorkspace)
-        .unwrap()
-        .unwrap();
-    digests.insert("rules".to_string(), instructions_digest);
-    digests.insert("roots".to_string(), ex_workspace_digest);
-
-    let mut workspaces = BTreeMap::new();
-    workspaces.insert(
-        root_key,
-        WorkspaceRecord {
-            domain_digests: digests,
-            denied_digests: BTreeMap::new(),
-            expires_at_s: BTreeMap::new(),
-        },
-    );
-
-    let legacy_state = PersistedWorkspaceSecurity {
-        version: CURRENT_VERSION,
-        workspaces,
-    };
-
-    store.persist(&legacy_state).unwrap();
-
-    // When reading snapshot, it should automatically normalize and recognize them as Trusted!
-    let snap = store.snapshot(root);
-    assert_eq!(snap.instructions, WorkspaceTrustState::Trusted);
-    assert_eq!(snap.ex_workspace, WorkspaceTrustState::Trusted);
-
-    // Verify that the persisted DB state now has the normalized keys "instructions" and "ex-workspace"
-    let reloaded = store.read_state().unwrap();
-    let record = reloaded.workspaces.values().next().unwrap();
-    assert!(record.domain_digests.contains_key("instructions"));
-    assert!(record.domain_digests.contains_key("ex-workspace"));
-    assert!(!record.domain_digests.contains_key("rules"));
-    assert!(!record.domain_digests.contains_key("roots"));
 }

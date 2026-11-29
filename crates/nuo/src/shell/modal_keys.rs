@@ -75,6 +75,13 @@ pub struct ModalKeys {
 
 use crate::shell::surfaces::{DialogKind, OverlaySurface, SceneKind, SheetKind};
 
+/// Whether the keyboard foreground pages its own body on the scroll keys.
+///
+/// A dialog or one of the body-owning sheets scrolls itself; with no overlay,
+/// the answer is the *scene's* own capability — a scene that is not the chat
+/// pane owns its whole viewport and therefore its own scroll, rather than the
+/// transcript it does not paint. Spelling the set out here is how a fifth scene
+/// could be added and still push its scroll keys at a transcript nobody sees.
 fn has_body_scroll(overlay: Option<OverlaySurface>, scene: SceneKind) -> bool {
     if let Some(overlay) = overlay {
         matches!(
@@ -85,10 +92,7 @@ fn has_body_scroll(overlay: Option<OverlaySurface>, scene: SceneKind) -> bool {
                 )
         )
     } else {
-        matches!(
-            scene,
-            SceneKind::Dashboard | SceneKind::Settings | SceneKind::CommandLog | SceneKind::Diff
-        )
+        !scene.is_chat_pane()
     }
 }
 
@@ -205,6 +209,15 @@ pub(crate) fn resolve_modal_key(
                     return Some(InputAction::CloseModal);
                 }
                 match key.code {
+                    // The two views are a horizontal pair, and the arrow says
+                    // which way the card moves. `Tab` stays inert here: it is
+                    // the composer's steer/follow-up verb, and the card prints it.
+                    KeyCode::Right => {
+                        return Some(InputAction::HelpSetAll { show_all: true });
+                    }
+                    KeyCode::Left => {
+                        return Some(InputAction::HelpSetAll { show_all: false });
+                    }
                     KeyCode::Up | KeyCode::Char('k') => return Some(InputAction::ScrollUp),
                     KeyCode::Down | KeyCode::Char('j') => return Some(InputAction::ScrollDown),
                     KeyCode::PageUp => return Some(InputAction::ScrollPageUp),

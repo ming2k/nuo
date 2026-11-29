@@ -55,7 +55,6 @@ impl Hook for CommandHook {
         &self,
         ctx: &HookContext,
     ) -> Option<nuo_tool::ToolPermissionSubmission> {
-        let first_word = self.command.split_whitespace().next().unwrap_or("sh");
         Some(nuo_tool::ToolPermissionSubmission {
             hazard_level: nuo_tool::HazardLevel::CommandExecution,
             label: format!("Execute lifecycle hook: `{}`", self.command),
@@ -64,12 +63,6 @@ impl Hook for CommandHook {
             payload: nuo_tool::ToolPermissionPayload::Command {
                 command: self.command.clone(),
                 cwd: ctx.cwd.as_ref().map(|path| path.display().to_string()),
-                kill_spec: nuo_tool::ProcessKillSpec {
-                    command: first_word.to_string(),
-                    process_group_killable: true,
-                    pkill_target: format!("pkill -f '{first_word}'"),
-                    cwd: ctx.cwd.as_ref().map(|path| path.display().to_string()),
-                },
             },
         })
     }

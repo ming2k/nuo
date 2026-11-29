@@ -58,7 +58,7 @@ pub use diff_viewer::{
     DiffFileEntry, DiffLineKind, DiffSceneProps, DiffSceneRects, DiffViewerLine, DiffViewerState,
     build_diff_lines, draw_diff_scene,
 };
-pub use help::{HelpActionKind, draw_help_modal};
+pub(crate) use help::draw_help_modal;
 pub use history::draw_history_panel;
 pub use mcp::draw_mcp_modal;
 pub use notices::draw_notices_modal;

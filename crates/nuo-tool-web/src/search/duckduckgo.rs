@@ -14,6 +14,10 @@ use nuo_protocol::{DUCKDUCKGO_HTML_ENDPOINT, DUCKDUCKGO_LITE_ENDPOINT};
 
 pub(crate) struct DdgProvider;
 
+/// Hits to keep from one endpoint. DuckDuckGo's HTML pages render ~10 per
+/// page; the tool's token budget trims the list afterwards.
+const MAX_RESULTS: usize = 10;
+
 /// One backend attempt. `Ok` means the HTTP layer succeeded (2xx); an empty
 /// `results` vec with a 2xx status is the tell-tale signature of a
 /// rate-limited / blocked DuckDuckGo CAPTCHA page.
@@ -99,7 +103,7 @@ fn body_snippet(html: &str) -> String {
 fn parse_ddg_results(html: &str) -> Vec<SearchResult> {
     let mut results = Vec::new();
     for piece in html.split("result__a") {
-        if results.len() >= 10 {
+        if results.len() >= MAX_RESULTS {
             break;
         }
         let Some(href_start) = piece.find("href=\"") else {
@@ -133,7 +137,7 @@ fn parse_ddg_results(html: &str) -> Vec<SearchResult> {
 fn parse_ddg_lite_results(html: &str) -> Vec<SearchResult> {
     let mut results = Vec::new();
     for piece in html.split("result-link") {
-        if results.len() >= 10 {
+        if results.len() >= MAX_RESULTS {
             break;
         }
         let Some(href_start) = piece.find("href=\"") else {
@@ -261,7 +265,8 @@ fn compose_ddg_failure(
     );
     let _ = writeln!(
         msg,
-        "Fix it in ~/.config/nuo/config.toml under [websearch]:"
+        "Fix it in the `[web]` table of the config file \
+         (~/.config/nuo/agent.toml):"
     );
     let _ = writeln!(
         msg,
@@ -273,11 +278,12 @@ fn compose_ddg_failure(
     );
     let _ = writeln!(
         msg,
-        "  - hosted API: provider = \"tavily\", tavily_api_key = \"tvly-...\""
+        "  - hosted API: provider = \"tavily\" (set the key in the web settings panel)"
     );
     let _ = writeln!(
         msg,
-        "  - or route around the block: proxy = \"socks5h://127.0.0.1:1080\""
+        "  - or route around the block at the network layer: the web tools honour no \
+         proxy setting of their own"
     );
     let _ = writeln!(msg, "\nDiagnostics:");
     for (label, attempt) in [("lite", lite), ("html", html)] {

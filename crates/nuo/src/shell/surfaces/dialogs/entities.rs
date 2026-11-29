@@ -177,8 +177,7 @@ dialog_entity!(ContextPlanDialog, ContextPlan, {
     body_open: bool = false,
     /// The visual row of each block in the most recent paint.
     ///
-    /// Written by the renderer, read by click hit-testing — the same
-    /// render-publishes / input-resolves split `HelpDialog::actions` uses. Without
+    /// Written by the renderer, read by click hit-testing. Without
     /// it a click would have to rebuild the body and guess an order the paint may
     /// not have used (the expanded body shifts every row below it).
     block_rows: Vec<usize> = Vec::new(),
@@ -269,8 +268,9 @@ impl PortShareDialog {
 }
 
 dialog_entity!(HelpDialog, Help, {
-    /// Cached actions for each row in the rendered help dialog.
-    actions: Vec<Option<crate::shell::overlays::help::HelpActionKind>> = Vec::new(),
+    /// Whether the full (`All shortcuts`) two-column reference is shown instead
+    /// of the contextual (`Now`) quick-reference card.
+    show_all: bool = false,
 });
 
 dialog_entity!(NoticesDialog, Notices, {

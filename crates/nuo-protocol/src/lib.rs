@@ -71,9 +71,11 @@ pub mod context;
 pub mod instructions;
 pub mod language;
 pub use context::{
-    Budget, ContextMeasurement, ContextNotice, ContextPlan, ContextPlanView, Elision, NoticeKind,
-    Overflow, PlannedBlock, PlannedBlockRecord, PlannedBlockView, Position, PrefixDrift, Rank,
-    Resume, Stability, Topic,
+    BaselineDrift, BaselineOrigin, Budget, ContextMeasurement, ContextNotice, ContextPlan,
+    ContextPlanView, DriftBasis, Elision, FROZEN_INPUT_KEYS, InputDigestRecord, NoticeKind,
+    Overflow, PlannedBlock, PlannedBlockRecord, PlannedBlockView, Position, PrefixDrift,
+    RULE_BEARING_KEYS, Rank, Resume, Stability, ThreadContextBaseline, Topic,
+    WorkspaceContextSnapshot, content_digest,
 };
 pub use language::{MAX_LANGUAGE_TAG_LEN, ResponseLanguage};
 pub mod observation;
@@ -188,11 +190,13 @@ pub mod security;
 pub mod shared_roots;
 pub use execution::{
     DirEntry, ExecutionEnvironment, FsError, FsMetadata, FsProvider, ProcessOutput, ProcessRunner,
-    ShellIsolation, ToolMiddleware,
+    ShellIsolation,
 };
 pub use security::{
-    AssetLocator, AssetSpec, AttestationStatus, TrustDomain, WorkspaceSecuritySnapshot,
-    WorkspaceTrustState,
+    ASSET_SOURCES, AssetSource, AssetSpec, EXCLUDED_SOURCES, ExcludedSource, PROJECT_CONFIG_FILE,
+    PROJECT_INSTRUCTIONS_DIR, PROJECT_RULE_FILES, Projection, TrustDomain, UserAsset,
+    UserAssetAxis, WorkspaceSecuritySnapshot, WorkspaceTrustState, config_projection_key,
+    domain_paths,
 };
 
 pub mod workspace;
@@ -278,11 +282,13 @@ pub use tool_registry::{
     ToolSet, WorkspaceRoot, WorkspaceRoots, collect_toolset,
 };
 pub use web_config::{
-    BOCHA_SEARCH_ENDPOINT, DUCKDUCKGO_HTML_ENDPOINT, DUCKDUCKGO_LITE_ENDPOINT, EXA_SEARCH_ENDPOINT,
-    JINA_READER_ENDPOINT, PARALLEL_SEARCH_ENDPOINT, SharedWebConfig, TAVILY_SEARCH_ENDPOINT,
-    WebConfig, WebCredentialRequirement, WebCredentialStatus, WebEndpointRequirement,
-    WebProviderAxis, WebProviderCapability, WebReaderProvider, WebRuntimeConfig, WebSearchConfig,
-    WebSearchProvider, web_provider_capabilities,
+    BOCHA_SEARCH_ENDPOINT, BRAVE_SEARCH_ENDPOINT, DEEPSEEK_FETCH_ENDPOINT,
+    DEEPSEEK_SEARCH_ENDPOINT, DUCKDUCKGO_HTML_ENDPOINT, DUCKDUCKGO_LITE_ENDPOINT,
+    EXA_SEARCH_ENDPOINT, FIRECRAWL_SCRAPE_ENDPOINT, JINA_READER_ENDPOINT, PARALLEL_SEARCH_ENDPOINT,
+    SERPER_SEARCH_ENDPOINT, SharedWebConfig, TAVILY_SEARCH_ENDPOINT, WebConfig,
+    WebCredentialRequirement, WebCredentialStatus, WebEndpointRequirement, WebProviderAxis,
+    WebProviderCapability, WebReaderProvider, WebRuntimeConfig, WebSearchConfig, WebSearchProvider,
+    web_provider_capabilities,
 };
 
 pub mod surface;
@@ -378,7 +384,23 @@ pub use policy_schema::{
 /// `ServerPhase::Initializing` gains optional `detail: Option<StorageInitDetail>`
 /// (`BackingUp`, `Migrating`, `Verifying`) and `started_at_ms: Option<u64>`.
 /// Clean break.
-pub const PROTOCOL_VERSION: u32 = 37;
+///
+/// 38: The context epoch is a wire fact (ADR-0273, ADR-0275).
+/// `RoundEvent::Notice` carries `NoticeKind::ContextBaseline`, a new variant of
+/// an enum that already crosses this wire; the census now covers `NoticeKind`,
+/// `NoticeSeverity`, `NoticeSource`, and `AgentNotice` so a future variant cannot
+/// slip past the number again. `drift_basis`, `baseline_drift`, and `epoch` reach
+/// `ContextPlanView`, a variant payload of `AgentResponse`, with the same
+/// consequence. A v37 peer decodes neither the new variant nor the new fields and
+/// would report a frozen thread as mismatched, so the floor moves with the
+/// ceiling.
+/// 39: Per-thread model tunings and clean route-default separation (ADR-0277).
+/// `AgentRequest::EditModelReasoning` is retired in favor of
+/// `AgentRequest::EditConnectionModel`. `AgentResponse::ProviderSwitched`,
+/// `ThreadSnapshot`, and `StateDelta` now carry the thread's authoritative
+/// effective `effort` and `thinking` so clients never derive active effort from
+/// the global `ProviderPickerSnapshot`. Clean break.
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Initial options and postures when creating a thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1018,6 +1040,8 @@ mod readiness_protocol_tests {
             messages: vec![nuo_tool::Message::new(Role::User, "hello")],
             provider: "p".into(),
             model: "m".into(),
+            effort: Some("low".into()),
+            thinking: Some(true),
             todos: Vec::new(),
             context_tokens: None,
             harness_state: None,

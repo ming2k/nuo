@@ -213,6 +213,15 @@ pub struct ContentModalSpec {
     max_viewport_percent: u16,
     max_height_rows: Option<u16>,
     max_width_cols: Option<u16>,
+    /// Floor the `width_percent` may not shrink below, in columns.
+    ///
+    /// A percentage-only width collapses on a narrow terminal — 58% of the
+    /// 44-column minimum is 25 columns — while the content it must hold (a key
+    /// column plus its label) does not shrink with it. The floor is expressed in
+    /// columns because that is the unit the content is measured in, and it is
+    /// clamped by the terminal so a minimum-size viewport still gets a full-width
+    /// modal rather than a wider-than-screen one.
+    min_width_cols: Option<u16>,
 }
 
 impl ContentModalSpec {
@@ -227,6 +236,7 @@ impl ContentModalSpec {
             max_viewport_percent,
             max_height_rows: None,
             max_width_cols: None,
+            min_width_cols: None,
         }
     }
 
@@ -260,6 +270,36 @@ impl ContentModalSpec {
     pub const CUSTOM_PROVIDER: Self = Self::new(72, 8, 80);
     pub const PERMISSIONS: Self = Self::new(72, 7, 80);
     pub const SKILLS: Self = Self::new(72, 7, 80);
+    /// Contextual Help card (`Now` view): compact width capped so a short
+    /// context-aware cheat sheet never sprawls across a wide viewport. The
+    /// 40-column floor keeps the key column and its label legible at
+    /// `MIN_TERMINAL_COLS`, where 58% would be 25 columns.
+    pub const HELP: Self = Self {
+        spec: ModalSpec {
+            width_percent: 58,
+            header: true,
+            footer: true,
+        },
+        min_rows: 7,
+        max_viewport_percent: 90,
+        max_height_rows: None,
+        max_width_cols: Some(56),
+        min_width_cols: Some(40),
+    };
+    /// Expanded Help reference (`All` view): wide enough for two balanced
+    /// columns on wide terminals, stacking cleanly into one on narrow screens.
+    pub const HELP_ALL: Self = Self {
+        spec: ModalSpec {
+            width_percent: 80,
+            header: true,
+            footer: true,
+        },
+        min_rows: 9,
+        max_viewport_percent: 94,
+        max_height_rows: None,
+        max_width_cols: Some(92),
+        min_width_cols: Some(40),
+    };
 
     pub const fn modal_spec(self) -> ModalSpec {
         self.spec
@@ -286,15 +326,35 @@ pub fn modal_area(frame: &Frame, geometry: FixedModalSpec) -> Rect {
 }
 
 pub fn content_modal_probe(frame: &Frame, geometry: ContentModalSpec) -> Rect {
-    let area = frame.area();
+    content_modal_probe_in(frame.area(), geometry)
+}
+
+/// Probe against an explicit viewport, so the area and probe paths share one
+/// width derivation instead of each re-implementing the clamp ladder.
+fn content_modal_probe_in(area: Rect, geometry: ContentModalSpec) -> Rect {
     let mut rect = centered_rect(geometry.spec.width_percent, 100, area);
+    rect = clamp_modal_width(rect, area, geometry);
+    even_width(rect)
+}
+
+/// Apply the `max_width_cols` ceiling and the `min_width_cols` floor, in that
+/// order: a floor that exceeded the ceiling would otherwise widen a modal past
+/// the cap that exists to keep it readable.
+fn clamp_modal_width(mut rect: Rect, area: Rect, geometry: ContentModalSpec) -> Rect {
+    if let Some(min_cols) = geometry.min_width_cols
+        && rect.width < min_cols
+    {
+        let width = min_cols.min(area.width);
+        let left = area.x + (area.width.saturating_sub(width)) / 2;
+        rect = Rect::new(left, rect.y, width, rect.height);
+    }
     if let Some(max_cols) = geometry.max_width_cols
         && rect.width > max_cols
     {
         let left = rect.x + (rect.width - max_cols) / 2;
         rect = Rect::new(left, rect.y, max_cols, rect.height);
     }
-    even_width(rect)
+    rect
 }
 
 pub fn content_modal_area_in(area: Rect, geometry: ContentModalSpec, desired_rows: u16) -> Rect {
@@ -303,14 +363,8 @@ pub fn content_modal_area_in(area: Rect, geometry: ContentModalSpec, desired_row
         max_h = max_h.min(limit);
     }
     let height = desired_rows.clamp(geometry.min_rows, max_h.max(geometry.min_rows));
-    let mut rect = centered_rect_h(geometry.spec.width_percent, height, area);
-    if let Some(max_cols) = geometry.max_width_cols
-        && rect.width > max_cols
-    {
-        let left = rect.x + (rect.width - max_cols) / 2;
-        rect = Rect::new(left, rect.y, max_cols, rect.height);
-    }
-    even_width(rect)
+    let rect = centered_rect_h(geometry.spec.width_percent, height, area);
+    even_width(clamp_modal_width(rect, area, geometry))
 }
 
 pub fn content_modal_area(frame: &Frame, geometry: ContentModalSpec, desired_rows: u16) -> Rect {

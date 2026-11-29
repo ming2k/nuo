@@ -407,6 +407,13 @@ impl DbReader {
     }
 
     /// Load all persisted `allow` and `revoked` permission rules for `(role_id, workspace)`.
+    pub fn load_workspace_trust_grants(
+        &self,
+        workspace_key: &str,
+    ) -> Result<Vec<crate::db::workspace_trust::StoredTrustGrant>> {
+        crate::db::workspace_trust::load_grants(self.conn(), workspace_key)
+    }
+
     pub fn load_permission_rules(
         &self,
         target: &crate::db::permissions::PermissionScopeTarget,

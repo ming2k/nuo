@@ -447,6 +447,83 @@ impl ThreadSession {
         self.state.lock().await.data.role_manifest.clone()
     }
 
+    /// The project context this thread's prompt is frozen against (ADR-0273).
+    pub async fn context_baseline(&self) -> Option<nuo_protocol::ThreadContextBaseline> {
+        self.state.lock().await.data.context_baseline.clone()
+    }
+
+    /// Record the thread's birth baseline, unless one already exists.
+    ///
+    /// Returns whether the write happened. Idempotent by contract: the caller is
+    /// the request path draining a kernel-captured baseline, and a second turn
+    /// must never replace the epoch the first one produced.
+    pub async fn ensure_context_baseline(
+        &self,
+        baseline: nuo_protocol::ThreadContextBaseline,
+    ) -> Result<bool, String> {
+        let mut wrote = false;
+        self.mutate_metadata_and_persist(|data| {
+            if data.context_baseline.is_some() {
+                return false;
+            }
+            data.context_baseline = Some(baseline);
+            wrote = true;
+            true
+        })
+        .await?;
+        Ok(wrote)
+    }
+
+    /// Complete an epoch with the prompt identity its first request produced.
+    ///
+    /// Only writes when the stored epoch is the same one and is still unmeasured,
+    /// so a completed epoch is never overwritten by a stale pending record and a
+    /// newer epoch is never clobbered by an older one. Returns whether the write
+    /// happened; `false` is a normal outcome (another writer won, or the thread
+    /// moved on) and never an error.
+    pub async fn complete_context_baseline(
+        &self,
+        baseline: nuo_protocol::ThreadContextBaseline,
+    ) -> Result<bool, String> {
+        let mut wrote = false;
+        self.mutate_metadata_and_persist(|data| {
+            let Some(stored) = data.context_baseline.as_mut() else {
+                return false;
+            };
+            if stored.epoch != baseline.epoch || stored.is_measured() {
+                return false;
+            }
+            *stored = baseline;
+            wrote = true;
+            true
+        })
+        .await?;
+        Ok(wrote)
+    }
+
+    /// Replace the thread's baseline with a new epoch (`/context rebase`).
+    ///
+    /// A deliberate act, so it overwrites: the record keeps one baseline, and its
+    /// `epoch` counter is what preserves the history of adoption. Returning the
+    /// previous value is the caller's proof that something was adopted.
+    pub async fn set_context_baseline(
+        &self,
+        baseline: nuo_protocol::ThreadContextBaseline,
+    ) -> Result<Option<nuo_protocol::ThreadContextBaseline>, String> {
+        // Read the previous epoch without taking it: if the persist fails, the
+        // journal still holds the old baseline and the in-memory copy must agree
+        // with it. Taking it first meant a failed write left the session holding
+        // *no* baseline while the journal held one — the one state a reader cannot
+        // tell from "this thread predates the contract".
+        let previous = self.context_baseline().await;
+        self.mutate_metadata_and_persist(|data| {
+            data.context_baseline = Some(baseline);
+            true
+        })
+        .await?;
+        Ok(previous)
+    }
+
     pub async fn resume(&self, id: Option<&str>) -> Result<String, String> {
         let target = match id {
             Some(id) => id.to_string(),

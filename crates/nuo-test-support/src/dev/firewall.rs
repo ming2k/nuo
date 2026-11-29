@@ -59,7 +59,7 @@ const UI_FORBIDDEN: &[&str] = &[
     "nuo-server",        // headless runtime
     "nuo-harness",       // execution engine (retired name)
     "nuo-engine",        // execution engine
-    "nuo-guardrails",    // guardrails & policy
+    "nuo-security",      // guardrails & policy
     "nuo-provider",      // provider registry
     "mcp",               // MCP client (retired crate)
 ];

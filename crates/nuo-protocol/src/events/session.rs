@@ -16,6 +16,12 @@ pub struct ThreadSnapshot {
     pub messages: Vec<Message>,
     pub provider: String,
     pub model: String,
+    /// Authoritative effective reasoning effort for this thread (ADR-0277).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Authoritative effective thinking switch for this thread (ADR-0277).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<bool>,
     #[serde(default)]
     pub todos: Vec<nuo_tool::todos::TodoItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,6 +61,12 @@ pub struct StateDelta {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Authoritative effective reasoning effort for this thread (ADR-0277).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Authoritative effective thinking switch for this thread (ADR-0277).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<ContextTokenSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

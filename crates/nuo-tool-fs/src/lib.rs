@@ -285,10 +285,6 @@ impl Tool for WriteFileTool {
         vec![ToolScope::Workspace]
     }
 
-    fn path_bound(&self) -> bool {
-        true
-    }
-
     fn timeout(&self) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_secs(30))
     }
@@ -484,10 +480,6 @@ impl Tool for SearchTextTool {
 
     fn scopes(&self) -> Vec<ToolScope> {
         vec![ToolScope::ReadOnly, ToolScope::Workspace]
-    }
-
-    fn path_bound(&self) -> bool {
-        true
     }
 
     fn timeout(&self) -> Option<std::time::Duration> {

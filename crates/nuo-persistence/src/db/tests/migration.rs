@@ -9,7 +9,9 @@ fn fresh_db_migrates_to_baseline() {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(version, CURRENT_DB_VERSION);
-    assert_eq!(CURRENT_DB_VERSION, 9);
+    // Pinned to the shipped ceiling: this assertion is the tripwire that makes a
+    // schema bump a deliberate, reviewed edit rather than a side effect.
+    assert_eq!(CURRENT_DB_VERSION, 12);
 
     let (name, checksum): (String, String) = conn
         .query_row(
@@ -24,7 +26,8 @@ fn fresh_db_migrates_to_baseline() {
     let ledger_rows: i64 = conn
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(ledger_rows, 9);
+    // One ledger row per shipped migration, so it equals the ceiling.
+    assert_eq!(ledger_rows, i64::from(CURRENT_DB_VERSION));
 }
 
 #[test]

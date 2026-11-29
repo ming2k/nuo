@@ -60,12 +60,14 @@ use tokio::sync::Mutex;
 /// is not recoverable by any later reader.
 pub(crate) const CURRENT_SCHEMA_VERSION: u32 = 17;
 
-/// A session-scoped connection + model pin (C6). `connection`
-/// carries the **connection id** (provider + account + endpoint, per
-/// ADR-0066's dual-write selection); it overlays the global
-/// `config.default_connection` / `config.default_model` for this session
-/// only, so one session switching `/models` does not change what any other
-/// session — or the next fresh session — sees. `None` means "follow the
+/// A session-scoped connection + model + tuning pin (C6, ADR-0277).
+/// `connection` carries the **connection id** (provider + account + endpoint,
+/// per ADR-0066's dual-write selection); it overlays the global
+/// `config.default_connection` / `config.default_model` for this session only,
+/// so one session switching `/models` does not change what any other session —
+/// or the next fresh session — sees. `tunings` overlays the route's default
+/// `RouteSettings::tunings` for this thread only (empty = inherit route
+/// default). `None` on `ThreadData::provider_selection` means "follow the
 /// global default". The serde alias keeps pre-rename snapshots
 /// (`{"provider": ...}`) loading.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,6 +75,13 @@ pub struct ProviderSelection {
     #[serde(alias = "provider")]
     pub connection: String,
     pub model: Option<String>,
+    /// Thread-scoped tuning overrides (effort, thinking, and any open
+    /// provider knob per ADR-0126). Empty inherits the route default.
+    #[serde(
+        default,
+        skip_serializing_if = "nuo_protocol::TunableSettings::is_empty"
+    )]
+    pub tunings: nuo_protocol::TunableSettings,
 }
 
 /// What one projection produced, re-exported from the contract layer where it
@@ -144,6 +153,13 @@ pub struct ThreadData {
     /// Immutable role manifest snapshot captured at session creation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) role_manifest: Option<nuo_protocol::ThreadRoleManifest>,
+    /// The project context this thread's prompt is frozen against (ADR-0273).
+    ///
+    /// Written once at birth, replaced only by an explicit `/context rebase`, and
+    /// restored on every open: a suspended thread must assemble the rules it
+    /// started with, not whatever `AGENTS.md` says today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) context_baseline: Option<nuo_protocol::ThreadContextBaseline>,
     /// Schema version of this session. Migrations are no longer applied —
     /// Is a clean break and legacy snapshots load as empty.
     pub(crate) schema_version: u32,
@@ -230,6 +246,7 @@ impl ThreadData {
             workspace: self.workspace.clone(),
             role: self.role.clone(),
             role_manifest: self.role_manifest.clone(),
+            context_baseline: self.context_baseline.clone(),
             schema_version: self.schema_version,
             checksum: self.checksum,
             title: self.title.clone(),
@@ -357,6 +374,7 @@ impl Default for ThreadData {
             workspace: default_workspace(),
             role: None,
             role_manifest: None,
+            context_baseline: None,
             schema_version: CURRENT_SCHEMA_VERSION,
             checksum: None,
             title: None,
@@ -409,6 +427,14 @@ impl ThreadData {
             && self.transcript.derive_todos().is_none_or(|t| t.is_empty())
             && self.disabled_tools.is_empty()
             && self.round_counter == 0
+            // A frozen context baseline is never auxiliary: it is the record of
+            // what this thread's prompt was assembled from, and a thread that lost
+            // it would silently adopt whatever `AGENTS.md` says on the next open
+            // (ADR-0273). It is written beside the first turn's messages, so this
+            // clause only decides the degenerate case — an explicit `/context
+            // rebase` on a thread that has not spoken yet — and decides it in
+            // favour of durable truth.
+            && self.context_baseline.is_none()
     }
 }
 

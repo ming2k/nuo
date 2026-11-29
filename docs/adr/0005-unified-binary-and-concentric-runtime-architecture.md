@@ -51,7 +51,7 @@ We establish the unified binary, concentric runtime, and wire entity architectur
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                            nuo (CLI 入口)                                         │
-│                                 【单一顶级二进制 · 用户心智唯一入口】                             │
+│                                 【单一顶级二进制   用户心智唯一入口】                             │
 └───────────────┬───────────────────────────────────┬───────────────────────────────────┬───────────┘
                 │ (默认: 交互模式)                  │ (无头/脚本: -p / run)             │ (服务模式: serve)
                 ▼                                   │                                   │
@@ -83,7 +83,7 @@ We establish the unified binary, concentric runtime, and wire entity architectur
                                                   ▼
 ┌───────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                           nuo-harness                                             │
-│                                 【认知编排中枢 · 傩面法器与执行管束】                             │
+│                                 【认知编排中枢   傩面法器与执行管束】                             │
 │                                                                                                   │
 │   • 角色投影与身份装配 (Persona / Identity)          • 危险操作管控 (RiskProfile / Policy)        │
 │   • 人类在环确认断点 (Approval / AskUser)            • 上下文因果修剪压缩 (Causal Compaction)     │
@@ -103,7 +103,7 @@ We establish the unified binary, concentric runtime, and wire entity architectur
          ▼
 ┌──────────────────────────────────────────────────────────┐
 │              nuo-providers & nuo-model-codec             │
-│         (多厂商模型目录 · OpenAI/Anthropic/DeepSeek)     │
+│         (多厂商模型目录   OpenAI/Anthropic/DeepSeek)     │
 └──────────────────────────────────────────────────────────┘
 ```
 

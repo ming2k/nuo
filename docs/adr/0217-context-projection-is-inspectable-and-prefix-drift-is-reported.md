@@ -12,7 +12,7 @@ negative_knowledge: true
 
 # 0217. Context Projection Is Inspectable and Prefix Drift Is Reported
 
-- **Status**: Accepted
+- **Status**: Accepted; §2 amended by [ADR-0273](0273-a-thread-freezes-its-project-context-at-birth-and-restores-it-on-open.md)
 - **Date**: 2026-12-19
 - **Derives from**: [RFC-0004](../rfc/0004-context-sources-declaration-budget-and-ownership.md)
 
@@ -68,6 +68,12 @@ pub struct PlannedBlock {
 prompt" is the most common debug question, and an absent row cannot answer it.
 
 ### 2. Prefix drift is computed from the stored fingerprint
+
+> **Amended by [ADR-0273](0273-a-thread-freezes-its-project-context-at-birth-and-restores-it-on-open.md).**
+> The comparison point is now stated on the plan (`ContextPlan::drift_basis`) and
+> the witness is per thread, not per process. A `Head` movement against a thread
+> *baseline* is an upgraded build, not a defect; only `is_defect_against(&basis)`
+> may call it one.
 
 At each request the assembler compares the new `prefix_fingerprint` with the
 previous one recorded for the same thread:

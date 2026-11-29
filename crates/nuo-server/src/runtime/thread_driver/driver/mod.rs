@@ -74,9 +74,9 @@ pub(crate) struct SessionContext {
     pub(crate) token_ledger: Arc<nuo_protocol::TokenSourceLedger>,
     /// Application-registered slash command handlers (the extension point for
     /// commands that run Rust logic, e.g. a sibling binary's custom command).
-    /// The dispatcher consults this in its unknown-built-in arm
-    /// before falling back to the markdown-template path. Empty for `nuo`
-    /// today; populated by embeddings that need it.
+    /// The dispatcher consults this in its unknown-built-in arm, before the
+    /// unknown-command error. Empty for `nuo` today; populated by embeddings
+    /// that need it.
     pub(crate) extra_commands: Arc<crate::handlers::slash_handler::SlashCommandRegistry>,
     /// Shared hot-reloadable resolved `[web]` configuration. The web tools hold
     /// the same handle; `UpdateWebSearchConfig` replaces one versioned snapshot
@@ -84,6 +84,9 @@ pub(crate) struct SessionContext {
     pub(crate) websearch_shared: nuo_protocol::SharedWebConfig,
     /// Background job manager for asynchronous processes and sub-subagents.
     pub(crate) background_jobs: crate::runtime::background_jobs::BackgroundJobManager,
+    /// RAII cancellation guard for all session-scoped background tasks
+    /// (skills watcher, MCP config watcher, MCP periodic refresh) (ADR-0278).
+    pub(crate) _teardown_guard: tokio_util::sync::DropGuard,
 }
 
 impl ThreadDriver {
@@ -167,6 +170,9 @@ struct DriverCtx {
     titler: SessionTitler,
     bg_job_rx:
         tokio::sync::broadcast::Receiver<crate::runtime::background_jobs::BackgroundJobEvent>,
+    /// Keeps session-scoped background tasks alive while the driver runs and
+    /// cancels them deterministically on drop (ADR-0278 `[INV-WATCH-03]`).
+    _teardown_guard: tokio_util::sync::DropGuard,
 }
 
 impl DriverCtx {
@@ -199,6 +205,7 @@ impl DriverCtx {
             extra_commands,
             websearch_shared,
             background_jobs,
+            _teardown_guard,
         } = driver.ctx;
         let completion_engine = crate::runtime::input_completion::InputCompletionEngine::new(
             command_catalog,
@@ -247,6 +254,7 @@ impl DriverCtx {
             active_catalog_sync_task: None,
             titler: SessionTitler::new(),
             bg_job_rx,
+            _teardown_guard,
         }
     }
 
@@ -413,7 +421,21 @@ impl DriverCtx {
                 let provider = nuo_model_routing::default_provider_id(&config).to_string();
                 let model =
                     nuo_model_routing::resolved_model_name(&config, &provider).unwrap_or_default();
-                let _ = resp_tx.send(AgentResponse::ProviderSwitched { provider, model });
+                let selection = session.provider_selection().await;
+                let thread_tunings = selection.as_ref().map(|s| &s.tunings);
+                let (effort, thinking) = nuo_model_routing::resolve_effective_tunings(
+                    &config,
+                    &provider,
+                    Some(&model),
+                    thread_tunings,
+                );
+                let _ = resp_tx.send(AgentResponse::ProviderSwitched {
+                    thread_id: session.id().await,
+                    provider,
+                    model,
+                    effort,
+                    thinking,
+                });
             }
         }
         if self.open_picker_on_start {
@@ -813,7 +835,6 @@ impl DriverCtx {
             | AgentRequest::ClearModelRule { .. }
             | AgentRequest::SetModelCapabilities { .. }
             | AgentRequest::EditConnectionModel { .. }
-            | AgentRequest::EditModelReasoning { .. }
             | AgentRequest::DeleteConnection { .. }
             | AgentRequest::ToggleFavorite { .. }
             | AgentRequest::SetDefaultModel { .. } => {
@@ -1357,28 +1378,6 @@ impl DriverCtx {
                 )
                 .await;
             }
-            AgentRequest::EditModelReasoning {
-                model,
-                effort,
-                thinking,
-                overrides,
-            } => {
-                crate::handlers::handlers_provider::edit_model_reasoning(
-                    crate::handlers::handlers_provider::ProviderEnv {
-                        config,
-                        agent: &agent,
-                        provider_for_task: &provider_for_task,
-                        session: &session,
-                        resp_tx: &resp_tx,
-                        provider_usage,
-                    },
-                    model,
-                    effort,
-                    thinking,
-                    overrides,
-                )
-                .await;
-            }
             AgentRequest::DeleteConnection { name } => {
                 crate::handlers::handlers_provider::delete(
                     crate::handlers::handlers_provider::ProviderEnv {
@@ -1407,6 +1406,7 @@ impl DriverCtx {
                     config,
                     &agent,
                     &provider_for_task,
+                    &session,
                     &resp_tx,
                     provider_usage,
                     id,
@@ -1721,39 +1721,34 @@ impl DriverCtx {
                 &effective,
                 root,
             );
-            let rules = if snapshot.instructions.is_trusted() {
-                crate::product::project::load_project_rules(root).unwrap_or_default()
-            } else {
-                String::new()
-            };
-            agent.set_project_rules(rules);
-            let instructions = if snapshot.instructions.is_trusted() {
-                match crate::product::project::load_project_instructions(root) {
-                    Ok(instructions) => instructions,
-                    Err(error) => {
-                        tracing::error!(
-                            %error,
-                            "project instructions could not be loaded; continuing without them"
-                        );
-                        let _ = resp_tx.send(round_response(
-                            &session.id().await,
-                            nuo_protocol::RoundEvent::Notice(
-                                nuo_tool::AgentNotice::new(
-                                    nuo_tool::NoticeKind::Configuration,
-                                    nuo_tool::NoticeSeverity::Error,
-                                    "Project instructions could not be loaded",
-                                    nuo_tool::NoticeSource::Harness,
-                                )
-                                .with_body(error),
-                            ),
-                        ));
-                        Vec::new()
-                    }
+            // One loader, one gate (ADR-0273): a `/trust` grant reloads the same
+            // value shape the thread's baseline freezes.
+            match crate::product::project::load_workspace_context(Some(root), &snapshot) {
+                Ok(context) => {
+                    agent.set_project_rules(context.project_rules);
+                    agent.set_project_instructions(context.project_instructions);
                 }
-            } else {
-                Vec::new()
-            };
-            agent.set_project_instructions(instructions);
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        "project context could not be loaded; continuing without it"
+                    );
+                    agent.set_project_rules(String::new());
+                    agent.set_project_instructions(Vec::new());
+                    let _ = resp_tx.send(round_response(
+                        &session.id().await,
+                        nuo_protocol::RoundEvent::Notice(
+                            nuo_tool::AgentNotice::new(
+                                nuo_tool::NoticeKind::Configuration,
+                                nuo_tool::NoticeSeverity::Error,
+                                "Project instructions could not be loaded",
+                                nuo_tool::NoticeSource::Harness,
+                            )
+                            .with_body(error),
+                        ),
+                    ));
+                }
+            }
             agent.set_hooks(crate::runtime::hooks::build_hook_registry(
                 &effective.hooks,
                 &agent,

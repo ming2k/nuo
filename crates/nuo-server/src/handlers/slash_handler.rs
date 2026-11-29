@@ -9,15 +9,17 @@
 //! That closed set is the right default for the shared slash commands
 //! (`/models`, `/mcp`, `/pursue`, …) every agent needs. But an application
 //! embedding the server (a future `nuo-quant` binary) often wants its own
-//! commands that run *Rust* logic, not a markdown prompt template (the only
-//! other custom-command mechanism, via `.nuo/commands/*.md`). Forcing those
-//! into `BuiltinCmd` would mean forking the server crate for each application
-//! — exactly the coupling the server layer exists to avoid.
+//! commands that run *Rust* logic rather than dispatch to a prompt. No
+//! project-local markdown command loader ships in this build; RFC-0007 §7.2
+//! records `.nuo/commands` as an excluded source with that reason, so a doc
+//! comment must not imply one. Forcing embedding commands into `BuiltinCmd`
+//! would mean forking the server crate for each application — exactly the
+//! coupling the server layer exists to avoid.
 //!
 //! [`SlashCommandHandler`] closes that gap: an embedding registers a handler
 //! per command name, the harness holds them in an `extra_commands` map, and
 //! `handlers_slash::dispatch` consults that map in its `None` (unknown
-//! built-in) arm *before* falling back to the markdown-template path. The
+//! built-in) arm, before the unknown-command error. The
 //! handler receives the same dispatcher context the built-ins do, minus the
 //! parts that are built-in-specific.
 //!
@@ -77,14 +79,13 @@ pub struct SlashContext<'a> {
 ///
 /// Register one per command name (without the leading `/`) via
 /// [`SlashCommandRegistry::register`]. The harness dispatches an unknown
-/// built-in to the matching handler before falling back to the markdown
-/// template path.
+/// built-in to the matching handler before the unknown-command error.
 ///
 /// The handler owns its argument parsing. Return `Ok(handled)` where
 /// `handled = true` means the command was recognized and fully dispatched
 /// (the caller stops here); `handled = false` means "not mine — keep going"
-/// (the caller falls through to the markdown template / unknown-command
-/// error). The latter lets a handler selectively ignore a name it registered
+/// (the caller falls through to the unknown-command error). The latter lets a
+/// handler selectively ignore a name it registered
 /// but does not apply to in this context.
 #[async_trait::async_trait]
 pub trait SlashCommandHandler: Send + Sync {

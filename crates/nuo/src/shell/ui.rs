@@ -48,7 +48,13 @@ pub enum UiKey {
     Toast,
     /// The unread-fault badge in the TabBar right cluster (ADR-0131).
     NoticesBadge,
-    PreAttach,
+    /// The thread-scene workspace-trust review body.
+    ///
+    /// A pointer **barrier** over the body it replaced: the review offers no
+    /// clickable rows of its own (its keys are the answer, and a stray click
+    /// must not be one), and the transcript beneath is not on screen, so no
+    /// click may reach it.
+    TrustReview,
     SettingsCategory(usize),
     SettingsOption(usize),
     /// A visible (non-cursor) Settings detail row that exists only as a pointer
@@ -327,12 +333,17 @@ impl ComponentTree {
                 InputPolicy::None,
                 false,
             ),
-            UiKey::PreAttach => (
+            UiKey::TrustReview => (
                 Some(UiKey::Root),
                 60,
                 PointerPolicy::Barrier,
-                InputPolicy::Modal,
-                true,
+                // Not `InputPolicy::Modal`: modality is scene-owned, and the
+                // review is a scene *body*. Declaring it modal made the scene
+                // stop being the keyboard owner, which is how the old
+                // interstitial could swallow keys the head band above it had
+                // already promised to the tab strip.
+                InputPolicy::None,
+                false,
             ),
             UiKey::SettingsCategory(_) | UiKey::SettingsOption(_) | UiKey::SettingsRow(_) => (
                 Some(UiKey::Root),

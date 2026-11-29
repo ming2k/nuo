@@ -97,4 +97,14 @@ pub(crate) mod host_test_shims {
     pub(crate) fn quit_standalone_scene_at_startup(app: &mut App) -> bool {
         crate::shell::event_loop::actions::modals::quit_standalone_scene_at_startup(app)
     }
+
+    /// The workspace-review answer carrier, without a terminal: the send path
+    /// and its undeliverable-decision fallback are what the lifecycle test
+    /// exercises, and neither needs one.
+    pub(crate) fn apply_trust_review_outcome_for_test(
+        app: &mut App,
+        outcome: crate::shell::trust_review::TrustReviewOutcome,
+    ) {
+        crate::shell::event_loop::actions::modals::apply_trust_review_outcome(app, outcome)
+    }
 }

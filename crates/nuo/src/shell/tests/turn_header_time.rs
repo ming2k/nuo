@@ -211,7 +211,9 @@ async fn an_admitted_turn_band_paints_the_turn_time() {
 
 /// Render a transcript grid with the production transcript renderer.
 fn render_grid(messages: &[TranscriptMessage], width: u16, height: u16) -> String {
-    use crate::shell::render::{QueueBarProps, Theme, TranscriptProps, draw_transcript};
+    use crate::shell::render::{
+        QueueBarProps, StageProps, Theme, TranscriptProps, draw_transcript,
+    };
     use nuo_view::model::layout::LayoutMap;
 
     let theme = Theme::default();
@@ -227,30 +229,32 @@ fn render_grid(messages: &[TranscriptMessage], width: u16, height: u16) -> Strin
                 scroll: 0,
                 selection: &selection,
                 cell_selection: None,
-                backoff: None,
-                activity: "",
-                awaiting_permission: false,
-                spinner_phase: 0,
-                input: "",
-                chrome_hidden: false,
-                queue_bar: QueueBarProps {
-                    items: &[],
-                    blocked: false,
-                    expand_key: Some(crate::shell::keymap::Key::CTRL_Q),
-                },
-                tasks_bar: Default::default(),
-                interrupt_key: None,
                 subagent_bar: None,
-                page_hints: None,
-                tab_bar: None,
-                thread_context: None,
-                round_started_at: None,
                 hovered_step: None,
                 focused_entry: None,
-                focus_plane: crate::shell::render::FocusPlane::Composer,
-                theme: &theme,
                 layout: nuo_view::layout::Strategy::default(),
                 height_cache: None,
+                stage: StageProps {
+                    backoff: None,
+                    activity: "",
+                    awaiting_permission: false,
+                    spinner_phase: 0,
+                    input: "",
+                    chrome_hidden: false,
+                    queue_bar: QueueBarProps {
+                        items: &[],
+                        blocked: false,
+                        expand_key: Some(crate::shell::keymap::Key::CTRL_Q),
+                    },
+                    tasks_bar: Default::default(),
+                    interrupt_key: None,
+                    page_hints: None,
+                    tab_bar: None,
+                    thread_context: None,
+                    round_started_at: None,
+                    focus_plane: crate::shell::render::FocusPlane::Composer,
+                    theme: &theme,
+                },
             },
         );
     });

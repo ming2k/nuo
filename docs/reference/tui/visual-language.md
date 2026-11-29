@@ -32,9 +32,43 @@ Each semantic relationship has exactly one join form. There is no free mixing of
 
 ## 3. Rules by Context
 
+### The middle dot is banned
+
+The middle dot (U+00B7, `'\u{00B7}'` in Rust source) is **prohibited
+everywhere**: code, tests, snapshot fixtures, examples, reference docs, READMEs,
+and commit text. It is the canonical punctuation-soup glyph — it asserts a
+relationship without naming it, so two fields joined by one force the reader to
+guess whether they are peers, a cause, a hierarchy, or a secondary measure.
+Every one of those relationships already has an exact join form (§2), so the
+glyph is always a declaration the author did not make.
+
+Reading `A (middle dot) B` in the table below, replace the parenthetical with
+the glyph and you have the banned form:
+
+| Banned shape | Correct form | Relationship |
+| :--- | :--- | :--- |
+| `Chat Models (middle dot) Weekly Limit` | `Chat Models  Weekly Limit` | same-rank peers → `JOIN_ENUMERATE_COLS` |
+| `768 tokens (middle dot) 4 blocks` | `768 tokens  4 blocks` | atomic value + count → ordinary spaces |
+| `Sources (middle dot) emission order` | `Sources  emission order` | title + gloss → ordinary spaces |
+| `Commands (middle dot) Diff viewer` | `Commands  Diff viewer` | modal title + context → `HeaderPart` whitespace |
+| `suffix moved (middle dot) project.rules` | `suffix moved  project.rules` | two peers → `JOIN_ENUMERATE_COLS` |
+| `terminated (middle dot) timed out` | `terminated — timed out` | a cause → `JOIN_CAUSE` |
+| `4.2k (middle dot) 7%` | `4.2k (7%)` | secondary measure → parentheses |
+
+The raw character may not appear in the tree at all. Code that must name it uses
+the escape `'\u{00B7}'`; prose writes `U+00B7`. A guard that rejects the glyph is
+spelled with the escape too, which keeps every literal out of the ban's own blind
+spot. The only prose that may discuss the glyph is this section, the
+punctuation-soup rule in §5, and ADRs recording a rejected design.
+
+Enforced by `governance::middle_dot_ban` — a repository scan over
+`crates/**/*.rs`, `docs/reference/**/*.md`, and the READMEs — plus
+`help::tests::zero_indentation_and_zero_middle_dot_across_all_views` and the
+rendered-snapshot assertions that already reject the glyph.
+
 ### Peer enumeration
 
-Same-rank peers are separated by pure whitespace (a two-column gap), never by a glyph like `·` or `|`. Consumers include the activity strip, turn band, and skills overlay.
+Same-rank peers are separated by pure whitespace (a two-column gap), never by a glyph like a middle dot or `|`. Consumers include the activity strip, turn band, and skills overlay.
 
 ### Hierarchy and drill-in
 
@@ -79,7 +113,7 @@ A key token is a display string, never a binding: the chord lives in `chord.rs` 
 Running and in-flight operations must strictly demarcate active vitality from inert cancellation:
 - **Palette-Native In-Flight Hue**: Running states are styled in `theme.running()` with bold modifier, never `theme.dim()`, never `theme.info()`, and never an outcome tone. `info` is the *structural* hue (turn headers, round headers, links, the info severity band); painting a running row in it made liveness and structure the same signal — a running tool step and the `› turn N` above it were literally the same color. Each chromatic theme assigns a palette-native, chroma-bounded, WCAG-AA legible `running()` tone (ADR-0258) that stays within the scheme's saturation discipline while remaining perceptually distinct from structure and outcomes.
 - **Dimmed Tone Restriction**: `theme.dim()` is reserved exclusively for cancelled, aborted, or inert locked items (`[INV-TUI-RUNNING-01]`). An active task must never appear dead or faded.
-- **Progress Grammar**: Running headers adhere to the canonical grammar `{Lead} {Target} · running ({elapsed})`, freezing into immutable duration badges upon completion (`[INV-TUI-RUNNING-03]`).
+- **Progress Grammar**: Running headers adhere to the canonical grammar `{Lead} {Target} ({status_token})` with the elapsed time as a same-rank peer (`{Lead} {Target} (running)  4.8s`), freezing into immutable duration badges upon completion (`{Target} (2.8s)`). The rule covers both halves of the `[INV-TUI-RUNNING-03]` clause and bans the separator glyph from either.
 - **Single Breathing Anchor**: Only the global `ActivityBar` carries animated breathing sweeps; individual leaf components limit liveness indication to at most a single-character discrete spinner frame (`⠋`) and elapsed duration counts (`[INV-TUI-RUNNING-04]`).
 
 ---
@@ -92,7 +126,7 @@ Standalone glyphs (from `design.rs` and `primitives.rs`):
 | :--- | :--- | :--- |
 | `›` | `INPUT_PROMPT_GLYPH` / `USER_MESSAGE_GUTTER_GLYPH` / `AI_OUTPUT_LEAD_GLYPH` | The canonical lead — composer, command-palette query, input injection, question "Other" field, dashboard console, provider search rows, completion-menu suggestions, and the user-message / assistant-turn transcript headers |
 | `!` | `NOTICE_LEAD_GLYPH` | Transcript notice entry header lead (`! trust`, `! provider`, `! notification`), followed by one space so the topic aligns with the 2-column body indent; uniform across severities (color carries severity alone per ADR-0139) |
-| `▎` | `QUOTE_GUTTER_GLYPH` / `PANE_MARKER_GLYPH` | Quoted content gutter / transcript focused entry gutter marker |
+| `▎` | `QUOTE_GUTTER_GLYPH` / `Theme::entry_marker_glyph()` | Quoted content gutter / transcript focused entry gutter marker (`|` on ASCII glyph sets) |
 | `↳` | `QUESTION_ANSWER_GLYPH` | Answer marker under a question |
 | `│` / `┃` | — | Band borders (thin / thick identity bar) |
 | `▎` | `BASH_FOLD_GUTTER_GLYPH` | The folded command block's gutter mark (`bash_fold_gutter_glyph` degrades it to `\|` on the ASCII glyph set). Bounded to the block's two text rows, never a track down the body: the block is *annotative* (a count and two verbs no process printed), so it is inset and marked, while every verbatim row stays clean for the terminal's own shift-drag selection (ADR-0150) |
@@ -107,4 +141,4 @@ The ASCII `<` / `>` transcript leads (and their "Unix stdin/stdout redirection" 
 
 - **No emoji in chrome.** Per `[INV-TUI-12]` (ADR-0063), execution footers and diagnostic statuses must not contain decorative emoji; status is conveyed by glyphs, tone, and words (`exit 0`, `timed out after 60s`).
 - **No mixed separators.** A label uses the join form matching its relationship and nothing else.
-- **No punctuation soup.** If a label reads as an arbitrary run of `·`, `|`, `/`, and `—`, it is a defect.
+- **No punctuation soup.** If a label reads as an arbitrary run of middle dots, `|`, `/`, and `—`, it is a defect.

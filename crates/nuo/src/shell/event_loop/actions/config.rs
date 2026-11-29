@@ -119,11 +119,6 @@ pub(crate) fn handle_config_activate(app: &mut App) {
     if app.current_scene() != SceneKind::Settings {
         return;
     }
-    let ws_path = if app.threads.current_workspace.is_empty() {
-        None
-    } else {
-        Some(std::path::Path::new(&app.threads.current_workspace))
-    };
     let active_category =
         crate::shell::overlays::ConfigCategory::from_index(app.surfaces.config_category);
     match app.surfaces.config_focus {
@@ -131,7 +126,7 @@ pub(crate) fn handle_config_activate(app: &mut App) {
             app.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Detail;
             if active_category == crate::shell::overlays::ConfigCategory::Appearance {
                 app.surfaces.config_detail_index =
-                    crate::shell::config::color_scheme_index(&app.surfaces.color_scheme, ws_path);
+                    crate::shell::config::color_scheme_index(&app.surfaces.color_scheme);
             } else {
                 app.surfaces.config_detail_index = 0;
             }
@@ -139,7 +134,7 @@ pub(crate) fn handle_config_activate(app: &mut App) {
         crate::shell::overlays::ConfigFocus::Detail => match active_category {
             crate::shell::overlays::ConfigCategory::Appearance => {
                 if app.surfaces.profile.supports_color_themes() {
-                    let schemes = crate::shell::config::available_color_schemes(ws_path);
+                    let schemes = crate::shell::config::available_color_schemes();
                     let sel_idx = app.surfaces.config_detail_index % schemes.len().max(1);
                     if let Some(scheme) = schemes.get(sel_idx) {
                         let name = &scheme.id;
@@ -147,7 +142,6 @@ pub(crate) fn handle_config_activate(app: &mut App) {
                         app.surfaces.theme = crate::shell::config::resolve_theme_with_profile(
                             name.as_ref(),
                             &app.surfaces.custom_color_scheme,
-                            ws_path,
                             &app.surfaces.profile,
                         );
                         app.send_intent(AgentRequest::UpdateTuiColorScheme {

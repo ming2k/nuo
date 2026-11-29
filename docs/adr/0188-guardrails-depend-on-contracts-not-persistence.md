@@ -6,12 +6,14 @@ date: 2026-11-14
 scope: guardrails, protocol/config, host, persistence
 superseded_by: null
 supersedes: []
+amended_by:
+  - "[ADR-0274](0274-security-is-two-phases-and-one-census.md) (`[INV-GUARD-01]` single-edge rule survives; crate renamed to `nuo-security` and split into admission/enforcement)"
 negative_knowledge: true
 ---
 
 # 0188. Guardrails Depend on Contracts, Not Persistence
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR-0274](0274-security-is-two-phases-and-one-census.md)
 - Date: 2026-11-14
 - Amends: [ADR-0008](0008-single-tool-contract.md), [ADR-0013](0013-decoupled-tool-namespace-and-infrastructure-purity.md)
 

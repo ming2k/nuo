@@ -103,7 +103,7 @@ pub(crate) fn context_usage_spans(
     ));
     if let Some(cost) = cost_nano_usd.filter(|cost| *cost > 0) {
         spans.push(Span::styled(
-            " · ",
+            "  ",
             Style::default().fg(theme.muted()).bg(bg),
         ));
         spans.push(Span::styled(

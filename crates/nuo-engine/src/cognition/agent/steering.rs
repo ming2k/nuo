@@ -124,12 +124,34 @@ impl Agent {
         self.control.interaction.set_unattended(enabled);
     }
 
+    /// Install the workspace's trust posture.
+    ///
+    /// This is the **one** place a trust decision takes effect on already-loaded
+    /// content (`[INV-CTXEPOCH-07]`). The decision and the values it governs must
+    /// move together: a `/untrust` that only recorded a snapshot would leave the
+    /// previously admitted `AGENTS.md` text in the prompt — and, worse, in the
+    /// thread's frozen baseline — so "stop injecting this project's rules" would be
+    /// a request the harness recorded and then ignored.
+    ///
+    /// The loader (`load_workspace_context`) still applies the gate to a fresh
+    /// read; this applies it to the content already in memory. Both read the same
+    /// `instructions.is_trusted()`, so there is one predicate and two moments — not
+    /// two policies.
     pub fn set_workspace_security(&self, snapshot: nuo_protocol::WorkspaceSecuritySnapshot) {
+        let instructions_trusted = snapshot.instructions.is_trusted();
         *self
             .context
             .workspace_security
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = snapshot;
+        if !instructions_trusted {
+            self.set_project_rules(String::new());
+            if let Ok(mut instructions) = self.context.project_instructions.write() {
+                instructions.clear();
+            }
+            // The topology is derived rather than loaded, so it is gated at read
+            // time (`context_inputs_with`) instead of being cached and cleared.
+        }
     }
 
     pub fn set_project_rules(&self, rules: impl Into<String>) {

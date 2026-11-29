@@ -574,19 +574,13 @@ pub(crate) async fn run_app_loop(
             term_w,
             term_h.saturating_sub(nuo_ui_primitives::design::PAGE_HEADER_ROWS),
         );
-        let in_subagent = !app.threads.focus_stack.is_empty();
-        // A full-screen scene replaces the chat pane entirely. The log scene
-        // belongs here: it paints its own page over the whole frame, so reserving
-        // composer height behind it would leave the layout measuring a pane
-        // nobody can see.
-        let is_fullscreen_scene = matches!(
-            app.current_scene(),
-            crate::shell::surfaces::SceneKind::Dashboard
-                | crate::shell::surfaces::SceneKind::Settings
-                | crate::shell::surfaces::SceneKind::CommandLog
-                | crate::shell::surfaces::SceneKind::Diff
-        );
-        let composer_active = !is_fullscreen_scene && !in_subagent;
+        // The composer owns rows only when the frame paints one. A scene that is
+        // not the chat pane replaces it entirely (it paints its own page over the
+        // whole frame), and so does the trust review — measuring a composer the
+        // frame does not draw would reserve rows behind a decision and make the
+        // transcript-layout estimate (with the scroll clamp that reads it)
+        // describe a layout that is not on screen.
+        let composer_active = app.current_scene().is_chat_pane() && !app.trust_review_open();
         let current_composer_height = if composer_active {
             crate::shell::render::calculate_composer_height(viewport_rect, &app.composer.input)
         } else {
@@ -1279,7 +1273,7 @@ async fn process_one_event<W: io::Write>(
         let dispatch = input::Dispatch {
             overlay: active_overlay,
             sheet: active_sheet,
-            pre_attach: app.surfaces.pre_attach.is_some(),
+            trust_review: app.trust_review_owns_keyboard(),
             scene: current_scene,
             key_overrides: app.surfaces.key_overrides.clone(),
             focus: focus_plane,

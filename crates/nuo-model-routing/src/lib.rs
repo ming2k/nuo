@@ -143,6 +143,14 @@ pub fn build_routes() -> Vec<ProviderEntry> {
     derive_entries(&stores.connections, &stores.inputs())
 }
 
+/// Effective provider plus resolved UI/wire tunings produced by routing one
+/// concrete `(connection, model, thread_tunings)` selection (ADR-0277).
+pub struct ResolvedRouteSelection {
+    pub provider: std::sync::Arc<dyn nuo_protocol::Provider>,
+    pub effort: Option<String>,
+    pub thinking: Option<bool>,
+}
+
 pub fn build_provider_for(
     config: &Config,
     id: &str,
@@ -166,6 +174,66 @@ pub fn build_provider_for_model_with_rules(
     session_id: Option<&str>,
     rules: &[nuo_protocol::ModelAvailabilityRule],
 ) -> Option<std::sync::Arc<dyn nuo_protocol::Provider>> {
+    build_route_selection_with_rules(config, connection_id, model_id, session_id, rules, None)
+        .map(|resolved| resolved.provider)
+}
+
+/// Resolve the channel for `(connection_id, model_id)` with optional
+/// thread-scoped `tunings_override` overlaid on top of the route defaults,
+/// returning the built `Provider` alongside the server-resolved `(effort,
+/// thinking)` pair (ADR-0277).
+pub fn build_route_selection_with_rules(
+    config: &Config,
+    connection_id: &str,
+    model_id: Option<&str>,
+    session_id: Option<&str>,
+    rules: &[nuo_protocol::ModelAvailabilityRule],
+    tunings_override: Option<&nuo_protocol::TunableSettings>,
+) -> Option<ResolvedRouteSelection> {
+    let (entry_id, channel) =
+        resolve_channel_with_rules(config, connection_id, model_id, rules, tunings_override)?;
+    let caps = channel.capabilities();
+    let effort = channel
+        .effective_effort(&caps)
+        .map(|effort| effort.as_str().to_string());
+    let thinking = channel.thinking_state(&caps);
+    let provider = nuo_provider::build_provider_for_channel(&channel, &entry_id, session_id)?;
+    Some(ResolvedRouteSelection {
+        provider,
+        effort,
+        thinking,
+    })
+}
+
+/// Resolve the effective `(effort, thinking)` pair for `(connection_id,
+/// model_id)` with optional thread-scoped `tunings_override`, without
+/// constructing a live `Provider` (ADR-0277).
+pub fn resolve_effective_tunings(
+    config: &Config,
+    connection_id: &str,
+    model_id: Option<&str>,
+    tunings_override: Option<&nuo_protocol::TunableSettings>,
+) -> (Option<String>, Option<bool>) {
+    let Some((_, channel)) =
+        resolve_channel_with_rules(config, connection_id, model_id, &[], tunings_override)
+    else {
+        return (None, None);
+    };
+    let caps = channel.capabilities();
+    let effort = channel
+        .effective_effort(&caps)
+        .map(|effort| effort.as_str().to_string());
+    let thinking = channel.thinking_state(&caps);
+    (effort, thinking)
+}
+
+fn resolve_channel_with_rules(
+    config: &Config,
+    connection_id: &str,
+    model_id: Option<&str>,
+    rules: &[nuo_protocol::ModelAvailabilityRule],
+    tunings_override: Option<&nuo_protocol::TunableSettings>,
+) -> Option<(String, nuo_provider::catalog::Channel)> {
     let stores = Stores::load();
     let entry = derive_entries(&stores.connections, &stores.inputs())
         .into_iter()
@@ -213,10 +281,14 @@ pub fn build_provider_for_model_with_rules(
             .iter()
             .find(usable)
             .or_else(|| entry.default_channel()),
-    };
-    channel.and_then(|channel| {
-        nuo_provider::build_provider_for_channel(channel, &entry.id, session_id)
-    })
+    }?;
+    let mut channel = channel.clone();
+    if let Some(overrides) = tunings_override
+        && !overrides.is_empty()
+    {
+        channel.tunings.overlay_in_place(overrides);
+    }
+    Some((entry.id, channel))
 }
 
 pub fn resolved_model_name(config: &Config, id: &str) -> Option<String> {

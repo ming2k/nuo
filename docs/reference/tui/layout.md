@@ -20,7 +20,7 @@ The full-frame entry point is `render::draw_transcript` (`crates/nuo/src/shell/r
 │              ▾ tool:search_text "query" (12 matches)               │   ◄ 3  StickyAnchor
 │                                                                    │
 │                    Polymorphic Content Viewport                    │   ◄ 4  Content Body
-│             (thread transcript · dashboard · settings)             │
+│             (thread transcript  dashboard  settings)               │
 │                                                                    │
 ├────────────────────────────────────────────────────────────────────┤
 │[2 queued]  ● responding  [12s]                    Esc Esc interrupt│   ◄ 5  ActivityStrip

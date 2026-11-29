@@ -395,6 +395,24 @@ fn help_dialog_keyboard_navigation_and_scrolling() {
 
     for (key, expected) in [
         (
+            KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+            InputAction::HelpSetAll { show_all: true },
+        ),
+        (
+            KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
+            InputAction::HelpSetAll { show_all: false },
+        ),
+        // `Tab` is the composer's steer/follow-up verb and the card prints it,
+        // so inside the card it must stay inert (ADR-0272 §1).
+        (
+            KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            InputAction::None,
+        ),
+        (
+            KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+            InputAction::None,
+        ),
+        (
             KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
             InputAction::ScrollUp,
         ),

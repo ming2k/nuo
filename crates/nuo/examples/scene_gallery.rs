@@ -53,8 +53,8 @@ use nuo::shell::overlays::permission::draw_permission_sheet;
 use nuo::shell::overlays::session::{SessionsModalProps, draw_sessions_modal};
 use nuo::shell::overlays::toast::draw_notice_toast;
 use nuo::shell::render::{
-    FocusPlane, ModelBarKeys, ModelBarProps, QueueBarProps, QueueItemProps, TasksBarProps,
-    TranscriptProps, draw_model_bar, draw_transcript, recess_backdrop,
+    FocusPlane, ModelBarKeys, ModelBarProps, QueueBarProps, QueueItemProps, StageProps,
+    TasksBarProps, TranscriptProps, draw_model_bar, draw_transcript, recess_backdrop,
 };
 use nuo::shell::ui::ComponentTree;
 use nuo_protocol::{
@@ -78,14 +78,14 @@ use nuo_view::view_header::{
 use nuo_view::views::settings::{ConfigFocus, SettingsProps, draw_settings_view};
 
 const SCENES: [&str; 8] = [
-    "Transcript · Running",
-    "Transcript · Focus & Browse",
+    "Transcript  Running",
+    "Transcript  Focus & Browse",
     "Diff Scene",
-    "Dashboard · Fleet",
-    "Settings · Appearance",
-    "Overlay · Permission Sheet",
-    "Overlay · AskUser",
-    "Overlay · Threads Picker [RUNNING]",
+    "Dashboard  Fleet",
+    "Settings  Appearance",
+    "Overlay  Permission Sheet",
+    "Overlay  AskUser",
+    "Overlay  Threads Picker [RUNNING]",
 ];
 
 const VIEWPORTS: [ViewportPreset; 4] = [
@@ -435,7 +435,7 @@ fn draw_scene(
     };
 
     match scene_idx {
-        // 1. Transcript · Running
+        // 1. Transcript  Running
         0 => {
             let messages = make_running_transcript();
             let selection = SelectionState::default();
@@ -448,52 +448,60 @@ fn draw_scene(
                     scroll: 0,
                     selection: &selection,
                     cell_selection: None,
-                    activity: "running",
-                    backoff: None,
-                    awaiting_permission: false,
-                    spinner_phase,
-                    input: "Check Paper light contrast as well",
-                    chrome_hidden: false,
-                    queue_bar: QueueBarProps {
-                        items: &[],
-                        blocked: false,
-                        expand_key: None,
-                    },
-                    tasks_bar: TasksBarProps::default(),
-                    interrupt_key: Some(Key::ESC),
                     subagent_bar: None,
-                    page_hints: Some(ViewHints {
-                        kind: SceneKind::Thread,
-                        role: None,
-                        context: Some("Refactor color tokens"),
-                        context_warn: false,
-                        breadcrumbs: None,
-                        can_back: false,
-                        can_forward: false,
-                    }),
-                    tab_bar: Some(tab_bar),
-                    thread_context: Some(ThreadContext {
-                        role: Some("developer"),
-                        workspace: "~/projects/nuo",
-                        unattended: false,
-                        confined: true,
-                    }),
-                    round_started_at: Some(round_started_at),
                     hovered_step: None,
                     focused_entry: None,
-                    focus_plane: FocusPlane::Composer,
-                    theme,
                     layout: layout::Strategy::TurnBand,
                     height_cache: None,
+                    stage: StageProps {
+                        activity: "running",
+                        backoff: None,
+                        awaiting_permission: false,
+                        spinner_phase,
+                        input: "Check Paper light contrast as well",
+                        chrome_hidden: false,
+                        queue_bar: QueueBarProps {
+                            items: &[],
+                            blocked: false,
+                            expand_key: None,
+                        },
+                        tasks_bar: TasksBarProps::default(),
+                        interrupt_key: Some(Key::ESC),
+                        page_hints: Some(ViewHints {
+                            kind: SceneKind::Thread,
+                            role: None,
+                            context: Some("Refactor color tokens"),
+                            context_warn: false,
+                            breadcrumbs: None,
+                            can_back: false,
+                            can_forward: false,
+                        }),
+                        tab_bar: Some(tab_bar),
+                        thread_context: Some(ThreadContext {
+                            role: Some("developer"),
+                            workspace: "~/projects/nuo",
+                            unattended: false,
+                            confined: true,
+                        }),
+                        round_started_at: Some(round_started_at),
+                        focus_plane: FocusPlane::Composer,
+                        theme,
+                    },
                 },
             );
             let mut input_scroll = 0;
+            // The composer and model bar sit in the footer slot of the *same* frame,
+            // so they paint on the frame's page — which is the lifted one while the
+            // transcript plane owns the keyboard (ADR-0145, amended). Painting them
+            // from the base palette here would reproduce the exact defect this scene
+            // exists to exhibit.
+            let footer_theme = render.paint.theme();
             if render.input_rect.height > 0 {
                 draw_composer_with_options(
                     ComposerProps {
                         frame,
                         input_rect: render.input_rect,
-                        theme,
+                        theme: footer_theme,
                         layout_map: &mut layout_map,
                         input_scroll: &mut input_scroll,
                         selection: &selection,
@@ -533,7 +541,7 @@ fn draw_scene(
                 );
             }
         }
-        // 2. Transcript · Focus & Browse (pane wash + gutter marker + queue/tasks)
+        // 2. Transcript  Focus & Browse (whole-frame lift + gutter marker + queue/tasks)
         1 => {
             let messages = make_running_transcript();
             let selection = SelectionState::default();
@@ -561,56 +569,64 @@ fn draw_scene(
                     scroll: 0,
                     selection: &selection,
                     cell_selection: None,
-                    activity: "running",
-                    backoff: None,
-                    awaiting_permission: false,
-                    spinner_phase,
-                    input: "",
-                    chrome_hidden: false,
-                    queue_bar: QueueBarProps {
-                        items: &queued,
-                        blocked: false,
-                        expand_key: Some(Key::ctrl('q')),
-                    },
-                    tasks_bar: TasksBarProps { tasks: &tasks },
-                    interrupt_key: Some(Key::ESC),
                     subagent_bar: None,
-                    page_hints: Some(ViewHints {
-                        kind: SceneKind::Thread,
-                        role: None,
-                        context: Some("Refactor color tokens"),
-                        context_warn: false,
-                        breadcrumbs: None,
-                        can_back: true,
-                        can_forward: false,
-                    }),
-                    tab_bar: Some(tab_bar),
-                    thread_context: Some(ThreadContext {
-                        role: Some("developer"),
-                        workspace: "~/projects/nuo",
-                        unattended: true,
-                        confined: false,
-                    }),
-                    round_started_at: Some(round_started_at),
                     hovered_step: Some(2),
                     focused_entry: Some(InteractiveTarget {
                         message_idx: 6,
                         block_idx: 0,
                         kind: InteractiveTargetKind::ToolStep,
                     }),
-                    focus_plane: FocusPlane::Transcript,
-                    theme,
                     layout: layout::Strategy::TurnBand,
                     height_cache: None,
+                    stage: StageProps {
+                        activity: "running",
+                        backoff: None,
+                        awaiting_permission: false,
+                        spinner_phase,
+                        input: "",
+                        chrome_hidden: false,
+                        queue_bar: QueueBarProps {
+                            items: &queued,
+                            blocked: false,
+                            expand_key: Some(Key::ctrl('q')),
+                        },
+                        tasks_bar: TasksBarProps { tasks: &tasks },
+                        interrupt_key: Some(Key::ESC),
+                        page_hints: Some(ViewHints {
+                            kind: SceneKind::Thread,
+                            role: None,
+                            context: Some("Refactor color tokens"),
+                            context_warn: false,
+                            breadcrumbs: None,
+                            can_back: true,
+                            can_forward: false,
+                        }),
+                        tab_bar: Some(tab_bar),
+                        thread_context: Some(ThreadContext {
+                            role: Some("developer"),
+                            workspace: "~/projects/nuo",
+                            unattended: true,
+                            confined: false,
+                        }),
+                        round_started_at: Some(round_started_at),
+                        focus_plane: FocusPlane::Transcript,
+                        theme,
+                    },
                 },
             );
             let mut input_scroll = 0;
+            // The composer and model bar sit in the footer slot of the *same* frame,
+            // so they paint on the frame's page — which is the lifted one while the
+            // transcript plane owns the keyboard (ADR-0145, amended). Painting them
+            // from the base palette here would reproduce the exact defect this scene
+            // exists to exhibit.
+            let footer_theme = render.paint.theme();
             if render.input_rect.height > 0 {
                 draw_composer_with_options(
                     ComposerProps {
                         frame,
                         input_rect: render.input_rect,
-                        theme,
+                        theme: footer_theme,
                         layout_map: &mut layout_map,
                         input_scroll: &mut input_scroll,
                         selection: &selection,
@@ -640,7 +656,7 @@ fn draw_scene(
                         context_window: 200_000,
                         cost_nano_usd: Some(418_000_000),
                     },
-                    theme,
+                    footer_theme,
                     ModelBarKeys::default(),
                 );
             }
@@ -658,7 +674,7 @@ fn draw_scene(
                 theme,
             );
         }
-        // 4. Dashboard · Fleet
+        // 4. Dashboard  Fleet
         3 => {
             let rows = make_dashboard_rows();
             let mut list_scroll = 0;
@@ -699,7 +715,7 @@ fn draw_scene(
                 theme,
             );
         }
-        // 5. Settings · Appearance
+        // 5. Settings  Appearance
         4 => {
             let profile = if theme.is_monochrome() {
                 TerminalProfile::dec_vt100_monochrome()
@@ -732,7 +748,7 @@ fn draw_scene(
             };
             draw_settings_view(frame, props);
         }
-        // 6. Overlay · Permission Sheet + Toast (unoccluded)
+        // 6. Overlay  Permission Sheet + Toast (unoccluded)
         5 => {
             let messages = make_running_transcript();
             let selection = SelectionState::default();
@@ -745,43 +761,45 @@ fn draw_scene(
                     scroll: 0,
                     selection: &selection,
                     cell_selection: None,
-                    activity: "running",
-                    backoff: None,
-                    awaiting_permission: true,
-                    spinner_phase,
-                    input: "",
-                    chrome_hidden: false,
-                    queue_bar: QueueBarProps {
-                        items: &[],
-                        blocked: false,
-                        expand_key: None,
-                    },
-                    tasks_bar: TasksBarProps::default(),
-                    interrupt_key: Some(Key::ESC),
                     subagent_bar: None,
-                    page_hints: Some(ViewHints {
-                        kind: SceneKind::Thread,
-                        role: None,
-                        context: Some("Refactor color tokens"),
-                        context_warn: true,
-                        breadcrumbs: None,
-                        can_back: false,
-                        can_forward: false,
-                    }),
-                    tab_bar: Some(tab_bar),
-                    thread_context: Some(ThreadContext {
-                        role: Some("developer"),
-                        workspace: "~/projects/nuo",
-                        unattended: false,
-                        confined: true,
-                    }),
-                    round_started_at: Some(round_started_at),
                     hovered_step: None,
                     focused_entry: None,
-                    focus_plane: FocusPlane::Composer,
-                    theme,
                     layout: layout::Strategy::TurnBand,
                     height_cache: None,
+                    stage: StageProps {
+                        activity: "running",
+                        backoff: None,
+                        awaiting_permission: true,
+                        spinner_phase,
+                        input: "",
+                        chrome_hidden: false,
+                        queue_bar: QueueBarProps {
+                            items: &[],
+                            blocked: false,
+                            expand_key: None,
+                        },
+                        tasks_bar: TasksBarProps::default(),
+                        interrupt_key: Some(Key::ESC),
+                        page_hints: Some(ViewHints {
+                            kind: SceneKind::Thread,
+                            role: None,
+                            context: Some("Refactor color tokens"),
+                            context_warn: true,
+                            breadcrumbs: None,
+                            can_back: false,
+                            can_forward: false,
+                        }),
+                        tab_bar: Some(tab_bar),
+                        thread_context: Some(ThreadContext {
+                            role: Some("developer"),
+                            workspace: "~/projects/nuo",
+                            unattended: false,
+                            confined: true,
+                        }),
+                        round_started_at: Some(round_started_at),
+                        focus_plane: FocusPlane::Composer,
+                        theme,
+                    },
                 },
             );
             let mut ui = ComponentTree::default();
@@ -826,7 +844,7 @@ fn draw_scene(
                 None,
             );
         }
-        // 7. Overlay · AskUser Modal (recessed transcript + centered question dialog)
+        // 7. Overlay  AskUser Modal (recessed transcript + centered question dialog)
         6 => {
             let messages = make_running_transcript();
             let selection = SelectionState::default();
@@ -839,43 +857,45 @@ fn draw_scene(
                     scroll: 0,
                     selection: &selection,
                     cell_selection: None,
-                    activity: "running",
-                    backoff: None,
-                    awaiting_permission: false,
-                    spinner_phase,
-                    input: "",
-                    chrome_hidden: false,
-                    queue_bar: QueueBarProps {
-                        items: &[],
-                        blocked: false,
-                        expand_key: None,
-                    },
-                    tasks_bar: TasksBarProps::default(),
-                    interrupt_key: Some(Key::ESC),
                     subagent_bar: None,
-                    page_hints: Some(ViewHints {
-                        kind: SceneKind::Thread,
-                        role: None,
-                        context: Some("Refactor color tokens"),
-                        context_warn: false,
-                        breadcrumbs: None,
-                        can_back: false,
-                        can_forward: false,
-                    }),
-                    tab_bar: Some(tab_bar),
-                    thread_context: Some(ThreadContext {
-                        role: Some("developer"),
-                        workspace: "~/projects/nuo",
-                        unattended: false,
-                        confined: true,
-                    }),
-                    round_started_at: Some(round_started_at),
                     hovered_step: None,
                     focused_entry: None,
-                    focus_plane: FocusPlane::Composer,
-                    theme,
                     layout: layout::Strategy::TurnBand,
                     height_cache: None,
+                    stage: StageProps {
+                        activity: "running",
+                        backoff: None,
+                        awaiting_permission: false,
+                        spinner_phase,
+                        input: "",
+                        chrome_hidden: false,
+                        queue_bar: QueueBarProps {
+                            items: &[],
+                            blocked: false,
+                            expand_key: None,
+                        },
+                        tasks_bar: TasksBarProps::default(),
+                        interrupt_key: Some(Key::ESC),
+                        page_hints: Some(ViewHints {
+                            kind: SceneKind::Thread,
+                            role: None,
+                            context: Some("Refactor color tokens"),
+                            context_warn: false,
+                            breadcrumbs: None,
+                            can_back: false,
+                            can_forward: false,
+                        }),
+                        tab_bar: Some(tab_bar),
+                        thread_context: Some(ThreadContext {
+                            role: Some("developer"),
+                            workspace: "~/projects/nuo",
+                            unattended: false,
+                            confined: true,
+                        }),
+                        round_started_at: Some(round_started_at),
+                        focus_plane: FocusPlane::Composer,
+                        theme,
+                    },
                 },
             );
             recess_backdrop(frame, Recess::Dim, theme);
@@ -906,7 +926,7 @@ fn draw_scene(
             let ask_state = AskUserState::from_request(qreq);
             AskUser::render_with_tree(&ask_props, &ask_state, frame, &mut ui, frame.area(), theme);
         }
-        // 8. Overlay · Threads Picker (`[⠋ RUNNING]` + lineage tree)
+        // 8. Overlay  Threads Picker (`[⠋ RUNNING]` + lineage tree)
         _ => {
             frame.render_widget(
                 &mut Block::default().style(Style::default().bg(theme.surface())),

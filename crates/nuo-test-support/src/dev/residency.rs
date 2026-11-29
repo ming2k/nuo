@@ -499,8 +499,15 @@ pub fn check_source_residency(root: &Path) -> Result<(), String> {
             .unwrap_or_else(|| crate_dir.display().to_string());
         let reachable = reachable_files(&crate_dir);
 
+        // Build output is not source. A package-scoped `cargo nextest run -p X`
+        // leaves its test scratch *inside the crate* (`<crate>/target/`), and a
+        // `.rs` file a test wrote there is not a module anyone forgot to declare.
+        // Without this skip the gate reports the scratch of the last test run as
+        // an unreachable module — a false positive that makes the gate unusable
+        // for anyone running a single package.
         for entry in WalkDir::new(&crate_dir)
             .into_iter()
+            .filter_entry(|e| e.file_name() != "target" && e.file_name() != ".git")
             .filter_map(Result::ok)
             .filter(|e| e.file_type().is_file())
         {

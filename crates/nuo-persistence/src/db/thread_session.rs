@@ -868,6 +868,12 @@ pub(crate) fn load_session_full_from_planes(
         None => None,
     };
     let mut data = crate::thread::ThreadData {
+        // The SQLite row is a *derived* projection of the journal (ADR-0236), so
+        // it never carries a baseline: a thread that has a baseline has a journal
+        // to hold it, and a thread loaded through this fallback is one whose
+        // journal never existed — which means it predates the contract and has no
+        // birth context to restore (ADR-0273 `[INV-CTXEPOCH-05]`).
+        context_baseline: None,
         transcript: nuo_protocol::Transcript {
             min_next_seq: entries
                 .iter()

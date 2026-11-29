@@ -110,11 +110,15 @@ impl AttachSyncBuffer {
     /// durable transcript and ledger; this method covers the live state-sync
     /// fields that both share.
     pub fn build_session_snapshot(&self, session_id: &str) -> nuo_protocol::ThreadSnapshot {
-        let (provider, model) = match &self.provider_switched {
-            Some(AgentResponse::ProviderSwitched { provider, model }) => {
-                (provider.clone(), model.clone())
-            }
-            _ => ("default".to_string(), "default".to_string()),
+        let (provider, model, effort, thinking) = match &self.provider_switched {
+            Some(AgentResponse::ProviderSwitched {
+                provider,
+                model,
+                effort,
+                thinking,
+                ..
+            }) => (provider.clone(), model.clone(), effort.clone(), *thinking),
+            _ => ("default".to_string(), "default".to_string(), None, None),
         };
         let provider_keys = match &self.provider_keys {
             Some(AgentResponse::ProviderKeys(k)) => Some(k.clone()),
@@ -145,6 +149,8 @@ impl AttachSyncBuffer {
             messages: Vec::new(),
             provider,
             model,
+            effort,
+            thinking,
             todos: Vec::new(),
             context_tokens,
             harness_state,
@@ -202,12 +208,25 @@ pub(crate) async fn build_full_session_snapshot(
     snapshot.todos = session.todos().await.items;
     snapshot.commands = session.commands().await;
     snapshot.round_interrupts = session.round_interrupts().await;
-    if let Some(selection) = session.provider_selection().await {
-        snapshot.provider = selection.connection;
-        snapshot.model = selection.model.unwrap_or_default();
-    } else if snapshot.provider == "default" {
-        snapshot.provider = hosted.initial_provider.clone();
-        snapshot.model = hosted.initial_model.clone();
+    if snapshot.provider == "default" {
+        if let Some(selection) = session.provider_selection().await {
+            let cfg = nuo_persistence::config::Config::load();
+            let (effort, thinking) = nuo_model_routing::resolve_effective_tunings(
+                &cfg,
+                &selection.connection,
+                selection.model.as_deref(),
+                Some(&selection.tunings),
+            );
+            snapshot.provider = selection.connection;
+            snapshot.model = selection.model.unwrap_or_default();
+            snapshot.effort = effort;
+            snapshot.thinking = thinking;
+        } else {
+            snapshot.provider = hosted.initial_provider.clone();
+            snapshot.model = hosted.initial_model.clone();
+            snapshot.effort = hosted.initial_effort.clone();
+            snapshot.thinking = hosted.initial_thinking;
+        }
     }
     let workspace_security = match hosted.workspace_root.as_deref() {
         Some(root) => hosted.security.snapshot(root),

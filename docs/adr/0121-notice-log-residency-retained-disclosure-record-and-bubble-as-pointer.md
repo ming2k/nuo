@@ -76,7 +76,7 @@ One funnel, `App::record_notice`, decides residency for every producer:
 ```text
 disclosure ──► append to SurfaceLog(NOTICES)   ← unconditional
                     │
-                    ├─ status ∈ {Warn, Failed} ──► bubble + hint row ("Ctrl-o · all notices")
+                    ├─ status ∈ {Warn, Failed} ──► bubble + hint row ("Ctrl-o  all notices")
                     └─ status ∈ {Info, Ok}     ──► bubble only (no hint, shorter)
 ```
 
@@ -195,7 +195,7 @@ backend error, so the bubble's lifetime is computed:
 
 ```text
 ack:        4 000 ms                              (Material snackbar default)
-fault:      clamp(6 000 + 400·words, 6 000, 10 000)
+fault:      clamp(6 000 + 400 x words, 6 000, 10 000)
 ```
 
 The bounds are external, not taste:

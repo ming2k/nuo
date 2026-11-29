@@ -8,7 +8,7 @@
 use sha2::{Digest, Sha256};
 
 /// Current durable schema version. A new migration bumps this to its version.
-pub const CURRENT_DB_VERSION: u32 = 9;
+pub const CURRENT_DB_VERSION: u32 = 12;
 
 /// One immutable schema step.
 pub struct Migration {
@@ -127,6 +127,30 @@ pub const MIGRATIONS: &[Migration] = &[
             "../../../migrations/0009_pure_catalog_and_nullable_workspace.sql"
         )),
     },
+    Migration {
+        version: 10,
+        name: "workspace_trust_grants",
+        code_revision: 1,
+        body: Body::Sql(include_str!(
+            "../../../migrations/0010_workspace_trust_grants.sql"
+        )),
+    },
+    Migration {
+        version: 11,
+        name: "drop_legacy_workspace_security_state",
+        code_revision: 1,
+        body: Body::Sql(include_str!(
+            "../../../migrations/0011_drop_legacy_workspace_security_state.sql"
+        )),
+    },
+    Migration {
+        version: 12,
+        name: "drop_asset_attestation_ledger",
+        code_revision: 1,
+        body: Body::Sql(include_str!(
+            "../../../migrations/0012_drop_asset_attestation_ledger.sql"
+        )),
+    },
 ];
 
 /// Immutability guard for the baseline file. The ledger checksum already
@@ -181,6 +205,21 @@ pub const SHIPPED_CHECKSUMS: &[(u32, &str, &str)] = &[
         9,
         "pure_catalog_and_nullable_workspace",
         "a7932543c6bc2a89756185aee6e6c4a7fa9c7755e7aaaa725eec18de6cef1d46",
+    ),
+    (
+        10,
+        "workspace_trust_grants",
+        "3e0307f6b207016babdede6236fc74eb6076dad0058e20eadd2b06d71e32c926",
+    ),
+    (
+        11,
+        "drop_legacy_workspace_security_state",
+        "4cf709a5e5779a16f56bca2f624ad295282565580d5b097315d81c579910d594",
+    ),
+    (
+        12,
+        "drop_asset_attestation_ledger",
+        "500886fecf828f37371dc99c2668ddb09242f53e667f10d19a9398c7e9ca9533",
     ),
 ];
 

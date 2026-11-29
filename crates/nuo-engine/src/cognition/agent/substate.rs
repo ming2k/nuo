@@ -98,7 +98,7 @@ pub(crate) struct ContextState {
     /// Shared with the todo tools so they can stamp
     /// `updated_at_round` for the TUI stale detector.
     pub(crate) round_counter: Arc<std::sync::Mutex<u64>>,
-    pub(crate) permissions: Arc<nuo_guardrails::permission_store::PermissionStore>,
+    pub(crate) permissions: Arc<nuo_security::permission_store::PermissionStore>,
     /// Live-updatable additional workspace roots shared with the execution
     /// environment so runtime grants (cross-workspace prompts, `/trust`,
     /// `/settings reload`) immediately propagate to both the agent gate and
@@ -118,6 +118,39 @@ pub(crate) struct ContextState {
     /// value, so the operator table cannot disagree with the prompt the model
     /// received (`[INV-CTXPLAN-01]`, ADR-0217).
     pub(crate) last_measurement: std::sync::Mutex<Option<nuo_protocol::ContextMeasurement>>,
+    /// The project context this thread's prompt is frozen against (ADR-0273).
+    ///
+    /// Restored by the runtime on open and adopted at birth; `None` until then,
+    /// which is exactly the honest state for a thread no baseline has been
+    /// captured for. It is *thread* state, not request state: the witness in the
+    /// assembler answers "what did this process last send", this answers "what
+    /// did this thread start with".
+    /// Shared so a spawned subagent can inherit the parent's epoch: a child's
+    /// prompt must be assembled from the same project context as the thread it
+    /// reports into, or delegation silently changes the rules mid-conversation
+    /// (ADR-0273 `[INV-CTXEPOCH-08]`).
+    pub(crate) context_baseline: Arc<std::sync::Mutex<Option<nuo_protocol::ThreadContextBaseline>>>,
+    /// A birth baseline waiting for the runtime to persist it.
+    ///
+    /// The kernel captures it; it cannot write durable state. The server drains
+    /// this once per turn and stores it, which is the same split every other
+    /// kernel-produced fact uses (`[INV-CTXEPOCH-04]`).
+    pub(crate) pending_baseline: std::sync::Mutex<Option<nuo_protocol::ThreadContextBaseline>>,
+    /// The epoch whose moved project context has already been announced.
+    ///
+    /// `u64::MAX` means "nothing announced". One latch per epoch is what keeps a
+    /// moved `AGENTS.md` a single disclosure instead of a warning on every turn,
+    /// while still re-announcing after a `/context rebase` adopts a new epoch
+    /// (which is, by construction, a different number).
+    pub(crate) announced_baseline_epoch: std::sync::atomic::AtomicU64,
+    /// A context-baseline notice waiting for the runtime to publish it.
+    pub(crate) pending_baseline_notice: std::sync::Mutex<Option<nuo_tool::AgentNotice>>,
+    /// Test-only override for the drift comparison.
+    ///
+    /// `None` in every shipped build: the comparison is computed from the live
+    /// workspace, and a test that isolates one input would otherwise have to edit
+    /// real files to say so.
+    pub(crate) baseline_drift_override: std::sync::Mutex<Option<nuo_protocol::BaselineDrift>>,
     /// Workspace authority is orthogonal to interaction posture. Shared with
     /// spawned subagents so delegation cannot silently widen the parent's grant.
     pub(crate) workspace_security: Arc<std::sync::Mutex<nuo_protocol::WorkspaceSecuritySnapshot>>,
@@ -234,7 +267,7 @@ pub(crate) struct ControlState {
     pub(crate) execution_policy: std::sync::RwLock<nuo_protocol::ExecutionPolicy>,
     /// Unified interaction controller governing human posture, stdin policy,
     /// and autonomous fallback behaviors.
-    pub(crate) interaction: Arc<nuo_guardrails::interaction::InteractionController>,
+    pub(crate) interaction: Arc<nuo_security::enforcement::interaction::InteractionController>,
     /// The single owner of parked human-decision oneshots
     /// (permission / ask_user / interactive input).
     pub(crate) human_broker: crate::human_broker::HumanRequestBroker,
@@ -242,7 +275,7 @@ pub(crate) struct ControlState {
     /// Command-aware safety policy for `bash`. This sits above the ordinary
     /// permission broker so broad approvals such as `bash *` cannot silently
     /// authorize destructive commands like `git reset --hard`.
-    pub(crate) bash_policy: std::sync::RwLock<nuo_guardrails::bash_policy::BashPolicy>,
+    pub(crate) bash_policy: std::sync::RwLock<nuo_security::enforcement::bash::BashPolicy>,
     /// Lifecycle event hooks (ADR-0025). Installed once at startup from the
     /// `[hooks]` config by the CLI; empty by default (subagents, tests). Read
     /// at the PreToolUse / PostToolUse / Stop insertion points. Held as a

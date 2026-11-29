@@ -131,7 +131,7 @@ pub fn draw_notice_view(
     };
     // The interaction channel still tints the topic label while the pointer
     // rests on it. Keyboard focus no longer paints a band under the head
-    // (ADR-0145, amended): the pane wash lifts the transcript surface and the
+    // (ADR-0145, amended): the focus lift raises the whole frame and the
     // entry's own marker cell — painted by the caller into the reserved gutter —
     // names the row, so the notice's severity tone stays exactly what it was.
     let interaction = Interaction::from_hover_focused(hovered, focused);

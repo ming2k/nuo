@@ -449,7 +449,7 @@ pub fn storage_init_detail_label(detail: &nuo_protocol::StorageInitDetail) -> St
             format!("backing up database before v{target_version}")
         }
         nuo_protocol::StorageInitDetail::Migrating { step, total, name } => {
-            format!("migrating database ({step}/{total} · {name})")
+            format!("migrating database ({step}/{total}  {name})")
         }
         nuo_protocol::StorageInitDetail::Verifying => "verifying database integrity".to_string(),
     }
@@ -475,7 +475,7 @@ pub fn server_phase_status_at(phase: &nuo_protocol::ServerPhase, now_ms: u64) ->
             let label = match detail {
                 Some(detail) => format!("{}…{suffix}", storage_init_detail_label(detail)),
                 None => format!(
-                    "initializing server · {}…{suffix}",
+                    "initializing server  {}…{suffix}",
                     server_init_stage_label(*stage)
                 ),
             };
@@ -494,10 +494,10 @@ pub fn server_phase_status_at(phase: &nuo_protocol::ServerPhase, now_ms: u64) ->
 pub fn thread_phase_status(phase: &nuo_protocol::ThreadPhase) -> Option<&'static str> {
     match phase {
         nuo_protocol::ThreadPhase::Preparing { stage } => Some(match stage {
-            nuo_protocol::PrepareStage::Thread => "preparing · thread store…",
-            nuo_protocol::PrepareStage::Provider => "preparing · provider…",
-            nuo_protocol::PrepareStage::Skills => "preparing · skills…",
-            nuo_protocol::PrepareStage::Hooks => "preparing · hooks…",
+            nuo_protocol::PrepareStage::Thread => "preparing  thread store…",
+            nuo_protocol::PrepareStage::Provider => "preparing  provider…",
+            nuo_protocol::PrepareStage::Skills => "preparing  skills…",
+            nuo_protocol::PrepareStage::Hooks => "preparing  hooks…",
         }),
         nuo_protocol::ThreadPhase::Ready => None,
         nuo_protocol::ThreadPhase::Failed { .. } => Some("thread setup failed"),
@@ -511,7 +511,7 @@ pub fn resuming_thread_status(short_id: &str, phase: &nuo_protocol::ThreadPhase)
     match phase {
         nuo_protocol::ThreadPhase::Preparing { stage } => {
             format!(
-                "resuming {short_id} · preparing {}…",
+                "resuming {short_id}  preparing {}…",
                 prepare_stage_label(*stage)
             )
         }
@@ -681,7 +681,7 @@ fn guidance_section(
                 match detail {
                     Some(detail) => {
                         let text = format!(
-                            "Initializing Nuo server · {}…{elapsed}",
+                            "Initializing Nuo server  {}…{elapsed}",
                             storage_init_detail_label(&detail)
                         );
                         vec![Line::from(vec![Span::styled(text, info)])]
@@ -689,7 +689,7 @@ fn guidance_section(
                     None => {
                         let tail = format!("…{elapsed}");
                         vec![Line::from(vec![
-                            Span::styled("Initializing Nuo server · ", muted),
+                            Span::styled("Initializing Nuo server  ", muted),
                             Span::styled(server_init_stage_label(stage), info),
                             Span::styled(tail, muted),
                         ])]
@@ -726,7 +726,7 @@ fn guidance_section(
             nuo_protocol::ThreadPhase::Preparing { stage } => vec![Line::from(vec![
                 Span::styled("Resuming ", muted),
                 Span::styled(short_id, info),
-                Span::styled(" · preparing ", muted),
+                Span::styled("  preparing ", muted),
                 Span::styled(prepare_stage_label(stage), info),
                 Span::styled("…", muted),
             ])],

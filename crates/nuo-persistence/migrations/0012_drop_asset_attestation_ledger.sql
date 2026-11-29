@@ -1,0 +1,19 @@
+-- Retire the parallel asset-attestation ledger's storage (ADR-0274
+-- `[INV-SEC-11]`).
+--
+-- `AssetAttestationLedger` kept its own key space (`attestation:loc:<locator>`)
+-- with its own status vocabulary and its own expiry model, beside
+-- `workspace_trust_grants`. Both answered one question — "has a human decided
+-- about this external thing?" — and the second answer is what let
+-- `compute_user_assets_trust` derive a trust state by *counting rows*.
+--
+-- The user plane now uses the one table: `workspace_key = 'user'`, `domain =
+-- 'mcp:<name>'`, and the asset's `AssetSpec` fingerprint lands in `digest`.
+--
+-- The old rows are **not** translated. Their fingerprints were computed over
+-- `AssetSpec` (`process\0<argv>` / `endpoint\0<url>`), a different serialization
+-- from the trust `digest` column, so a translation is a re-derivation under a
+-- different function — and a mistranslated fingerprint is a *widened* grant
+-- (RFC-0007 §11.1). Every user asset comes up `Quarantined` once and the user
+-- re-trusts through the gate they already know.
+DELETE FROM kv_store WHERE key LIKE 'attestation:loc:%';

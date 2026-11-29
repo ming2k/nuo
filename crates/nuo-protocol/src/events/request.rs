@@ -309,10 +309,15 @@ pub enum AgentRequest {
         model_id: String,
         overrides: crate::model::CapabilityOverrides,
     },
-    /// Edit settings for one model/channel of a connection. This is
-    /// intentionally channel-scoped: OpenAI effort and Anthropic
-    /// effort/thinking can vary by model even when the provider endpoint/key are
-    /// shared.
+    /// Edit settings for one model/channel of a connection (ADR-0277).
+    ///
+    /// - `overrides` (`capability_overrides`) are route-intrinsic and always
+    ///   persist to `RouteSettingsStore`.
+    /// - `effort` and `thinking` tunings are thread-scoped when `(connection,
+    ///   model)` is the active route of the target thread (persisting to
+    ///   `ProviderSelection::tunings` without mutating global route defaults),
+    ///   and route-scoped when editing a non-active model (updating
+    ///   `RouteSettingsStore` defaults for future threads/switches).
     EditConnectionModel {
         connection: String,
         model: String,
@@ -322,20 +327,6 @@ pub enum AgentRequest {
         /// overrides untouched; `Some(record)` replaces them wholesale (an
         /// empty record clears them). Persisted per (instance, model) in the
         /// route-settings **state** store, never in config.
-        overrides: Option<crate::model::CapabilityOverrides>,
-    },
-    /// Edit the per-model reasoning settings (Anthropic effort/thinking) for a
-    /// **built-in** model, persisted into the `[model_reasoning."<model-id>"]`
-    /// table. This is the model-level counterpart to `EditConnectionModel`:
-    /// built-in providers (e.g. `anthropic`) have no user-editable channels, so
-    /// their per-model reasoning knobs live in this shared table keyed by model
-    /// id rather than on a channel. ADR-0045.
-    EditModelReasoning {
-        model: String,
-        effort: Option<String>,
-        thinking: Option<bool>,
-        /// Capability overrides (layer 1) — same semantics as
-        /// [`AgentRequest::EditConnectionModel::overrides`].
         overrides: Option<crate::model::CapabilityOverrides>,
     },
     /// Delete a connection: drop the entry from `connections.toml`, remove its

@@ -43,7 +43,7 @@ pub fn matcher_matches(matcher: &str, tool_name: &str) -> bool {
     }
 }
 
-pub use nuo_guardrails::{HookSideEffects, PreToolUseVerdict};
+pub use nuo_security::{HookSideEffects, PreToolUseVerdict};
 
 /// The set of hooks installed on an [`crate::Agent`]. Built once at startup
 /// (from the `[hooks]` config, by the CLI) and read at every lifecycle point,

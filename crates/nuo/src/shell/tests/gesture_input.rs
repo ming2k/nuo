@@ -155,8 +155,11 @@ async fn f1_and_alt_h_open_help_dialog() {
     assert_eq!(app.active_dialog(), None);
 }
 
+/// ADR-0151 `[INV-PLANE-02]`: the Help modal is a pure read-only reference
+/// card. Clicking a body row selects nothing and launches nothing, while the
+/// footer band still dismisses.
 #[tokio::test]
-async fn help_dialog_mouse_row_click_executes_action() {
+async fn help_dialog_body_click_is_inert_and_footer_dismisses() {
     let (mut app, _tmp) = seeded_app();
     let mut terminal = graticule::TestTerminal::new(80, 24);
     paint(&mut app, &mut terminal);
@@ -185,24 +188,36 @@ async fn help_dialog_mouse_row_click_executes_action() {
         .bounds(modal_key)
         .expect("help modal mounted");
 
-    // Line 1 in Thread scene is Notices (body_top is at bounds.y + 3, line 1 is at bounds.y + 4)
-    let notices_y = bounds.y + 4;
+    // A body row (body_top is `bounds.y + 3`) is inert: the dialog stays open
+    // and no other surface is launched behind the user's back.
     send(
         &mut app,
         &mut terminal,
         mouse(
             MouseEventKind::Down(MouseButton::Left),
             bounds.x + 5,
-            notices_y,
+            bounds.y + 4,
         ),
     )
     .await;
-
-    // Clicking Notices row dismissed Help and opened Notices dialog
     assert_eq!(
         app.active_dialog(),
-        Some(crate::shell::surfaces::DialogKind::Notices)
+        Some(crate::shell::surfaces::DialogKind::Help),
+        "clicking a Help body row must not dismiss or dispatch"
     );
+
+    // The footer band dismisses.
+    send(
+        &mut app,
+        &mut terminal,
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            bounds.x + 5,
+            bounds.y + bounds.height.saturating_sub(1),
+        ),
+    )
+    .await;
+    assert_eq!(app.active_dialog(), None, "footer click closes Help");
 }
 
 /// A mounted keyboard-modal component (`ConfigDropdown`) has no claim on the

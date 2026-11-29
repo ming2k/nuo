@@ -53,7 +53,7 @@ pub(crate) fn tool_summary_line(
 /// `usize::MAX - 1` for reasoning traces.
 ///
 /// `bg` is the row's surface — the page tone. Keyboard ownership is **not**
-/// expressed here (ADR-0145, amended): the pane wash and the entry marker are
+/// expressed here (ADR-0145, amended): the focus lift and the entry marker are
 /// painted once each by `crate::focus_plane`, so a summary line is the same
 /// line whether or not the keyboard is on it. That is what keeps the disclosure
 /// and lifecycle tones the caller resolved intact.

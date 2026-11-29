@@ -10,8 +10,8 @@
 //! Nothing here re-measures. The one plan the assembler produced is the one
 //! value every reader starts from (`[INV-CTXPLAN-07]`).
 use nuo_protocol::{
-    ContextMeasurement, ContextNotice, ContextPlan, ContextPlanView, PlannedBlock,
-    PlannedBlockView, PrefixDrift,
+    BaselineDrift, ContextMeasurement, ContextNotice, ContextPlan, ContextPlanView, DriftBasis,
+    PlannedBlock, PlannedBlockView, PrefixDrift,
 };
 
 /// Project one measured plan into the operator-facing wire shape.
@@ -40,6 +40,9 @@ pub fn view(
         fixed_tokens: plan.fixed_tokens,
         notices: plan.notices.clone(),
         drift: plan.drift.clone(),
+        drift_basis: plan.drift_basis.clone(),
+        baseline_drift: plan.baseline_drift.clone(),
+        epoch: plan.epoch,
         window_tokens,
         instructions_ceiling_tokens,
         estimate: measurement.estimate,
@@ -142,7 +145,14 @@ pub fn render_table(view: &ContextPlanView) -> String {
         }
     }
 
-    out.push_str(&format!("\ndrift: {}\n", describe_drift(&view.drift)));
+    out.push_str(&format!(
+        "\ndrift: {}\n",
+        describe_drift(&view.drift, &view.drift_basis)
+    ));
+    out.push_str(&format!(
+        "baseline: {}\n",
+        describe_baseline(&view.baseline_drift, view.epoch)
+    ));
     out
 }
 
@@ -178,14 +188,50 @@ fn notice_kind_label(notice: &ContextNotice) -> &'static str {
     }
 }
 
-fn describe_drift(drift: &PrefixDrift) -> String {
-    match drift {
-        PrefixDrift::None => "none (cacheable prefix unchanged)".to_string(),
+fn describe_drift(drift: &PrefixDrift, basis: &DriftBasis) -> String {
+    let against = match basis {
+        DriftBasis::None => " (no comparison: first request in this process)".to_string(),
+        DriftBasis::PreviousRequest => " (vs previous request)".to_string(),
+        DriftBasis::ThreadBaseline { epoch } => {
+            format!(" (vs thread baseline epoch {epoch}; a build change, not a defect)")
+        }
+    };
+    let movement = match drift {
+        PrefixDrift::None => "none - cacheable prefix unchanged".to_string(),
         PrefixDrift::Suffix { blocks } => format!("suffix moved: {blocks:?}"),
+        PrefixDrift::Head { blocks } if drift.is_defect_against(basis) => {
+            format!("DEFECT - a frame/frozen block moved with no route change: {blocks:?}")
+        }
         PrefixDrift::Head { blocks } => {
-            format!("DEFECT — a frame/frozen block moved with no route change: {blocks:?}")
+            format!("head moved: {blocks:?} (explained by the comparison basis)")
         }
         PrefixDrift::Route => "route changed (expected)".to_string(),
+    };
+    format!("{movement}{against}")
+}
+
+/// Render the frozen-context comparison: the question a reopened thread asks.
+fn describe_baseline(drift: &BaselineDrift, epoch: Option<u64>) -> String {
+    let epoch = epoch.map_or_else(|| "none".to_string(), |epoch| format!("epoch {epoch}"));
+    match drift {
+        BaselineDrift::None => format!(
+            "{epoch}; project context on disk matches the baseline (every later request is \
+             assembled from the frozen copy)"
+        ),
+        BaselineDrift::Moved {
+            inputs,
+            instructions_moved,
+        } => {
+            let what = if *instructions_moved {
+                "PROJECT RULES MOVED"
+            } else {
+                "reference data moved"
+            };
+            format!(
+                "{epoch}; {what} since the baseline: {inputs:?}. The thread keeps assembling from \
+                 the frozen copy; `/context rebase` adopts the current files as the next epoch."
+            )
+        }
     }
 }
 
@@ -215,6 +261,7 @@ mod tests {
             elision: None,
             active: true,
             inactive_reason: None,
+            digest: nuo_protocol::content_digest(body.as_bytes()),
         }
     }
 
@@ -255,15 +302,46 @@ mod tests {
     }
 
     #[test]
-    fn a_head_drift_is_rendered_as_a_defect() {
+    fn a_head_drift_is_a_defect_only_against_the_previous_request() {
         let plan = ContextPlan {
             drift: PrefixDrift::Head {
                 blocks: vec!["agent.precedence".to_owned()],
             },
             ..Default::default()
         };
+        let live = view(&measurement(plan.clone()), 0, 0);
+        assert!(live.drift_is_defect(), "a live head move is a defect");
+
+        let from_baseline = view(&measurement(plan), 0, 0);
+        let mut from_baseline = from_baseline;
+        from_baseline.drift_basis = DriftBasis::ThreadBaseline { epoch: 0 };
+        assert!(
+            !from_baseline.drift_is_defect(),
+            "the same movement against a thread baseline is an upgraded build, \
+             not an impure source"
+        );
+    }
+
+    #[test]
+    fn the_baseline_drift_and_epoch_survive_the_wire() {
+        let plan = ContextPlan {
+            drift_basis: DriftBasis::ThreadBaseline { epoch: 3 },
+            baseline_drift: BaselineDrift::Moved {
+                inputs: vec!["project_rules".to_string()],
+                instructions_moved: true,
+            },
+            epoch: Some(3),
+            ..Default::default()
+        };
         let view = view(&measurement(plan), 0, 0);
-        assert!(render_table(&view).contains("DEFECT"));
+        let json = serde_json::to_string(&view).expect("view serializes");
+        let restored: ContextPlanView = serde_json::from_str(&json).expect("view decodes");
+        assert_eq!(
+            restored.drift_basis,
+            DriftBasis::ThreadBaseline { epoch: 3 }
+        );
+        assert_eq!(restored.epoch, Some(3));
+        assert!(restored.baseline_drift.moved_instructions());
     }
 
     #[test]

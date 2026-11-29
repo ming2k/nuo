@@ -26,10 +26,10 @@ fn format_reconnecting_label(
 ) -> String {
     match delay_ms {
         Some(ms) if ms > 0 => format!(
-            "Reconnecting to {endpoint} ({attempt}/{max_attempts}, retrying in {:.1}s · Esc to cancel)…",
+            "Reconnecting to {endpoint} ({attempt}/{max_attempts}, retrying in {:.1}s  Esc to cancel)…",
             (ms as f64) / 1000.0
         ),
-        _ => format!("Reconnecting to {endpoint} ({attempt}/{max_attempts} · Esc to cancel)…"),
+        _ => format!("Reconnecting to {endpoint} ({attempt}/{max_attempts}  Esc to cancel)…"),
     }
 }
 
@@ -283,7 +283,7 @@ pub(crate) fn project_landing_guidance(app: &App) -> render::LandingGuidance {
 /// redraws so fullscreen scenes, overlays, startup gates, and non-rotating
 /// guidance states never incur idle repaints.
 pub(crate) fn project_carousel_active(app: &App) -> bool {
-    if app.surfaces.pre_attach.is_some()
+    if app.trust_review_open()
         || (app.surfaces.startup_overlay == crate::shell::StartupOverlay::SessionsPicker
             && app.active_dialog() == Some(crate::shell::surfaces::DialogKind::Threads))
     {
@@ -321,12 +321,19 @@ fn project_thread_tab_status(app: &App, thread_id: &str, viewed_session_id: &str
         .map(|row| row.status);
     let inst = app.threads.get(thread_id);
 
-    // 1. Attention (human gate) wins over everything.
+    // 1. Attention (human gate) wins over everything. A pending workspace-trust
+    //    review counts: it is a decision the thread cannot proceed past, and the
+    //    tab strip is how a parked review stays discoverable while the user is
+    //    looking at another tab. Without it a background tab that owes a security
+    //    decision would paint as idle — the one state that promises there is
+    //    nothing to do.
     let viewed_awaiting_human = thread_id == viewed_session_id
         && (app.human.pending_permission.is_some()
             || app.human.question.is_some()
             || app.human.pending_input.is_some());
+    let owes_trust_review = inst.is_some_and(|t| t.trust_review.is_some());
     if viewed_awaiting_human
+        || owes_trust_review
         || matches!(
             host_status,
             Some(

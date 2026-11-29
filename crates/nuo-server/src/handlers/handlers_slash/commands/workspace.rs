@@ -343,8 +343,8 @@ pub(crate) async fn trust(env: SlashEnv<'_>, name: &str, args: &str, parts: &[&s
             TrustRoute::DenyAll | TrustRoute::Deny(TrustDomain::UserAssets) => {
                 // A workspace-free session's only project-supplied assets are
                 // user-level MCP servers, so a refusal here is exactly the
-                // `deny_user_assets` path — the same one the pre-attach gate
-                // uses for unselected user rows.
+                // `deny_user_assets` path — the same one the trust
+                // review uses for unselected user rows.
                 let denied = crate::handlers::handlers_slash::security_ops::deny_user_assets();
                 let effective = nuo_persistence::config::Config::load();
                 let mcp_report = mcp_runtime.reconfigure(effective.mcp.clone()).await;

@@ -77,8 +77,8 @@ pub fn draw_tool_step(
         _ => Some(status_color),
     };
     let interaction = Interaction::from_hover_focused(hovered, focused);
-    // Keyboard ownership is *not* resolved here (ADR-0145, amended): the pane
-    // wash and the entry marker are painted once each by
+    // Keyboard ownership is *not* resolved here (ADR-0145, amended): the frame's
+    // focus lift and the entry marker are painted once each by
     // `crate::focus_plane`, so this row renders identically whichever plane
     // holds the keyboard. That is what lets the summary keep the tone this call
     // resolved for the page — the earlier full-width focus band had to invert a

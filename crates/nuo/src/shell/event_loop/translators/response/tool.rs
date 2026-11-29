@@ -35,7 +35,7 @@ impl TranslatorState {
                 )
                 .await;
                 let (provider, model) = self.attribution_for(&session_id);
-                let effort = self.picker_effort_for(&session_id);
+                let effort = self.thread_effort_for(&session_id);
                 let Some(context) = ctx.turn_context else {
                     return;
                 };
@@ -93,7 +93,7 @@ impl TranslatorState {
                 .await;
 
                 let (provider, model) = self.attribution_for(&session_id);
-                let effort = self.picker_effort_for(&session_id);
+                let effort = self.thread_effort_for(&session_id);
                 self.thread_mut(&session_id).retry_progress = None;
                 let Some(context) = ctx.turn_context else {
                     return;

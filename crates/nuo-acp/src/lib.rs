@@ -57,8 +57,9 @@ pub use intent::{
 };
 pub use manifest::AgentManifest;
 pub use routing::{
-    AgentPresence, AgentRouter, AllowAllPolicy, Fabric, FabricMember, FnRoutingPolicy, Mailbox,
-    MailboxCore, MailboxHandle, PresenceTracker, RoutingDecision, RoutingPolicy,
+    AgentPresence, AgentRouter, AllowAllPolicy, BoundaryEnforcement, Fabric, FabricMember,
+    FnRoutingPolicy, Mailbox, MailboxCore, MailboxHandle, PresenceTracker, RoutingDecision,
+    RoutingPolicy,
 };
 pub type Timeline = Channel;
 pub use signature::{

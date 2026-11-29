@@ -37,6 +37,27 @@ fn validate_url(label: &str, value: &str) -> Result<(), String> {
         .map_err(|error| format!("Invalid {label}: {error}"))
 }
 
+/// Validate the stored endpoint against the provider that currently declares
+/// it.
+///
+/// The check is derived from the capability, never from a provider id, so a
+/// second self-hosted vendor is covered the moment it declares
+/// `UserSupplied`. An empty slot is *not* an error: the selection is kept and
+/// the provider is reported as needing setup.
+fn validate_selected_endpoint(web: &nuo_protocol::WebConfig) -> Result<(), String> {
+    if web
+        .provider
+        .capability()
+        .is_none_or(|capability| capability.endpoint != WebEndpointRequirement::UserSupplied)
+    {
+        return Ok(());
+    }
+    match web.search_endpoint() {
+        Some(endpoint) => validate_url("web search endpoint", endpoint),
+        None => Ok(()),
+    }
+}
+
 fn validate_credential_target(axis: WebProviderAxis, provider_id: &str) -> Result<(), String> {
     let known = web_provider_capabilities()
         .into_iter()
@@ -124,7 +145,7 @@ pub async fn update(
     }
     if let Some(endpoint) = update.searxng_url.as_deref().map(str::trim) {
         if !endpoint.is_empty()
-            && let Err(error) = validate_url("SearXNG endpoint", endpoint)
+            && let Err(error) = validate_url("web search endpoint", endpoint)
         {
             let _ = resp_tx.send(AgentResponse::Error(error));
             return;
@@ -132,13 +153,11 @@ pub async fn update(
         next.searxng_url = (!endpoint.is_empty()).then(|| endpoint.to_string());
     }
 
-    // Capabilities with user-supplied endpoints remain selected while incomplete;
-    // the frontend can therefore guide the user to fill the required field.
-    if let Some(capability) = next.provider.capability()
-        && capability.endpoint == WebEndpointRequirement::UserSupplied
-        && let Some(endpoint) = next.searxng_url.as_deref()
-        && let Err(error) = validate_url("web search endpoint", endpoint)
-    {
+    // Capabilities with user-supplied endpoints remain selected while
+    // incomplete; the frontend can therefore guide the user to fill the
+    // required field. Validation is per selected provider, not per vendor id:
+    // the endpoint belongs to whichever provider declared it.
+    if let Err(error) = validate_selected_endpoint(&next) {
         let _ = resp_tx.send(AgentResponse::Error(error));
         return;
     }
@@ -147,7 +166,7 @@ pub async fn update(
     if let Err(error) = config.save_preserving_connection_selection() {
         config.web = previous;
         let _ = resp_tx.send(AgentResponse::Error(format!(
-            "Could not save [web] to config.toml: {error}"
+            "Could not save `[web]` to agent.toml: {error}"
         )));
         return;
     }
@@ -187,8 +206,32 @@ mod tests {
             .filter(|capability| capability.axis == WebProviderAxis::Reader)
             .map(|capability| capability.id)
             .collect();
-        assert_eq!(readers, [WebReaderProvider::Jina.id()]);
+        assert_eq!(
+            readers,
+            [
+                WebReaderProvider::Jina.id(),
+                WebReaderProvider::Firecrawl.id(),
+                WebReaderProvider::Deepseek.id(),
+            ]
+        );
         assert!(WebSearchProvider::Exa.capability().is_some());
+        // Every advertised provider must be buildable: a fixed endpoint is the
+        // vendor's own, and a user-supplied one is the user's to fill in. What
+        // must never happen is advertising a provider with neither.
+        for capability in web_provider_capabilities() {
+            match capability.endpoint {
+                WebEndpointRequirement::Fixed => assert!(
+                    capability.default_endpoint.is_some(),
+                    "{} advertises a fixed endpoint but names none",
+                    capability.id
+                ),
+                WebEndpointRequirement::UserSupplied => assert!(
+                    capability.default_endpoint.is_none(),
+                    "{} must not ship a default for a user-supplied endpoint",
+                    capability.id
+                ),
+            }
+        }
     }
 
     #[tokio::test]
@@ -310,6 +353,99 @@ mod tests {
         assert!(
             Credentials::load()
                 .web_credential(WebProviderAxis::Search, "tavily")
+                .is_none()
+        );
+    }
+
+    /// Every vendor the panel can select must be persistable and hot-applied
+    /// through the same patch path — this is the server half of "is it wired?",
+    /// covering both axes and the vendors added after the original two.
+    #[tokio::test]
+    async fn every_advertised_vendor_selection_persists_and_hot_applies() {
+        let (_sandbox, _root) = sandbox();
+
+        for capability in web_provider_capabilities() {
+            let mut config = Config::default();
+            let shared = SharedWebConfig::new(
+                resolve_web_config(&config.web, &Credentials::default()).runtime,
+            );
+            let (tx, mut rx) = mpsc::unbounded_channel();
+
+            let update_patch = match capability.axis {
+                WebProviderAxis::Search => WebConfigUpdate {
+                    expected_revision: 0,
+                    provider: Some(capability.id.parse().expect("advertised search id parses")),
+                    ..Default::default()
+                },
+                WebProviderAxis::Reader => WebConfigUpdate {
+                    expected_revision: 0,
+                    reader: Some(capability.id.parse().expect("advertised reader id parses")),
+                    ..Default::default()
+                },
+            };
+            update(&mut config, &shared, update_patch, &tx).await;
+
+            let AgentResponse::WebSearchConfigUpdated(view) = rx.recv().await.unwrap() else {
+                panic!("{} must be accepted as a selection", capability.id);
+            };
+            assert_eq!(view.revision, 1, "{} advanced the revision", capability.id);
+            assert_eq!(shared.revision(), 1);
+            match capability.axis {
+                WebProviderAxis::Search => assert_eq!(view.provider.id(), capability.id),
+                WebProviderAxis::Reader => assert_eq!(view.reader.id(), capability.id),
+            }
+            // The selection is durable: the resolved runtime the tools consume
+            // names the same vendor the panel reported.
+            match capability.axis {
+                WebProviderAxis::Search => {
+                    assert_eq!(shared.get().behavior.provider.id(), capability.id)
+                }
+                WebProviderAxis::Reader => {
+                    assert_eq!(shared.get().behavior.reader.id(), capability.id)
+                }
+            }
+        }
+    }
+
+    /// A credential for an unadvertised vendor is refused: the credential
+    /// store is keyed by provider id, so an unknown id would otherwise create a
+    /// secret no vendor can ever resolve.
+    #[tokio::test]
+    async fn a_credential_for_an_unadvertised_vendor_is_refused() {
+        let (_sandbox, _root) = sandbox();
+        let mut config = Config::default();
+        let shared =
+            SharedWebConfig::new(resolve_web_config(&config.web, &Credentials::default()).runtime);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        update(
+            &mut config,
+            &shared,
+            WebConfigUpdate {
+                expected_revision: 0,
+                credential: Some(WebCredentialUpdate {
+                    axis: WebProviderAxis::Search,
+                    provider_id: "not-a-vendor".into(),
+                    value: "k".into(),
+                }),
+                ..Default::default()
+            },
+            &tx,
+        )
+        .await;
+
+        let AgentResponse::Error(message) = rx.recv().await.unwrap() else {
+            panic!("an unknown credential target must be refused");
+        };
+        assert!(message.contains("not-a-vendor"), "{message}");
+        assert_eq!(
+            shared.revision(),
+            0,
+            "a refusal must not advance the revision"
+        );
+        assert!(
+            Credentials::load()
+                .web_credential(WebProviderAxis::Search, "not-a-vendor")
                 .is_none()
         );
     }

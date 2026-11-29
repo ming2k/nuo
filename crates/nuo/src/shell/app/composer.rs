@@ -507,6 +507,17 @@ impl App {
     ///    - Non-thread scenes without composer claim `CaretOwner::None`.
     pub fn caret_owner(&self) -> CaretOwner {
         use crate::shell::surfaces::{DialogKind, SheetKind};
+        // The workspace-trust review replaces the thread body: there is no
+        // composer behind it, and nothing on it takes text. Claiming the caret
+        // would anchor the host IME over a decision that only keys answer.
+        //
+        // Gated on the same predicate the keyboard path uses, not on the bare
+        // "is mounted" one: an overlay that renders *above* the review owns the
+        // caret question in its own right, and a review parked behind another
+        // tab's foreground is not this surface's business.
+        if self.trust_review_owns_keyboard() {
+            return CaretOwner::None;
+        }
         if self.surfaces.surfaces.active_overlay().is_some() || self.active_sheet().is_some() {
             // Dialog key reference overlay suppresses caret
             if self.dialog_keys() {

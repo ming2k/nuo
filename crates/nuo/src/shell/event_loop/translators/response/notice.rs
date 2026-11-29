@@ -58,22 +58,24 @@ impl TranslatorState {
     pub(super) async fn handle_notice_event(&mut self, session_id: String, event: RoundEvent) {
         match event {
             RoundEvent::Notice(notice) => {
-                // While the PreAttach trust gate owns the screen, a
-                // trust **failure** is the gate's round-trip outcome
-                // (the server could not persist the grant) — deliver it
-                // to the surface so the failure renders where the
-                // submitting spinner was, instead of burying it in a
-                // transcript the full-screen interstitial hides. The
-                // applier drops it when no gate is mounted, so
-                // in-session failures keep their normal disclosure.
+                // A trust **failure** is the review surface's round-trip
+                // outcome (the server could not persist the decision) — deliver
+                // it to the thread that owes the decision so the failure renders
+                // where the in-flight notice was, instead of burying it in a
+                // transcript the review is currently hiding. The applier drops it
+                // when no review is mounted there, so an in-session failure keeps
+                // its normal disclosure.
                 //
-                // Only `TrustFailure` is intercepted. A
-                // `TrustChanged` *condition* is what opened the gate in
-                // the first place; feeding it here would render the
-                // workspace's own state as if it were an error.
+                // Only `TrustFailure` is intercepted. A `TrustChanged`
+                // *condition* is what mounted the review in the first place;
+                // feeding it here would render the workspace's own posture as if
+                // it were an error.
                 if notice.kind == nuo_tool::NoticeKind::TrustFailure {
                     self.mutations
-                        .send(M::PreAttachAttestationError(notice.render_text()))
+                        .send(M::TrustReviewAttestationError {
+                            thread_id: Some(session_id.clone()),
+                            message: notice.render_text(),
+                        })
                         .await;
                 }
                 // The layer is derived from the surface context,

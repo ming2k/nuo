@@ -19,7 +19,7 @@
 //! Transparent FakeIP proxies (Clash/Mihomo/sing-box/Surge) synthesize
 //! `198.18.0.0/15` (RFC 2544 benchmarking space) — and on dual-stack configs,
 //! paired IPv6 addresses in `fc00::/18` — for public domain lookups.
-//! [`validate_resolved_ips`] permits `198.18.0.0/15` (and paired `fc00::/18`
+//! `validate_resolved_ips` permits `198.18.0.0/15` (and paired `fc00::/18`
 //! when an IPv4 FakeIP is present in the same answer) **only** when resolved
 //! from a genuine domain name. Direct FakeIP literals (standard, IPv4-mapped
 //! IPv6, and legacy numeric/hex/octal IPv4 forms), standalone `fc00::/18`, and
@@ -33,8 +33,8 @@ use std::pin::Pin;
 pub use netune::is_public_ip;
 use netune::{DnsResolver, NetError, SystemResolver};
 
-/// [`DnsResolver`] that enforces [`validate_resolved_ips`] on every connection
-/// and every redirect hop immediately before TCP dial.
+/// [`DnsResolver`] that runs the crate-private `validate_resolved_ips` policy
+/// on every connection and every redirect hop immediately before TCP dial.
 ///
 /// Because `netune` dials the exact [`SocketAddr`] list returned by this
 /// resolver without re-resolving, placing the SSRF check here closes both

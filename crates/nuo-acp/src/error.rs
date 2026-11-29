@@ -40,6 +40,12 @@ pub enum ProtocolError {
 
     #[error("routing policy denied delivery: {0}")]
     PolicyDenied(String),
+
+    /// An envelope was refused at the zero-trust admission boundary
+    /// (`[INV-ACP-02]`). Carries the typed reason so a caller can tell a missing
+    /// signature from a forged one.
+    #[error("envelope rejected at the boundary: {0}")]
+    AdmissionRejected(crate::signature::AdmissionRejection),
 }
 
 pub type Result<T> = std::result::Result<T, ProtocolError>;

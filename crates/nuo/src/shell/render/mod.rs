@@ -42,6 +42,12 @@ use nuo_view::disclosure::draw_sticky_anchor_if_needed;
 /// boundary instead of the presentation crate depending on the shell's
 /// interaction state machine.
 pub use nuo_view::focus_plane::FocusPlane;
+/// The frame's resolved paint contract for one keyboard-ownership state: the theme
+/// every renderer must paint with, plus the cue the theme cannot carry (ADR-0145,
+/// amended). Re-exported for the same reason as [`FocusPlane`] — the shell hands the
+/// contract from the stage draw to the composer, model bar and overlay families, all
+/// of which live in this crate.
+pub use nuo_view::focus_plane::FramePaint;
 use nuo_view::footer_stack;
 pub(crate) use nuo_view::footer_stack::{
     FooterRow, FooterRowId, PlacedFooter, rect_of as footer_rect,
@@ -170,10 +176,55 @@ pub(crate) fn draw_too_small(frame: &mut Frame, theme: &Theme) {
 }
 
 pub struct TranscriptProps<'a> {
+    /// Everything the shared stage chrome needs.
+    pub stage: StageProps<'a>,
     pub messages: &'a [TranscriptMessage],
     pub scroll: usize,
     pub selection: &'a SelectionState,
     pub cell_selection: Option<&'a CellDragInfo>,
+    /// When set, the view is zoomed into a subagent task: `messages` is the
+    /// focused task's child stream. The head band's scene row names the scene
+    /// `subagent` and carries the task's typed `role` + `label (i/n)` context (ADR-0268).
+    pub subagent_bar: Option<SubagentBarInfo>,
+    /// Message index of the step (tool step or reasoning trace) whose header
+    /// currently rests under the mouse pointer (inline or sticky pinned), so
+    /// the next draw lights it up to the intermediate hover tone as a click
+    /// affordance. `None` whenever the pointer is elsewhere or an overlay
+    /// modal is open.
+    pub hovered_step: Option<usize>,
+    /// Keyboard-focused activatable target. When `Some`, the matching entry is
+    /// painted in the focus chrome — a full-width `Theme::entry_focus_bg` band
+    /// behind its header row — so keyboard navigation via `Ctrl+P`/`Ctrl+N` has
+    /// a clear, unambiguous indicator that speaks in the same channel (and at
+    /// the same weight) as the composer's own focused panel. `None` means no
+    /// entry is highlighted.
+    pub focused_entry: Option<InteractiveTarget>,
+    /// Which layout strategy to arrange messages with. Selectable via
+    /// `[tui] transcript_layout`; defaults to [`layout::Strategy::TurnBand`].
+    pub layout: layout::Strategy,
+    /// Per-message laid-out height cache (Stage 2). Lets the transcript pass
+    /// skip the expensive text-wrapping of messages that are entirely outside
+    /// the viewport, turning per-frame layout from O(transcript) into
+    /// O(visible). The caller clears it whenever the transcript mutates, so an
+    /// entry is only ever read while its message's content is unchanged.
+    /// `None` outside the app loop (tests / showcase), where every lookup is a
+    /// miss — correct, just unoptimized.
+    ///
+    /// Owns the scroll-anchoring state too: on a width change [`HeightCache::prepare`]
+    /// promotes the last captured top-of-viewport anchor to the resolve pass,
+    /// and the pass writes its captured/resolved outputs back here for the app
+    /// loop to consume.
+    pub height_cache: Option<&'a mut HeightCache>,
+}
+
+/// Inputs for a thread-scene body draw.
+///
+/// The head band (tab strip + scene bar) and the footer stack are **stage
+/// chrome**: shared by every thread-scene body, owned by the stage helpers below,
+/// and never the business of a body renderer. Each body therefore says only what it paints into the space
+/// between them — which is what lets the trust review and the transcript be
+/// interchangeable without either one being able to paint over the other.
+pub struct StageProps<'a> {
     /// Transient running status shown in a thin bar above the input box.
     /// Empty / "idle" means the status bar is hidden; every other value
     /// (including "responding") keeps the bar up for the full round lifecycle.
@@ -210,10 +261,6 @@ pub struct TranscriptProps<'a> {
     /// the caller from the live keymap. `None` suppresses the hint entirely: the
     /// strip must never advertise a key nobody bound.
     pub interrupt_key: Option<crate::shell::keymap::Key>,
-    /// When set, the view is zoomed into a subagent task: `messages` is the
-    /// focused task's child stream. The head band's scene row names the scene
-    /// `subagent` and carries the task's typed `role` + `label (i/n)` context (ADR-0268).
-    pub subagent_bar: Option<SubagentBarInfo>,
     /// The head band's **scene row** (ADR-0024): the scene the user stands in,
     /// its context, and the session's run-mode flags + the `C-x menu` namespace
     /// pair. `None` suppresses the row entirely (non-app contexts).
@@ -229,61 +276,27 @@ pub struct TranscriptProps<'a> {
     /// Wall-clock instant the current round started, or `None` between rounds.
     /// Drives the muted `<elapsed>` segment in the activity bar.
     pub round_started_at: Option<std::time::Instant>,
-    /// Message index of the step (tool step or reasoning trace) whose header
-    /// currently rests under the mouse pointer (inline or sticky pinned), so
-    /// the next draw lights it up to the intermediate hover tone as a click
-    /// affordance. `None` whenever the pointer is elsewhere or an overlay
-    /// modal is open.
-    pub hovered_step: Option<usize>,
-    /// Keyboard-focused activatable target. When `Some`, the matching entry is
-    /// painted in the focus chrome — a full-width `Theme::entry_focus_bg` band
-    /// behind its header row — so keyboard navigation via `Ctrl+P`/`Ctrl+N` has
-    /// a clear, unambiguous indicator that speaks in the same channel (and at
-    /// the same weight) as the composer's own focused panel. `None` means no
-    /// entry is highlighted.
-    pub focused_entry: Option<InteractiveTarget>,
     /// Which peer plane owns the keyboard (ADR-0145).
     ///
-    /// The transcript's half of the crossing cue: while the transcript plane is
-    /// live it paints a focus rail in its left gutter, so `Shift-Tab` — which
-    /// lands on *browse*, with no entry highlighted — still visibly moves the
-    /// keyboard. Without it, one direction of the crossing had no cue at all and
-    /// the other had only the composer dimming.
+    /// The stage resolves it **once**, in `begin_stage_frame`, into a [`FramePaint`]
+    /// contract: the theme every rect of this frame must be painted through, plus the
+    /// cue that theme cannot carry. Everything drawn into the same frame afterwards —
+    /// the composer and model bar in the footer slot, the find bar, floats, overlays —
+    /// must use [`StageRender::paint`] rather than the palette directly, or it lands on
+    /// a different page level than the frame around it.
     pub focus_plane: FocusPlane,
+    /// The **base** palette. Never paint with it inside a stage body: it is the input
+    /// to the contract, not the contract. A body that needs a colour reads
+    /// [`StageRender::paint`]; the base is kept only so the plane question can be asked
+    /// of the palette the user actually loaded (see `FramePaint::resolve`).
     pub theme: &'a Theme,
-    /// Which layout strategy to arrange messages with. Selectable via
-    /// `[tui] transcript_layout`; defaults to [`layout::Strategy::TurnBand`].
-    pub layout: layout::Strategy,
-    /// Per-message laid-out height cache (Stage 2). Lets the transcript pass
-    /// skip the expensive text-wrapping of messages that are entirely outside
-    /// the viewport, turning per-frame layout from O(transcript) into
-    /// O(visible). The caller clears it whenever the transcript mutates, so an
-    /// entry is only ever read while its message's content is unchanged.
-    /// `None` outside the app loop (tests / showcase), where every lookup is a
-    /// miss — correct, just unoptimized.
-    ///
-    /// Owns the scroll-anchoring state too: on a width change [`HeightCache::prepare`]
-    /// promotes the last captured top-of-viewport anchor to the resolve pass,
-    /// and the pass writes its captured/resolved outputs back here for the app
-    /// loop to consume.
-    pub height_cache: Option<&'a mut HeightCache>,
 }
 
 /// Inputs for [`draw_project_landing`]: the project/workspace landing hero
 /// framed by the shared stage head band and footer stack.
 pub struct ProjectLandingProps<'a> {
-    pub activity: &'a str,
-    pub backoff: Option<&'a nuo_view::retry::RetryProgress>,
-    pub awaiting_permission: bool,
-    pub spinner_phase: usize,
-    pub input: &'a str,
-    pub queue_bar: QueueBarProps<'a>,
-    pub tasks_bar: TasksBarProps<'a>,
-    pub interrupt_key: Option<crate::shell::keymap::Key>,
-    pub page_hints: Option<view_header::ViewHints<'a>>,
-    pub tab_bar: Option<TabBarProps<'a>>,
-    pub thread_context: Option<ThreadContext<'a>>,
-    pub round_started_at: Option<std::time::Instant>,
+    /// Everything the shared stage chrome needs.
+    pub stage: StageProps<'a>,
     /// User-supplied logo lines loaded from `$XDG_CONFIG_HOME/nuo/logo.txt`.
     pub logo: Option<&'a [String]>,
     /// Layered readiness / setup / tour guidance projected by the shell.
@@ -292,7 +305,6 @@ pub struct ProjectLandingProps<'a> {
     pub carousel_index: usize,
     /// Live resolved keybindings for the capability carousel.
     pub carousel_keys: &'a CarouselKeys,
-    pub theme: &'a Theme,
 }
 
 /// Caches each transcript message's fully-laid-out height (in rows), keyed by
@@ -349,6 +361,15 @@ pub(crate) fn calculate_composer_height(viewport_size: Rect, input: &str) -> u16
 
 /// Layout information returned by [`draw_project_landing`] and [`draw_transcript`].
 pub struct StageRender {
+    /// The frame's keyboard-ownership paint contract (ADR-0145, amended).
+    ///
+    /// The stage resolved it once, from the *base* palette, and painted the whole
+    /// frame through it. Everything the shell draws into the same frame afterwards —
+    /// the composer in the footer slot above all — must use this theme, or it lands
+    /// on a different page level than the frame it sits in. Handing it back on the
+    /// render result is what makes "one frame, one page tone" a property of the
+    /// return value rather than a convention two other modules have to remember.
+    pub paint: FramePaint,
     /// The input box area.
     pub input_rect: Rect,
     /// The hint-bar area pinned directly below the input box (zero-sized when
@@ -399,8 +420,13 @@ pub struct StageRender {
 }
 
 impl StageRender {
-    fn empty() -> Self {
+    /// Nothing was painted (the terminal is below the usable minimum). The contract
+    /// still resolves from the caller's base palette *and its plane*, so a consumer
+    /// that draws anyway cannot invent its own page tone — and cannot disagree with
+    /// the notice it is drawn over.
+    fn empty(theme: &Theme, plane: FocusPlane) -> Self {
         Self {
+            paint: FramePaint::resolve(theme, plane),
             input_rect: Rect::default(),
             hint_rect: Rect::default(),
             footer: PlacedFooter::default(),
@@ -860,45 +886,38 @@ fn footer_content_rects(placed_footer: &PlacedFooter, plan: &FooterPlan) -> (Rec
     (input_rect, hint_rect)
 }
 
-/// Paint the transcript plane's own focus cue (ADR-0145, amended), in two
-/// scales, last so nothing can punch a hole in it:
+/// Paint the part of the transcript plane's cue that the theme cannot express
+/// (ADR-0145, amended), plus the entry marker — last, so nothing can punch a hole
+/// in either:
 ///
-/// 1. The **pane wash** — the whole viewport lifted one quiet step. It is a
-///    restyle pass rather than a paint pass because the transcript is composed
-///    of dozens of renderers that each pad their own tails with the page tone;
-///    a wash drawn first would be covered by the very content it sits under.
-/// 2. The **entry marker** — one cell in the highlighted entry's gutter, read
-///    back from the layout map (the sentinel row each entry kind already
-///    records) rather than from any renderer's cursor, so all five entry kinds
-///    answer identically and an off-screen entry simply has no marker.
+/// 1. The **rail fallback** ([`nuo_view::focus_plane::FocusCue`]). On a palette
+///    that can raise its page this is a no-op: the whole frame was painted with the
+///    lifted theme at the frame's first fill. On one that cannot (`Reset` page, or
+///    no channel headroom) it is the pane's two gutter columns.
+/// 2. The **entry marker** — one cell in the highlighted entry's gutter, read back
+///    from the layout map (the sentinel row each entry kind already records) rather
+///    than from any renderer's cursor, so all five entry kinds answer identically
+///    and an off-screen entry simply has no marker.
 ///
-/// Both are zero-layout: no row added, no column moved. The marker is painted
-/// from the **base** theme: it is a fixed absolute mark, not a surface, so it
-/// must not be lifted (and on a lifted theme its own derivation would report
-/// the pane as wash-less).
-fn draw_pane_focus_cues(
+/// Both are zero-layout: no row added, no column moved. The marker is painted from
+/// the **frame's** theme, so its cell background is the page the frame is actually
+/// on rather than an unlifted notch in it.
+fn draw_focus_cues(
     frame: &mut Frame<'_>,
     layout_map: &LayoutMap,
     transcript_area: Rect,
     band: Rect,
-    focus_plane: FocusPlane,
+    paint: FramePaint,
     focused_entry: Option<InteractiveTarget>,
-    base_theme: &Theme,
 ) {
-    nuo_view::focus_plane::draw_pane_focus(frame, transcript_area, band, focus_plane, base_theme);
+    paint.paint_cue(frame, transcript_area, band);
     if let Some(header) = focused_entry.and_then(|target| layout_map.entry_header_rect(target)) {
-        nuo_view::focus_plane::draw_entry_marker(
-            frame,
-            transcript_area,
-            band,
-            header.y,
-            base_theme,
-        );
+        paint.paint_entry_marker(frame, transcript_area, band, header.y);
     }
 }
 
 struct StageFrameGeometry {
-    frame_surface: graticule::Color,
+    paint: FramePaint,
     head_band: HeadBandRects,
     head_nav: HeadBandNavRects,
     body_area: Rect,
@@ -906,25 +925,42 @@ struct StageFrameGeometry {
     footer_plan: FooterPlan,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Open a thread-scene frame: paint the frame surface, apply the
+/// minimum-geometry guard, carve the head band and the footer stack, and paint
+/// the head band.
+///
+/// The frame's paint contract ([`FramePaint`]) is resolved **here and only here**,
+/// from the *base* palette and the focus plane, and every rect this function and
+/// [`finish_stage_frame`] paint goes through it. That is the whole point of the
+/// amended cue: while the transcript owns the keyboard, every background of the
+/// frame rises by one quiet step, so the head band, the body, the composer and the
+/// model bar share a single page tone. Lifting only the body instead left three page
+/// levels and two unexplained full-width hard edges in one screen, and squeezed the
+/// composer's recessed tone up against the page until the panel nearly fused with the
+/// body above it.
+///
+/// Resolving it once also makes the "ask the base theme, never the lifted one" trap
+/// unrepresentable: a lifted theme's `app_bg` already *is* the lift, so asking it a
+/// second time reports no headroom and paints the rail over an already-lifted frame.
+///
+/// `in_subagent` is the one fact a body supplies that the shared chrome needs
+/// (a zoomed task has no composer and no footer rows).
+///
+/// Returns `None` when the terminal is below the usable minimum — the caller
+/// then paints nothing else, and the notice is the whole frame.
 fn begin_stage_frame(
     frame: &mut Frame,
-    input: &str,
-    chrome_hidden: bool,
+    props: &StageProps<'_>,
     in_subagent: bool,
-    activity: &str,
-    awaiting_permission: bool,
-    queue_bar: &QueueBarProps<'_>,
-    tasks_bar: &TasksBarProps<'_>,
-    tab_bar: Option<&TabBarProps<'_>>,
-    page_hints: Option<&view_header::ViewHints<'_>>,
-    thread_context: Option<&ThreadContext<'_>>,
-    theme: &Theme,
 ) -> Option<StageFrameGeometry> {
+    // One answer, one source: the plane is read from the props every caller already
+    // had to fill, so a body cannot hand the chrome one plane and paint itself with
+    // another.
+    let paint = FramePaint::resolve(props.theme, props.focus_plane);
+    let theme = paint.theme();
     let full = frame.area();
-    let frame_surface = theme.surface();
     frame.render_widget(
-        &mut RtBlock::default().style(Style::default().bg(frame_surface)),
+        &mut RtBlock::default().style(Style::default().bg(theme.surface())),
         full,
     );
 
@@ -933,17 +969,23 @@ fn begin_stage_frame(
         return None;
     }
 
-    let head_band = compute_head_band(frame, tab_bar, page_hints);
+    let head_band = compute_head_band(frame, props.tab_bar.as_ref(), props.page_hints.as_ref());
     let size = head_band.viewport;
     let visibility = footer_visibility(
-        chrome_hidden,
+        props.chrome_hidden,
         in_subagent,
-        activity,
-        awaiting_permission,
-        queue_bar,
-        tasks_bar,
+        props.activity,
+        props.awaiting_permission,
+        &props.queue_bar,
+        &props.tasks_bar,
     );
-    let footer_plan = plan_footer(size, input, chrome_hidden, in_subagent, visibility);
+    let footer_plan = plan_footer(
+        size,
+        props.input,
+        props.chrome_hidden,
+        in_subagent,
+        visibility,
+    );
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(0), Constraint::Length(footer_plan.height)])
@@ -952,14 +994,14 @@ fn begin_stage_frame(
     let head_nav = draw_head_band(
         frame,
         &head_band,
-        tab_bar,
-        page_hints,
-        thread_context,
+        props.tab_bar.as_ref(),
+        props.page_hints.as_ref(),
+        props.thread_context.as_ref(),
         theme,
     );
 
     Some(StageFrameGeometry {
-        frame_surface,
+        paint,
         head_band,
         head_nav,
         body_area: chunks[0],
@@ -968,60 +1010,60 @@ fn begin_stage_frame(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Close a thread-scene frame: place and paint the footer stack's activity row,
+/// then report every measurement the shell needs to hit-test and route.
+///
+/// The footer is chrome of the same frame, so it paints through the frame's own
+/// contract ([`FramePaint`]) — and that contract is reported back on
+/// [`StageRender`] for the composer and model bar the shell draws into the same
+/// rows.
 fn finish_stage_frame(
     frame: &mut Frame,
-    stage: StageFrameGeometry,
-    activity: &str,
-    backoff: Option<&nuo_view::retry::RetryProgress>,
-    awaiting_permission: bool,
-    queue_bar: &QueueBarProps<'_>,
-    tasks_bar: &TasksBarProps<'_>,
-    interrupt_key: Option<crate::shell::keymap::Key>,
-    spinner_phase: usize,
-    round_started_at: Option<std::time::Instant>,
+    geometry: StageFrameGeometry,
+    props: &StageProps<'_>,
     content_lines: usize,
     sticky: Option<StickyInfo>,
-    theme: &Theme,
 ) -> StageRender {
-    let placed_footer = footer_stack::place(stage.footer_area, &stage.footer_plan.rows);
+    let theme = geometry.paint.theme();
+    let placed_footer = footer_stack::place(geometry.footer_area, &geometry.footer_plan.rows);
     draw_activity_row(
         frame,
         &placed_footer,
         ActivityStripRow {
-            plan: &stage.footer_plan,
-            activity,
-            backoff,
-            awaiting_permission,
-            queue_bar,
-            tasks_bar,
-            interrupt_key,
-            spinner_phase,
-            round_started_at,
+            plan: &geometry.footer_plan,
+            activity: props.activity,
+            backoff: props.backoff,
+            awaiting_permission: props.awaiting_permission,
+            queue_bar: &props.queue_bar,
+            tasks_bar: &props.tasks_bar,
+            interrupt_key: props.interrupt_key,
+            spinner_phase: props.spinner_phase,
+            round_started_at: props.round_started_at,
         },
         theme,
     );
-    let (input_rect, hint_rect) = footer_content_rects(&placed_footer, &stage.footer_plan);
-    let HeadBandNavRects { tab, scene } = stage.head_nav;
+    let (input_rect, hint_rect) = footer_content_rects(&placed_footer, &geometry.footer_plan);
+    let HeadBandNavRects { tab, scene } = geometry.head_nav;
     StageRender {
+        paint: geometry.paint,
         input_rect,
         hint_rect,
         footer: placed_footer,
         content_lines,
-        view_height: stage.body_area.height,
+        view_height: geometry.body_area.height,
         sticky,
         tab_rects: tab.tab_rects,
         tab_close_rects: tab.close_rects,
         tab_add_rect: tab.add_rect,
         tab_reveal_active: tab.reveal_active,
         tab_shimmer_active: tab.shimmer_active,
-        tab_bar_rect: stage.head_band.tab,
+        tab_bar_rect: geometry.head_band.tab,
         tab_prev_rect: tab.prev_rect,
         tab_next_rect: tab.next_rect,
         tab_overflow_rect: tab.overview_rect,
         tab_notices_rect: tab.notices_rect,
         tab_help_rect: tab.help_rect,
-        scene_bar_rect: stage.head_band.scene,
+        scene_bar_rect: geometry.head_band.scene,
         scene_nav_rects: scene,
     }
 }
@@ -1030,47 +1072,29 @@ fn finish_stage_frame(
 /// and layered readiness / setup guidance) inside the shared stage chrome.
 ///
 /// Elevated out of `draw_transcript` so the project banner and carousel never
-/// participate in transcript scroll, focus wash, selection, or attribution.
+/// participate in transcript scroll, the frame focus lift, selection, or attribution.
 pub fn draw_project_landing(frame: &mut Frame, props: ProjectLandingProps<'_>) -> StageRender {
     let ProjectLandingProps {
-        activity,
-        backoff,
-        awaiting_permission,
-        spinner_phase,
-        input,
-        queue_bar,
-        tasks_bar,
-        interrupt_key,
-        page_hints,
-        tab_bar,
-        thread_context,
-        round_started_at,
+        stage: stage_props,
         logo,
         guidance,
         carousel_index,
         carousel_keys,
-        theme,
     } = props;
-
-    let Some(stage) = begin_stage_frame(
-        frame,
-        input,
-        false,
-        false,
-        activity,
-        awaiting_permission,
-        &queue_bar,
-        &tasks_bar,
-        tab_bar.as_ref(),
-        page_hints.as_ref(),
-        thread_context.as_ref(),
-        theme,
-    ) else {
-        return StageRender::empty();
+    // The landing hero is not the transcript plane: there is no stream to inspect, so
+    // the crossing cannot be in effect and the frame stays on the palette's own page.
+    // Normalised **into the props** rather than passed beside them, so the frame fill,
+    // the head band, the footer stack and the returned contract all read the same
+    // field and cannot disagree.
+    let stage_props = StageProps {
+        focus_plane: FocusPlane::Composer,
+        ..stage_props
     };
 
-    // Always paint with the base `theme` (never the lifted transcript focus
-    // wash): project landing is not an interactive transcript plane.
+    let Some(stage) = begin_stage_frame(frame, &stage_props, false) else {
+        return StageRender::empty(stage_props.theme, stage_props.focus_plane);
+    };
+
     let content_lines = landing::draw_landing_hero(
         frame,
         stage.body_area,
@@ -1078,24 +1102,64 @@ pub fn draw_project_landing(frame: &mut Frame, props: ProjectLandingProps<'_>) -
         guidance,
         carousel_index,
         carousel_keys,
-        theme,
+        stage.paint.theme(),
     );
 
-    finish_stage_frame(
-        frame,
-        stage,
-        activity,
-        backoff,
-        awaiting_permission,
-        &queue_bar,
-        &tasks_bar,
-        interrupt_key,
-        spinner_phase,
-        round_started_at,
-        content_lines,
-        None,
-        theme,
-    )
+    finish_stage_frame(frame, stage, &stage_props, content_lines, None)
+}
+
+/// Draw the workspace-trust review as the thread scene's **body**.
+///
+/// The review is not an interstitial: it paints between the shared head band
+/// and the footer slot, exactly where the transcript would be. The tab strip and
+/// scene bar above it therefore stay on screen and stay live, which is what
+/// makes "park this workspace and come back to it" a real option while the
+/// decision itself stays mandatory.
+///
+/// The footer stack is deliberately *empty* — no composer, no activity strip —
+/// so there is no draft field behind the decision to fall through to, and no
+/// chrome that would read as "the session is ready".
+///
+/// Returns the **body** rect so the caller can mount the review's pointer
+/// barrier over everything the transcript used to occupy: a click anywhere in
+/// the exchange must be inert, including the blank margin around the card.
+pub fn draw_trust_review_body(
+    frame: &mut Frame,
+    props: &StageProps<'_>,
+    review: &crate::shell::trust_review::TrustReviewState,
+) -> (StageRender, Rect) {
+    let quiet = StageProps {
+        activity: "",
+        backoff: props.backoff,
+        awaiting_permission: false,
+        spinner_phase: props.spinner_phase,
+        input: "",
+        chrome_hidden: true,
+        queue_bar: props.queue_bar,
+        tasks_bar: props.tasks_bar,
+        interrupt_key: props.interrupt_key,
+        page_hints: props.page_hints,
+        tab_bar: props.tab_bar,
+        thread_context: props.thread_context,
+        round_started_at: props.round_started_at,
+        // Never lifted: the focus lift is the *transcript plane's* cue, and the
+        // review is not the transcript. Painting it lifted would spend the cue on
+        // a surface that cannot be focused and would raise the card's page for no
+        // reason.
+        focus_plane: FocusPlane::Composer,
+        theme: props.theme,
+    };
+
+    let Some(geometry) = begin_stage_frame(frame, &quiet, false) else {
+        return (
+            StageRender::empty(quiet.theme, quiet.focus_plane),
+            Rect::default(),
+        );
+    };
+
+    let body = geometry.body_area;
+    crate::shell::trust_review::draw_trust_review(frame, body, review, geometry.paint.theme());
+    (finish_stage_frame(frame, geometry, &quiet, 0, None), body)
 }
 
 /// Draw the main transcript stream area, recording layout info.
@@ -1105,60 +1169,35 @@ pub fn draw_transcript(
     props: TranscriptProps<'_>,
 ) -> StageRender {
     let TranscriptProps {
+        stage: stage_props,
         messages,
         scroll,
         selection,
         cell_selection,
-        activity,
-        backoff,
-        awaiting_permission,
-        spinner_phase,
-        input,
-        chrome_hidden,
-        queue_bar,
-        tasks_bar,
-        interrupt_key,
         subagent_bar,
-        page_hints,
-        tab_bar,
-        thread_context,
-        round_started_at,
         hovered_step,
         focused_entry,
-        focus_plane,
-        theme,
         layout,
         height_cache,
     } = props;
+    let focus_plane = stage_props.focus_plane;
     let mut fallback_height_cache = HeightCache::default();
     let height_cache: &mut HeightCache = height_cache.unwrap_or(&mut fallback_height_cache);
     let in_subagent = subagent_bar.is_some();
 
-    let Some(stage) = begin_stage_frame(
-        frame,
-        input,
-        chrome_hidden,
-        in_subagent,
-        activity,
-        awaiting_permission,
-        &queue_bar,
-        &tasks_bar,
-        tab_bar.as_ref(),
-        page_hints.as_ref(),
-        thread_context.as_ref(),
-        theme,
-    ) else {
-        return StageRender::empty();
+    let Some(stage) = begin_stage_frame(frame, &stage_props, in_subagent) else {
+        return StageRender::empty(stage_props.theme, stage_props.focus_plane);
     };
 
     let transcript_area = stage.body_area;
-    let frame_surface = stage.frame_surface;
+    let paint = stage.paint;
+    let theme = paint.theme();
     // One value, one truth (ADR-0145 `[INV-FOCUS-03]`): an entry can only be
     // highlighted while the transcript plane owns the keyboard. The two props
     // arrive separately (the shell projects them from one `Focus`), so this is
     // where they are welded back together — a `focused_entry` on the composer
-    // plane would be a state the model cannot otherwise express, and painting a
-    // focus band for it is exactly the kind of "an entry is lit while the
+    // plane would be a state the model cannot otherwise express, and painting the
+    // entry marker for it is exactly the kind of "an entry is lit while the
     // composer is live" artifact the ADR removes.
     let focused_entry = if focus_plane.is_transcript() {
         focused_entry
@@ -1173,35 +1212,12 @@ pub fn draw_transcript(
     // `transcript_area` (un-inset). The page header is rendered from its own
     // layout-split rect before this point, so it is unaffected.
     let band = transcript_band_rect(transcript_area);
-    // The transcript paints with the **pane-lifted theme** while it owns the
-    // keyboard (ADR-0145, amended). Doing it here, at the source, is what makes the
-    // cue cost one struct copy instead of a per-cell restyle over the viewport: every
-    // renderer below already paints its backgrounds through this struct, so they
-    // paint the lifted pane without knowing the cue exists. The wash only moves
-    // backgrounds; foregrounds stay semantic.
-    //
-    // `Cow` rather than a clone: on the composer plane (the common case) this borrows
-    // and costs nothing.
-    //
-    // The *base* theme is kept beside the lifted one on purpose: "which cue does this
-    // pane get" is a question about the palette the user loaded, and asking the lifted
-    // copy would ask a different question — on that copy `app_bg` already *is* the wash,
-    // so the derivation would report no headroom and the pane would fall back to the
-    // gutter cue on top of an already-lifted page. Two values, two distinct meanings.
-    let base_theme: &Theme = theme;
-    let transcript_theme = nuo_view::focus_plane::transcript_theme(theme, focus_plane);
-    let theme: &Theme = &transcript_theme;
-    // The frame-wide background above was painted with the *unlifted* page, so the
-    // pane's own rect has to be repainted at the lifted tone before anything draws
-    // into it. One rect fill — not a per-cell restyle — and it is what makes the wash
-    // cover the whole pane including the blank rows no renderer touches.
-    if theme.surface() != frame_surface {
-        frame.render_widget(
-            &mut RtBlock::default().style(Style::default().bg(theme.surface())),
-            transcript_area,
-        );
-    }
-    let workspace_root = thread_context
+    // The stream paints through the **frame's** contract (`theme` above, resolved
+    // from the base palette in `begin_stage_frame`). Nothing here re-derives the
+    // plane: the whole frame — this body included — was painted at one page tone by
+    // the first fill, so there is no band to repaint and no second tone to match.
+    let workspace_root = stage_props
+        .thread_context
         .as_ref()
         .map(|c| c.workspace)
         .filter(|w| !w.is_empty())
@@ -1240,31 +1256,16 @@ pub fn draw_transcript(
     );
 
     let sticky_info = draw_sticky_anchor_if_needed(frame, band, &sticky_anchors, scroll, theme);
-    draw_pane_focus_cues(
+    draw_focus_cues(
         frame,
         layout_map,
         transcript_area,
         band,
-        focus_plane,
+        paint,
         focused_entry,
-        base_theme,
     );
 
-    finish_stage_frame(
-        frame,
-        stage,
-        activity,
-        backoff,
-        awaiting_permission,
-        &queue_bar,
-        &tasks_bar,
-        interrupt_key,
-        spinner_phase,
-        round_started_at,
-        content_lines,
-        sticky_info,
-        base_theme,
-    )
+    finish_stage_frame(frame, stage, &stage_props, content_lines, sticky_info)
 }
 
 fn draw_transcript_scrollbar(
@@ -1287,8 +1288,12 @@ fn draw_transcript_scrollbar(
         .checked_div(max_scroll)
         .unwrap_or(0);
     let x = area.x + area.width - 1;
+    // A second, cheap plane cue in the background channel: the thumb brightens to the
+    // entry marker's neutral rung while the transcript owns the keyboard. That rung is a
+    // *luminance* step by construction (`entry_focus_marker_is_neutral_and_visible`), so
+    // using it as a fill cannot make the scrollbar read as a lifecycle hue.
     let thumb_bg = if focus_plane.is_transcript() {
-        theme.pane_marker_fg
+        theme.entry_marker_fg
     } else {
         theme.muted()
     };

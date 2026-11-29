@@ -29,12 +29,16 @@ async fn test_mcp_watcher_ignores_non_mcp_workspace_config() {
     ));
 
     let (resp_tx, mut resp_rx) = mpsc::unbounded_channel();
-    spawn_mcp_config_watcher(
+    let hub = nuo_host::FsWatcher::new(Duration::from_millis(50)).unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let watcher_task = spawn_mcp_config_watcher(
         mcp,
         Some(ws_root.clone()),
         security,
         resp_tx,
         "test-session".to_string(),
+        &hub,
+        cancel.clone(),
     );
 
     // Give watcher thread a moment to initialize inotify
@@ -60,6 +64,13 @@ async fn test_mcp_watcher_ignores_non_mcp_workspace_config() {
             n.title
         );
     }
+
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(2), watcher_task)
+        .await
+        .expect("mcp watcher must exit on cancel")
+        .expect("mcp watcher must not panic");
+    assert_eq!(hub.watched_path_count(), 0);
 }
 
 #[tokio::test]
@@ -86,12 +97,16 @@ async fn test_mcp_watcher_warns_on_untrusted_workspace_mcp() {
     ));
 
     let (resp_tx, mut resp_rx) = mpsc::unbounded_channel();
-    spawn_mcp_config_watcher(
+    let hub = nuo_host::FsWatcher::new(Duration::from_millis(50)).unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let watcher_task = spawn_mcp_config_watcher(
         mcp,
         Some(ws_root.clone()),
         security,
         resp_tx,
         "test-session".to_string(),
+        &hub,
+        cancel.clone(),
     );
 
     // Give watcher thread a moment to initialize
@@ -127,6 +142,10 @@ async fn test_mcp_watcher_warns_on_untrusted_workspace_mcp() {
         got_warning,
         "Expected TrustChanged warning for untrusted workspace MCP"
     );
+
+    cancel.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(2), watcher_task).await;
+    assert_eq!(hub.watched_path_count(), 0);
 }
 
 #[tokio::test]
@@ -160,12 +179,16 @@ async fn test_mcp_watcher_user_config_does_not_trigger_workspace_warning() {
         .map(|p| p.to_path_buf())
         .unwrap_or(ws_root);
 
-    spawn_mcp_config_watcher(
+    let hub = nuo_host::FsWatcher::new(Duration::from_millis(50)).unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let watcher_task = spawn_mcp_config_watcher(
         mcp,
         Some(home_root),
         security,
         resp_tx,
         "test-session".to_string(),
+        &hub,
+        cancel.clone(),
     );
 
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -183,41 +206,55 @@ async fn test_mcp_watcher_user_config_does_not_trigger_workspace_warning() {
     {
         panic!("User config modification must not trigger TrustChanged warning!");
     }
+
+    cancel.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(2), watcher_task).await;
+    assert_eq!(hub.watched_path_count(), 0);
 }
 
 #[tokio::test]
 async fn test_user_assets_zero_bypass_and_ttl_lifecycle() {
-    use nuo_protocol::WorkspaceTrustState;
-    use nuo_protocol::security::{AssetLocator, AssetSpec, AttestationStatus};
+    use nuo_persistence::db::workspace_trust::TrustEffect;
+    use nuo_persistence::user_assets::UserAssetLedger;
+    use nuo_persistence::workspace_security::{aggregate_user_assets, project_user_asset};
+    use nuo_protocol::security::AssetSpec;
+    use nuo_protocol::{UserAsset, UserAssetAxis, WorkspaceTrustState};
 
     let tmp = tempfile::tempdir().unwrap();
     let handle = nuo_persistence::db::PersistenceHandle::spawn(tmp.path().join("assets.db"), None);
-    let ledger = nuo_persistence::AssetAttestationLedger::for_handle(handle);
+    let ledger = UserAssetLedger::for_handle(handle);
 
-    let locator = AssetLocator::UserMcp {
-        name: "sqlite_audit".into(),
-    };
+    let asset = UserAsset::new(UserAssetAxis::Mcp, "sqlite_audit");
     let spec_v1 = AssetSpec::Process {
         command: vec!["uvx".into(), "mcp-server-sqlite".into()],
         env: std::collections::BTreeMap::new(),
     };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    };
 
-    // 1. Zero implicit trust: user assets start strictly Quarantined
+    // 1. Zero implicit trust: an asset with no decision is quarantined.
+    assert!(ledger.decisions().unwrap().is_empty());
     assert_eq!(
-        ledger.status(&locator, &spec_v1),
-        AttestationStatus::Quarantined
+        project_user_asset(None, &spec_v1.fingerprint(), now()),
+        WorkspaceTrustState::Quarantined
     );
-    assert!(!ledger.is_trusted(&locator, &spec_v1));
 
-    // 2. Trust asset grants a 30-day lease
-    ledger.trust_asset(&locator, &spec_v1).unwrap();
+    // 2. A grant carries the 30-day lease and projects as trusted.
+    ledger
+        .decide(&asset, &spec_v1, TrustEffect::Granted)
+        .unwrap();
+    let rows = ledger.decisions().unwrap();
     assert_eq!(
-        ledger.status(&locator, &spec_v1),
-        AttestationStatus::Trusted
+        project_user_asset(Some(&rows[0]), &spec_v1.fingerprint(), now()),
+        WorkspaceTrustState::Trusted
     );
-    assert!(ledger.is_trusted(&locator, &spec_v1));
+    assert!(rows[0].expires_at_s > now());
 
-    // 3. Modifying command on the same locator triggers Changed (replacement semantics)
+    // 3. Changing the command on the same asset turns a grant into `Changed`.
     let spec_v2 = AssetSpec::Process {
         command: vec![
             "uvx".into(),
@@ -227,29 +264,43 @@ async fn test_user_assets_zero_bypass_and_ttl_lifecycle() {
         env: std::collections::BTreeMap::new(),
     };
     assert_eq!(
-        ledger.status(&locator, &spec_v2),
-        AttestationStatus::Changed
-    );
-    assert!(!ledger.is_trusted(&locator, &spec_v2));
-
-    // 4. Re-trusting restores Trusted state
-    ledger.trust_asset(&locator, &spec_v2).unwrap();
-    assert_eq!(
-        ledger.status(&locator, &spec_v2),
-        AttestationStatus::Trusted
+        project_user_asset(Some(&rows[0]), &spec_v2.fingerprint(), now()),
+        WorkspaceTrustState::Changed,
+        "a decision for different content does not transfer"
     );
 
-    // 5. Expired lease (> 30 days) fails closed
+    // 4. Re-deciding restores trust.
     ledger
-        .trust_asset_with_expiry(&locator, &spec_v2, 100, 200)
+        .decide(&asset, &spec_v2, TrustEffect::Granted)
         .unwrap();
+    let rows = ledger.decisions().unwrap();
     assert_eq!(
-        ledger.status(&locator, &spec_v2),
-        AttestationStatus::Expired
+        project_user_asset(Some(&rows[0]), &spec_v2.fingerprint(), now()),
+        WorkspaceTrustState::Trusted
     );
-    assert!(!ledger.is_trusted(&locator, &spec_v2));
 
-    // 6. Snapshot aggregate reflects user-level quarantine even in workspace-free sessions
+    // 5. A lapsed lease projects as expired.
+    assert_eq!(
+        project_user_asset(
+            Some(&rows[0]),
+            &spec_v2.fingerprint(),
+            rows[0].expires_at_s + 1
+        ),
+        WorkspaceTrustState::Expired
+    );
+
+    // 6. The plane's aggregate reflects a pending review even with others settled.
+    let declared = vec![(asset.domain(), spec_v2.fingerprint())];
+    assert_eq!(
+        aggregate_user_assets(&declared, &rows, now()),
+        WorkspaceTrustState::Trusted
+    );
+    assert_eq!(
+        aggregate_user_assets(&declared, &rows, rows[0].expires_at_s + 1),
+        WorkspaceTrustState::Expired
+    );
+
+    // 7. The snapshot aggregate is display-only and still total.
     let mut snapshot = nuo_protocol::WorkspaceSecuritySnapshot::new("workspace-free");
     assert_eq!(snapshot.aggregate(), WorkspaceTrustState::Absent);
     snapshot.user_assets = WorkspaceTrustState::Quarantined;
@@ -283,6 +334,7 @@ async fn test_ops_role_assembles_with_full_operational_toolset() {
         teardown_token: None,
         shared_config: None,
         shared_provider_usage: None,
+        shared_fs_watcher: None,
         phase_sink: None,
     };
     let boot = assemble(params).await.expect("ops assemble succeeds");
@@ -361,6 +413,7 @@ async fn test_philosophist_role_assembles_with_only_philosophist_tools() {
         teardown_token: None,
         shared_config: None,
         shared_provider_usage: None,
+        shared_fs_watcher: None,
         phase_sink: None,
     };
     let boot = assemble(params)
@@ -418,4 +471,162 @@ async fn test_philosophist_role_assembles_with_only_philosophist_tools() {
         !tool_names.contains("spawn_agent"),
         "philosophist must not have spawn_agent"
     );
+}
+
+#[tokio::test]
+async fn test_session_teardown_releases_shared_fs_watcher_and_mcp_runtime() {
+    struct HeadlessProbe;
+    #[async_trait::async_trait]
+    impl crate::UiBridge for HeadlessProbe {
+        async fn copy_to_clipboard(&self, _text: &str) -> Result<crate::CopyOutcome, String> {
+            Err("probe: headless".to_string())
+        }
+    }
+
+    let tmp_a = tempdir().unwrap();
+    let tmp_b = tempdir().unwrap();
+    std::fs::create_dir_all(tmp_a.path().join(".nuo/skills")).unwrap();
+    std::fs::create_dir_all(tmp_b.path().join(".nuo/skills")).unwrap();
+
+    // Single shared FsWatcher hub (simulating ThreadRegistry's server-wide hub, ADR-0278).
+    let hub = nuo_host::FsWatcher::new(Duration::from_millis(50)).unwrap();
+    assert_eq!(hub.watched_path_count(), 0);
+    assert_eq!(hub.total_ref_count(), 0);
+
+    let cancel_a = tokio_util::sync::CancellationToken::new();
+    let cancel_b = tokio_util::sync::CancellationToken::new();
+
+    let mk_params = |root: PathBuf, cancel: tokio_util::sync::CancellationToken| BootstrapParams {
+        human_channel: None,
+        identity: nuo_protocol::AgentIdentity::new("test", "teardown probe"),
+        preset: nuo_protocol::AgentRoleProfile::ops(),
+        ui: Arc::new(HeadlessProbe),
+        startup: ThreadStart::Fresh,
+        project_root: Some(root),
+        role: None,
+        unattended: false,
+        confined: true,
+        teardown_token: Some(cancel),
+        shared_config: None,
+        shared_provider_usage: None,
+        shared_fs_watcher: Some(hub.clone()),
+        phase_sink: None,
+    };
+
+    let boot_a = assemble(mk_params(tmp_a.path().to_path_buf(), cancel_a.clone()))
+        .await
+        .expect("assemble session A");
+    let refs_after_a = hub.total_ref_count();
+    assert!(
+        refs_after_a > 0,
+        "session A must register watches on the shared hub"
+    );
+
+    let boot_b = assemble(mk_params(tmp_b.path().to_path_buf(), cancel_b.clone()))
+        .await
+        .expect("assemble session B");
+    assert!(
+        hub.total_ref_count() > refs_after_a,
+        "session B must add its own refcounted watches onto the same hub"
+    );
+
+    // Tear down session A via its cancellation token; session B's watches remain.
+    cancel_a.cancel();
+    drop(boot_a);
+
+    let mut dropped_a = false;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if hub.total_ref_count() <= refs_after_a {
+            dropped_a = true;
+            break;
+        }
+    }
+    assert!(
+        dropped_a,
+        "session A's watches must be released promptly on cancel (remaining refs: {})",
+        hub.total_ref_count()
+    );
+
+    // Tear down session B; hub must return to zero watched paths and zero refs ([INV-WATCH-02], [INV-WATCH-03]).
+    cancel_b.cancel();
+    drop(boot_b);
+
+    let mut all_released = false;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if hub.watched_path_count() == 0 && hub.total_ref_count() == 0 {
+            all_released = true;
+            break;
+        }
+    }
+    assert!(
+        all_released,
+        "all watches must be released after all sessions tear down (paths={}, refs={})",
+        hub.watched_path_count(),
+        hub.total_ref_count()
+    );
+}
+
+#[tokio::test]
+async fn test_mcp_watcher_cancel_releases_arc_mcp_runtime() {
+    let tmp = tempdir().unwrap();
+    let ws_root = tmp.path().to_path_buf();
+    std::fs::create_dir_all(ws_root.join(".nuo")).unwrap();
+
+    let security = Arc::new(WorkspaceSecurityStore::load_from(
+        tmp.path().join("workspace_security.json"),
+    ));
+    let agent = Arc::new(Agent::new(
+        Arc::new(nuo_engine::NoProvider),
+        vec![],
+        nuo_protocol::AgentIdentity::default(),
+    ));
+    let mcp = Arc::new(McpRuntime::start_background(
+        Default::default(),
+        agent.dynamic_tool_sink(),
+    ));
+    let mcp_weak = Arc::downgrade(&mcp);
+
+    let hub = nuo_host::FsWatcher::new(Duration::from_millis(50)).unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let (resp_tx, _resp_rx) = mpsc::unbounded_channel();
+
+    let watcher_task = spawn_mcp_config_watcher(
+        Arc::clone(&mcp),
+        Some(ws_root),
+        security,
+        resp_tx,
+        "test-mcp-drop".to_string(),
+        &hub,
+        cancel.clone(),
+    );
+    let refresh_task =
+        nuo_engine::dynamic::spawn_refresh(McpCatalog::new(Arc::clone(&mcp)), cancel.clone());
+
+    // Drop our local strong reference; background tasks still hold Arc<McpRuntime>.
+    drop(mcp);
+    assert!(
+        mcp_weak.upgrade().is_some(),
+        "McpRuntime stays alive while session tasks run"
+    );
+
+    // Cancel session token: both watcher and periodic refresh must exit and drop Arc<McpRuntime>.
+    cancel.cancel();
+    tokio::time::timeout(Duration::from_secs(2), watcher_task)
+        .await
+        .expect("mcp watcher must exit on cancel")
+        .expect("mcp watcher must not panic");
+    if let Some(handle) = refresh_task {
+        tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("mcp refresh must exit on cancel")
+            .expect("mcp refresh must not panic");
+    }
+
+    assert!(
+        mcp_weak.upgrade().is_none(),
+        "McpRuntime must drop completely once session tasks exit ([INV-WATCH-03])"
+    );
+    assert_eq!(hub.watched_path_count(), 0);
 }

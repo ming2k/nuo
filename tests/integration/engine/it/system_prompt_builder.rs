@@ -111,6 +111,9 @@ fn embedding_can_extend_and_remove_prompt_policy_before_build() {
 
     let content = system_of(&agent);
     assert!(content.contains("PRODUCT-POLICY"), "{content}");
+    // The plan is the *dispatched* request's measurement; a preview is an
+    // observation and records none (`[INV-CTXEPOCH-09]`).
+    let _ = agent.assemble_dispatch_request(&[Message::new(Role::User, "hello")]);
     assert!(
         agent
             .context_plan()

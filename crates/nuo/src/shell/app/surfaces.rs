@@ -58,6 +58,44 @@ impl App {
         self.threads.focus.enter_composer();
     }
 
+    /// The foreground thread's open workspace-trust review, if it owes one.
+    ///
+    /// Read from the thread instance, so the answer is per tab: a review parked
+    /// by a tab switch is still here when the tab is viewed again, and a settled
+    /// workspace never paints one.
+    pub(crate) fn trust_review(&self) -> Option<&crate::shell::trust_review::TrustReviewState> {
+        self.threads.trust_review.as_ref()
+    }
+
+    /// Whether the viewed thread's body is the workspace-trust review.
+    ///
+    /// This is the single predicate the render, input, and pointer paths read.
+    /// It is deliberately *not* a global flag: a modal-policy boolean is what
+    /// let the old interstitial outlive the tab it belonged to.
+    pub(crate) fn trust_review_open(&self) -> bool {
+        self.trust_review().is_some()
+    }
+
+    /// Whether the review is the surface that owns the keyboard right now.
+    ///
+    /// Two extra conditions, both load-bearing:
+    ///
+    /// - The standing scene must be a thread viewport. A pending review does not
+    ///   follow the user into Dashboard / Settings / the log / the diff — those
+    ///   scenes paint their own bodies — so their keys must not be swallowed by a
+    ///   surface that is not on screen.
+    /// - No overlay may be up. An overlay that did arrive (a server-initiated
+    ///   OAuth sheet, say) renders *above* the body, and a surface that can be
+    ///   covered must not keep the keyboard.
+    pub(crate) fn trust_review_owns_keyboard(&self) -> bool {
+        self.trust_review_open()
+            && matches!(
+                self.current_scene(),
+                SceneKind::Thread | SceneKind::Subagent
+            )
+            && self.surfaces.surfaces.active_overlay().is_none()
+    }
+
     /// Exact identity of the focused dialog, if the top overlay is a dialog.
     pub(crate) fn active_dialog(&self) -> Option<DialogKind> {
         self.surfaces.surfaces.active_dialog()
@@ -310,7 +348,6 @@ impl App {
             SheetKind::ModelEditor => {
                 self.provider_editor.editor_target = None;
                 self.provider_editor.editor_model_settings_only = false;
-                self.provider_editor.editor_target_is_builtin = false;
                 self.composer.input.clear();
                 self.set_cursor(0);
             }
@@ -901,14 +938,9 @@ impl App {
         self.viewport.drag.cancel();
     }
 
-    /// Reload custom theme files from the active workspace and user themes dir.
+    /// Reload custom theme files from the user themes directory.
     pub(crate) fn refresh_theme_files(&mut self) {
-        let ws = if self.threads.current_workspace.is_empty() {
-            Some(self.session.cwd.as_path())
-        } else {
-            Some(std::path::Path::new(&self.threads.current_workspace))
-        };
-        self.surfaces.theme_files = crate::shell::config::load_all_theme_files(ws);
+        self.surfaces.theme_files = crate::shell::config::load_all_theme_files();
     }
 
     /// Persist current TUI presentation preferences into `$XDG_CONFIG_HOME/nuo/terminal.toml` (ADR-0031).
@@ -1137,21 +1169,13 @@ impl App {
                 if crate::shell::overlays::ConfigCategory::from_index(self.surfaces.config_category)
                     == crate::shell::overlays::ConfigCategory::Appearance
                 {
-                    let ws_path = if self.threads.current_workspace.is_empty() {
-                        None
-                    } else {
-                        Some(std::path::Path::new(&self.threads.current_workspace))
-                    };
                     self.surfaces.theme = crate::shell::config::resolve_theme_with_profile(
                         &self.surfaces.color_scheme,
                         &self.surfaces.custom_color_scheme,
-                        ws_path,
                         &self.surfaces.profile,
                     );
-                    self.surfaces.config_detail_index = crate::shell::config::color_scheme_index(
-                        &self.surfaces.color_scheme,
-                        ws_path,
-                    );
+                    self.surfaces.config_detail_index =
+                        crate::shell::config::color_scheme_index(&self.surfaces.color_scheme);
                 }
                 self.surfaces.config_focus = crate::shell::overlays::ConfigFocus::Categories;
             }

@@ -175,6 +175,7 @@ pub async fn connect_post_oauth(
             session: None,
             resp_tx,
             provider_usage,
+            tunings: None,
         },
         provider_id,
         model,

@@ -1,7 +1,7 @@
 //! Trajectory-guard configuration.
 //!
 //! [`TrajectoryGuardConfig`] is the serializable DTO that governs the
-//! pre-dispatch trajectory loop guard (`nuo_guardrails::trajectory_guard`).
+//! pre-dispatch trajectory loop guard (`nuo_security::enforcement::trajectory`).
 //! Canonical TOML sub-table is `[agent.trajectory_guard]`.
 use serde::{Deserialize, Serialize};
 

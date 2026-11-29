@@ -29,18 +29,18 @@ pub(crate) use presets::{LISTING_DIR_HUE, LISTING_EXEC_HUE, LISTING_LINK_HUE};
 
 pub use tokens::{
     ColorPaletteSpecimen, CommandTokens, ComponentsTokens, DiffTokens, FeedbackToneTokens,
-    InputTokens, ModalTokens, OverlayTokens, PaneTokens, SeverityBand, SheetTokens, SurfacesTokens,
-    SwatchRole, ViewTokens,
+    FrameTokens, InputTokens, ModalTokens, OverlayTokens, SeverityBand, SheetTokens,
+    SurfacesTokens, SwatchRole, ViewTokens,
 };
 
-/// `Copy` is load-bearing, not an aesthetic choice. The transcript renders with a
-/// **lifted** copy of this value while it owns the keyboard (ADR-0145,
-/// `Theme::pane_lifted`), so a frame copies it once; `Copy` is what makes that free
-/// and — more importantly — it is what keeps it free *in the future*. Every field is a
-/// `Copy` scalar, so the constraint costs nothing today, and the moment someone adds a
-/// heap-owned field (`String`, `Vec`, a map) the derive stops compiling. That is a
-/// build error on the day the cost would be introduced, instead of a performance
-/// regression discovered after it lands.
+/// `Copy` is load-bearing, not an aesthetic choice. The frame is rendered with a
+/// **lifted** copy of this value while the transcript plane owns the keyboard
+/// (ADR-0145, `Theme::frame_lifted`), so a frame copies it once; `Copy` is what makes
+/// that free and — more importantly — it is what keeps it free *in the future*. Every
+/// field is a `Copy` scalar, so the constraint costs nothing today, and the moment
+/// someone adds a heap-owned field (`String`, `Vec`, a map) the derive stops
+/// compiling. That is a build error on the day the cost would be introduced, instead
+/// of a performance regression discovered after it lands.
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub user_fg: Color,
@@ -137,8 +137,8 @@ pub struct Theme {
     pub command_band_bg: Color,
     pub command_band_bg_hover: Color,
 
-    /// The **pane wash**: the tone a transcript pane lifts its whole page to
-    /// while it owns the keyboard (ADR-0145, amended).
+    /// The **focus lift**: the page tone the *entire frame* rises to while the
+    /// transcript plane owns the keyboard (ADR-0145, amended twice).
     ///
     /// The composer has always answered "who owns the keyboard?" in the
     /// **background** channel — a bright `input_bg_active` panel against a
@@ -148,38 +148,46 @@ pub struct Theme {
     /// is suppressed entirely, and on a collapsed one it has to fight the
     /// disclosure and lifecycle hues for the same few characters.
     ///
-    /// This is the tone that gives the transcript the same channel: the pane
-    /// lifts its whole page to this value while it owns the keyboard, so
-    /// `Shift-Tab` swaps one surface state for another — the composer's panel
-    /// recedes and the pane the keyboard arrives in comes up.
+    /// The fix is a lift of the page — and the page is the **frame**, not the
+    /// transcript band. Lifting only the band (`app_bg` inside
+    /// `transcript_area`) left the head band and the footer stack at the old
+    /// tone, so one screen carried three page levels separated by two
+    /// full-width hard edges with no glyph to explain either of them. The
+    /// composer panel's *recessed* tone — which sits only a hair above the page —
+    /// ended up nearly fused with the lifted body above it instead of reading as
+    /// chrome that had just gone inert. A focus state is a property of the screen,
+    /// so it moves every background on the screen and nothing else.
     ///
-    /// It is deliberately a **small** step: it lands on every cell of the
-    /// viewport, so the cue is carried by *area*, not by per-cell contrast. The
+    /// It is deliberately a **small** step: it lands on every background of the
+    /// frame, so the cue is carried by *area*, not by per-cell contrast. The
     /// earlier gutter-rail + full-width header band was the opposite trade (loud
     /// on a handful of cells, absent everywhere else), which read as two stray
     /// edge bars plus a highlighted component rather than as "this pane is
     /// live".
     ///
     /// Whether the value is *usable* is not a matter of taste and is not decided
-    /// here: [`Theme::pane_focus()`] derives that from the palette's own
-    /// channel headroom (see [`Theme::has_pane_wash`]).
-    pub pane_focus_bg: Color,
+    /// here: [`Theme::focus_lift()`] derives that from the palette's own
+    /// channel headroom (see [`Theme::has_focus_lift`]).
+    pub focus_lift_bg: Color,
 
-    /// The **entry marker**: the tone of the single cell the highlighted entry's
-    /// header row carries in its reserved gutter (ADR-0145, amended).
+    /// The **entry marker**: the foreground of the single cell the highlighted
+    /// entry's header row carries in its reserved gutter (ADR-0145, amended).
     ///
-    /// The pane wash above says *the keyboard is in this pane*. This says *and it
-    /// is on this entry*.
+    /// The focus lift above says *the keyboard is in this pane*. This says *and
+    /// it is on this entry*.
     ///
-    /// The cell renders a quiet vertical accent bar ([`Theme::pane_marker_glyph`])
+    /// The cell renders a quiet vertical accent bar ([`Theme::entry_marker_glyph`])
     /// rather than a kinetic arrow or full-width band. That keeps the cue outside the row's
     /// text: a header row's own tone is the disclosure × lifecycle × interaction composition,
     /// so a marker in the gutter leaves the row's composition intact.
     ///
+    /// Only the *foreground* is absolute — the cell's background is whatever page
+    /// the frame is on ([`Theme::entry_marker_style`]), so the mark can never
+    /// punch a page-coloured notch into a lifted frame.
+    ///
     /// Deliberately *not* the generic `selected_bg` family: a keyboard-ownership
-    /// cue must never read as a selection the user made. See
-    /// [`Theme::pane_marker_style`] for the archetype-aware style.
-    pub pane_marker_fg: Color,
+    /// cue must never read as a selection the user made.
+    pub entry_marker_fg: Color,
 
     /// The **in-flight** hue (ADR-0110 `[INV-TUI-RUNNING-01]`, amended).
     ///
@@ -248,14 +256,15 @@ impl Default for Theme {
             diff_del_hl: Color::Rgb(64, 40, 40),
             command_band_bg: Color::Rgb(17, 19, 18),
             command_band_bg_hover: Color::Rgb(26, 28, 27),
-            // Keyboard ownership of the transcript pane is a *page* fact, so it
-            // is one small step of the whole page (area carries the cue) plus one
-            // neutral marker tone on the pointed-at row (luminance carries the
-            // marker, so it can never be mistaken for a semantic hue). The step
-            // is deliberately *below* `user_panel_bg` and `element_bg`, so a
-            // sent-message panel inside the pane still separates from its page.
-            pane_focus_bg: Color::Rgb(13, 14, 14),
-            pane_marker_fg: Color::Rgb(142, 161, 145),
+            // Keyboard ownership of the transcript plane is a *page* fact, so it
+            // is one small step of the whole page — every background of the frame,
+            // since a band-scoped step is a hard edge — plus one neutral marker tone
+            // on the pointed-at row (luminance carries the marker, so it can never be
+            // mistaken for a semantic hue). The step is deliberately *below*
+            // `user_panel_bg` and `element_bg`, so a sent-message panel inside the
+            // body, and the composer panel below it, still separate from their page.
+            focus_lift_bg: Color::Rgb(13, 14, 14),
+            entry_marker_fg: Color::Rgb(142, 161, 145),
             // Palette-native in-flight hue (ADR-0258 `[INV-TUI-COLOR-03]`):
             // muted slate-indigo (`#9A9FD1`, 37% saturation, WCAG 7.88:1 on
             // `#070808`). Distinct from structural slate-teal (`info`), sage
@@ -322,12 +331,12 @@ impl Theme {
             diff_del_hl: Color::LightRed,
             command_band_bg: Color::Reset,
             command_band_bg_hover: Color::DarkGray,
-            // ANSI-16 has no page-wash latitude (`Reset` surfaces are the
-            // terminal's own background, which the pane cannot lift), so the
-            // transcript announces ownership with the marker alone — the
-            // brightest named slot, bold, so it never fuses into a semantic hue.
-            pane_focus_bg: Color::Reset,
-            pane_marker_fg: Color::White,
+            // ANSI-16 has no page latitude (`Reset` surfaces are the terminal's own
+            // background, which the frame cannot lift), so the transcript announces
+            // ownership with the gutter rail plus the marker — the brightest named
+            // slot, so it never fuses into a semantic hue.
+            focus_lift_bg: Color::Reset,
+            entry_marker_fg: Color::White,
             running_fg: Color::LightMagenta,
 
             caret_fg: Color::White,
@@ -385,11 +394,11 @@ impl Theme {
             diff_del_hl: Color::Reset,
             command_band_bg: Color::Reset,
             command_band_bg_hover: Color::Reset,
-            // No color latitude on a VT100: the pane cannot be lifted, so the
-            // entry marker is reverse video ([`Theme::pane_marker_style`])
+            // No color latitude on a VT100: the page cannot be lifted, so the rail
+            // and the entry marker are reverse video ([`Theme::entry_marker_style`])
             // and the stored tones stay `Reset` so nothing emits a color escape.
-            pane_focus_bg: Color::Reset,
-            pane_marker_fg: Color::Reset,
+            focus_lift_bg: Color::Reset,
+            entry_marker_fg: Color::Reset,
             running_fg: Color::Reset,
 
             caret_fg: Color::Reset,
@@ -652,12 +661,12 @@ impl Theme {
     /// Apply component-specific overrides onto an existing theme.
     pub fn apply_component_overrides(&mut self, overrides: &Option<ComponentThemesConfig>) {
         let Some(components) = overrides else { return };
-        if let Some(ref pane) = components.pane {
-            if let Some(val) = pane.wash_bg.as_deref().and_then(Self::color_from_hex) {
-                self.pane_focus_bg = val;
+        if let Some(ref frame) = components.frame {
+            if let Some(val) = frame.lift_bg.as_deref().and_then(Self::color_from_hex) {
+                self.focus_lift_bg = val;
             }
-            if let Some(val) = pane.marker_fg.as_deref().and_then(Self::color_from_hex) {
-                self.pane_marker_fg = val;
+            if let Some(val) = frame.marker_fg.as_deref().and_then(Self::color_from_hex) {
+                self.entry_marker_fg = val;
             }
         }
         if let Some(ref input) = components.input {
@@ -842,13 +851,13 @@ impl Theme {
             // interactive card is lit up" reads identically everywhere.
             command_band_bg: mix(background, surface, 0.72),
             command_band_bg_hover: mix(surface, text, if light { 0.06 } else { 0.08 }),
-            // The pane wash is a deliberately *small* lift of the page toward the
-            // scheme's own text pole. It covers the whole viewport, so area
-            // carries the cue and per-cell contrast must stay quiet: a step the
+            // The focus lift is a deliberately *small* raise of the page toward the
+            // scheme's own text pole. It covers every background of the frame, so
+            // area carries the cue and per-cell contrast must stay quiet: a step the
             // size of `input_bg_active` would wash out every tone the renderers
             // resolved for the page. Light schemes need a slightly larger step to
             // register at all (dark ink on paper reads softer than the reverse).
-            pane_focus_bg: mix(background, text, if light { 0.04 } else { 0.03 }),
+            focus_lift_bg: mix(background, text, if light { 0.04 } else { 0.03 }),
             // The entry marker is a neutral luminance rung — never a hue — so it
             // can be mistaken for neither a lifecycle accent nor a text
             // selection. Half-way to the text pole keeps it unmistakably a
@@ -856,7 +865,7 @@ impl Theme {
             // then stripped, because a tinted scheme's text tone would otherwise
             // lend the marker a hue (lavender on catppuccin) and make it read as
             // a state.
-            pane_marker_fg: desaturate(
+            entry_marker_fg: desaturate(
                 mix(background, text, if light { 0.55 } else { 0.50 }),
                 0.85,
             ),
@@ -1066,36 +1075,37 @@ impl Theme {
         }
     }
 
-    /// The **pane wash**: the surface a transcript pane lifts its page to while it
-    /// owns the keyboard (ADR-0145, amended).
+    /// The **focus lift**: the page tone the whole *frame* rises to while the
+    /// transcript plane owns the keyboard (ADR-0145, amended twice).
     ///
     /// This is the transcript's peer to the composer's `input_surface()` /
     /// `input_surface_inactive()` pair — the two planes own the keyboard one at a
     /// time, so they announce it in the *same* channel (background). The difference
-    /// is **area**: the composer's panel is a four-row block, the transcript's page
-    /// is the whole viewport, so the step is deliberately small. Area carries the
-    /// cue; per-cell contrast does not.
+    /// is **area**: the composer's panel is a four-row block, the transcript plane
+    /// owns the frame, so the step is deliberately small. Area carries the cue;
+    /// per-cell contrast does not.
     ///
     /// ## Why this is a computation and not just the token
     ///
-    /// The declared tone ([`Self::pane_focus_bg`]) is a *wish*. Whether it is
-    /// usable is decided by the palette's own **channel headroom**: the pane lift is
-    /// additive (every band inside the pane shifts by the same delta, so the
-    /// document's elevation ladder survives — see `nuo_view::focus_plane`), and an
-    /// additive lift can only preserve a band's elevation while the band has room to
-    /// move in every channel. A wash whose delta would clamp the sent-message panel
-    /// against 255 does not produce a lifted pane; it produces a flattened one.
+    /// The declared tone ([`Self::focus_lift_bg`]) is a *wish*. Whether it is
+    /// usable is decided by the palette's own **channel headroom**: the lift is
+    /// additive (every background on the frame shifts by the same delta, so the
+    /// frame's elevation ladder survives — see `nuo_view::focus_plane`), and an
+    /// additive lift can only preserve a surface's elevation while that surface has
+    /// room to move in every channel. A lift whose delta would clamp the
+    /// sent-message panel against 255 does not produce a raised frame; it produces
+    /// a flattened one.
     ///
     /// So the effective tone is the declared wish **scaled back** to the largest
-    /// step the palette can absorb without clamping any band the transcript builds.
-    /// `Reset` on the archetypes that have no page latitude at all, where the pane
-    /// cannot be lifted and [`Self::pane_focus_edge_style`] carries the cue instead.
+    /// step the palette can absorb without clamping any band the frame builds.
+    /// `Reset` on the archetypes that have no page latitude at all, where the frame
+    /// cannot be lifted and [`Self::focus_rail_style`] carries the cue instead.
     ///
-    /// This is why a hand-authored theme cannot flatten its own transcript by
-    /// choosing a careless `pane.wash_bg`: the override moves the wish, and the
+    /// This is why a hand-authored theme cannot flatten its own frame by choosing
+    /// a careless `components.frame.lift_bg`: the override moves the wish, and the
     /// headroom clamp decides the outcome.
-    pub fn pane_focus(&self) -> Color {
-        let Some(delta) = self.pane_focus_delta() else {
+    pub fn focus_lift(&self) -> Color {
+        let Some(delta) = self.focus_lift_delta() else {
             return Color::Reset;
         };
         let Some((r, g, b)) = rgb_opt(self.app_bg) else {
@@ -1105,22 +1115,22 @@ impl Theme {
         Color::Rgb(shift(r, delta[0]), shift(g, delta[1]), shift(b, delta[2]))
     }
 
-    /// The effective per-channel lift of the pane wash, or `None` when this palette
-    /// cannot carry a whole-pane cue at all.
+    /// The effective per-channel lift of the page, or `None` when this palette
+    /// cannot carry a whole-frame cue at all.
     ///
     /// Three gates, each of which is a *measured* property of the palette rather
     /// than a declared archetype:
     ///
     /// 1. The page must have an RGB value to shift (`Reset` cannot be lifted).
-    /// 2. The declared wash must be a non-zero step, or the cue is nominal.
+    /// 2. The declared lift must be a non-zero step, or the cue is nominal.
     /// 3. The step must survive the bands: it is scaled back to the largest
-    ///    magnitude that keeps every background the transcript builds inside the
+    ///    magnitude that keeps every background the frame builds inside the
     ///    channel range. Note that the **sign** is preserved — the lift always moves
     ///    away from the page, so a light scheme (where "raised" is darker) stays
     ///    raised.
-    pub fn pane_focus_delta(&self) -> Option<[i16; 3]> {
+    pub fn focus_lift_delta(&self) -> Option<[i16; 3]> {
         let (pr, pg, pb) = rgb_opt(self.app_bg)?;
-        let (wr, wg, wb) = rgb_opt(self.pane_focus_bg)?;
+        let (wr, wg, wb) = rgb_opt(self.focus_lift_bg)?;
         let wish = [
             wr as i16 - pr as i16,
             wg as i16 - pg as i16,
@@ -1130,13 +1140,13 @@ impl Theme {
             return None;
         }
         let mut scale = 1.0f32;
-        for band in self.pane_bands() {
+        for band in self.lift_bands() {
             let Some((br, bg, bb)) = rgb_opt(band) else {
                 continue;
             };
-            for (page_c, band_c, delta) in [(pr, br, wish[0]), (pg, bg, wish[1]), (pb, bb, wish[2])]
-            {
-                let _ = page_c;
+            // Per channel, against the band's own value: the headroom question is
+            // asked of *the band the lift would move*, never of the page.
+            for (band_c, delta) in [(br, wish[0]), (bg, wish[1]), (bb, wish[2])] {
                 if delta == 0 {
                     continue;
                 }
@@ -1160,49 +1170,62 @@ impl Theme {
         (out != [0, 0, 0]).then_some(out)
     }
 
-    /// Every background the transcript pane can build on top of its page.
+    /// Every background the **frame** can draw — the set the focus lift has to keep
+    /// distinguishable.
     ///
-    /// This is the set the pane lift has to keep distinguishable, so it is also the
-    /// set [`Self::pane_focus_delta`] measures headroom against.
+    /// This is also the set [`Self::focus_lift_delta`] measures headroom against, by
+    /// construction: a surface that can clamp must bound the step *before* the step
+    /// is chosen, or the lift trades a cue for a flattened document.
     ///
-    /// ## Why this list is a `const` and not a `match`
+    /// ## Why this list is derived and not hand-written
     ///
     /// A hand-written list of "the surfaces that matter" drifts the moment someone
     /// adds one. The defence is not discipline, it is the **exhaustive
     /// destructure**: every field of `Theme` is named in `Self::background_fields`
     /// exactly once, so adding a field is a compile error until the author says
     /// whether it is a background. Fields marked `false` are foregrounds or
-    /// non-surface metadata — the enum arm is where that judgement is recorded, and it
+    /// non-surface metadata — the array is where that judgement is recorded, and it
     /// is recorded *once*, next to the field list, instead of in a doc comment nobody
     /// re-reads.
-    pub fn pane_bands(&self) -> Vec<Color> {
+    ///
+    /// ## Why it is an iterator and not a `Vec`
+    ///
+    /// This runs inside the per-frame paint path: `FramePaint::resolve` measures the
+    /// palette once, and every measurement walks this set. Returning a `Vec` charged
+    /// the frame an allocation of the whole tuple list for a result that is consumed
+    /// and dropped on the spot — a cost the design explicitly refuses to pay for a
+    /// focus cue (ADR-0145: "one struct copy per frame"). The array literal is built
+    /// on the stack and borrowed, so the walk is free of the allocator.
+    pub fn lift_bands(&self) -> impl Iterator<Item = Color> + '_ {
         self.background_fields()
-            .into_iter()
-            .filter_map(|(field, value, is_background)| is_background.then_some((field, value)))
-            .map(|(_, value)| value)
-            .collect()
+            .filter_map(|(_, value, is_background)| is_background.then_some(value))
     }
 
-    /// Classify **every** field of this struct: is it a background the *transcript
-    /// pane* can draw?
+    /// Classify **every** field of this struct: is it a background the *frame*
+    /// can draw?
     ///
     /// The destructure is exhaustive on purpose. Adding a field to `Theme` breaks this
     /// function at compile time, which is the only way to guarantee that a new
-    /// background is a deliberate decision about the pane lift rather than an omission
-    /// that silently clamps.
+    /// background is a deliberate decision about the focus lift rather than an
+    /// omission that silently clamps.
     ///
-    /// "The pane can draw" is the operative scope, and it is narrower than "is a
-    /// background": composer panels, menus, toasts, and the modal backdrop are surfaces
-    /// of *other* regions. Counting them here would shrink the pane's own headroom for
-    /// no reason, because the lift never reaches them — they are painted from the
-    /// unlifted theme, outside the transcript rect.
+    /// The scope is the whole frame, because the cue is. An earlier revision scoped
+    /// this to "the surfaces the transcript pane draws", which was true only while the
+    /// lift was confined to `transcript_area` — and that confinement is exactly the
+    /// defect: the head band and the footer stack kept the old page tone, so one
+    /// screen showed three page levels and two unexplained full-width edges. The
+    /// composer panel made it worse than a seam without ever inverting: it sits only a
+    /// hair above the page by design (`input_bg_inactive`), so once the page rose and
+    /// the panel did not, its own rung was compressed from nine units to three and it
+    /// nearly fused with the body directly above it. A background the frame paints is
+    /// a background the lift must carry, or the lift is what introduces the fault.
     ///
     /// `deny(unused_variables)` is what closes the last hole: adding a field to the
     /// destructure without classifying it leaves the binding unused, which is an error
     /// here rather than a warning nobody reads. The array's length is inferred for the
     /// same reason — a hand-maintained count is one more thing to forget.
     #[deny(unused_variables)]
-    fn background_fields(&self) -> Vec<(&'static str, Color, bool)> {
+    fn background_fields(&self) -> impl Iterator<Item = (&'static str, Color, bool)> + '_ {
         let Self {
             user_fg,
             error_fg,
@@ -1237,8 +1260,8 @@ impl Theme {
             diff_del_hl,
             command_band_bg,
             command_band_bg_hover,
-            pane_focus_bg,
-            pane_marker_fg,
+            focus_lift_bg,
+            entry_marker_fg,
             running_fg,
             caret_fg,
             input_selection_bg,
@@ -1271,42 +1294,49 @@ impl Theme {
             // A hover *tone* on text, not a surface.
             ("text_hover", *text_hover, false),
             ("affordance_fg", *affordance_fg, false),
-            ("panel_bg", *panel_bg, false),
-            ("input_bg_active", *input_bg_active, false),
-            ("input_bg_inactive", *input_bg_inactive, false),
+            // Every remaining surface belongs to the frame the lift moves: the
+            // composer panel it lands beside, the modal it may open over, the
+            // toast and which-key cards it floats. Leaving any of them behind
+            // would compress the very separation the lift is supposed to keep —
+            // which is what the pane-scoped revision did to the composer.
+            ("panel_bg", *panel_bg, true),
+            ("input_bg_active", *input_bg_active, true),
+            ("input_bg_inactive", *input_bg_inactive, true),
             ("user_panel_bg", *user_panel_bg, true),
             ("element_bg", *element_bg, true),
             ("menu_bg", *menu_bg, true),
-            ("toast_bg", *toast_bg, false),
-            ("which_key_bg", *which_key_bg, false),
-            ("backdrop", *backdrop, false),
+            ("toast_bg", *toast_bg, true),
+            ("which_key_bg", *which_key_bg, true),
+            ("backdrop", *backdrop, true),
             ("primary", *primary, false),
             ("warning", *warning, false),
             ("success", *success, false),
             ("info", *info, false),
             ("diff_add_bg", *diff_add_bg, true),
             ("diff_del_bg", *diff_del_bg, true),
-            // Per-word tints layered *on* a row band: inside the pane, so they must
-            // survive the lift.
+            // Per-word tints layered *on* a row band: they must survive the lift.
             ("diff_add_hl", *diff_add_hl, true),
             ("diff_del_hl", *diff_del_hl, true),
             ("command_band_bg", *command_band_bg, true),
             ("command_band_bg_hover", *command_band_bg_hover, true),
-            ("pane_focus_bg", *pane_focus_bg, false),
+            // The declared lift is the *wish*, not a surface: it is what
+            // `focus_lift_delta` measured, and the lifted page already carries the
+            // result.
+            ("focus_lift_bg", *focus_lift_bg, false),
             // The marker is a *mark*, not a surface: it holds a fixed absolute tone on
-            // purpose so the cue reads identically whichever pane owns the keyboard. Its
+            // purpose so the cue reads identically whichever plane owns the keyboard. Its
             // requirement is "stays distinguishable from the page", not "keeps its
             // elevation", and `the_entry_marker_stays_distinguishable_from_the_lifted_page`
             // is where that separate property is asserted.
-            ("pane_marker_fg", *pane_marker_fg, false),
+            ("entry_marker_fg", *entry_marker_fg, false),
             ("running_fg", *running_fg, false),
             ("caret_fg", *caret_fg, false),
-            ("input_selection_bg", *input_selection_bg, false),
+            ("input_selection_bg", *input_selection_bg, true),
             ("input_placeholder_fg", *input_placeholder_fg, false),
             ("crate_fg", *crate_fg, false),
-            ("crate_bg", *crate_bg, false),
+            ("crate_bg", *crate_bg, true),
             ("keycap_fg", *keycap_fg, false),
-            ("keycap_bg", *keycap_bg, false),
+            ("keycap_bg", *keycap_bg, true),
             ("keycap_label_fg", *keycap_label_fg, false),
             ("keycap_accent_fg", *keycap_accent_fg, false),
             ("keycap_warn_fg", *keycap_warn_fg, false),
@@ -1315,32 +1345,42 @@ impl Theme {
             ("glyphs", Color::Reset, false),
             ("elevation", Color::Reset, false),
         ]
-        .to_vec()
+        .into_iter()
     }
 
-    /// This theme with the **pane lift applied to every background**, ready to hand
-    /// to a transcript renderer.
+    /// This theme with the **focus lift applied to every background**, ready to hand
+    /// to the frame renderer.
     ///
-    /// This is the whole-pane cue done at the source instead of afterwards. The
-    /// renderers already paint the page tone, the code bands, the cards and the
-    /// selection through this struct; lifting the struct means they paint the lifted
-    /// pane directly, so the cue costs **one struct copy per frame** rather than a
-    /// per-cell restyle over the viewport (measured at ~5.8 ms on a 400x120 pane,
-    /// versus ~0 for this).
+    /// This is the whole-frame cue done at the source instead of afterwards. The
+    /// renderers already paint the page tone, the code bands, the cards, the composer
+    /// panel and the selection through this struct; lifting the struct means they
+    /// paint the lifted frame directly, so the cue costs **one struct copy per frame**
+    /// rather than a per-cell restyle over the viewport (measured at ~5.8 ms on a
+    /// 400x120 frame, versus ~0 for this).
     ///
     /// Only *backgrounds* move. Foregrounds are semantic — a running hue or a muted
     /// rung means the same thing at either page level — and shifting them would change
     /// the document's meaning rather than its elevation.
     ///
-    /// The lift is the same delta [`Self::pane_focus_delta`] computed, so every band
+    /// The lift is the same delta [`Self::focus_lift_delta`] computed, so every band
     /// keeps its exact separation from the page: a translation, not a rescale. The
     /// equivalence with a per-cell restyle is asserted by
-    /// `pane_lifted_theme_matches_a_cell_wise_restyle`, which is what keeps the field
+    /// `frame_lifted_theme_matches_a_cell_wise_restyle`, which is what keeps the field
     /// list below honest — a background that is not lifted there fails that test.
-    pub fn pane_lifted(&self) -> Self {
-        let Some(delta) = self.pane_focus_delta() else {
+    pub fn frame_lifted(&self) -> Self {
+        let Some(delta) = self.focus_lift_delta() else {
             return *self;
         };
+        self.frame_lifted_by(delta)
+    }
+
+    /// [`Self::frame_lifted`] with the delta already resolved.
+    ///
+    /// The headroom walk that *decides* whether a lift is possible is the same walk
+    /// that produces its magnitude, so a caller that has just asked
+    /// [`Self::focus_lift_delta`] must not pay for it twice. `FramePaint::resolve`
+    /// is that caller: it asks once, then lifts by the answer.
+    pub fn frame_lifted_by(&self, delta: [i16; 3]) -> Self {
         let lift = |c: Color| -> Color {
             match rgb_opt(c) {
                 Some((r, g, b)) => {
@@ -1352,14 +1392,14 @@ impl Theme {
         };
         // Exhaustive, and deliberately **not** `..*self`. The struct-update form is the
         // hazard: with it a new field is silently carried verbatim, so a background
-        // added to the transcript simply stops being lifted and nothing says so.
+        // added to the frame simply stops being lifted and nothing says so.
         // Naming every field makes the omission a compile error and puts the decision
         // (`lift`, or carry verbatim) in the diff where a reviewer sees it.
         //
         // The `lift(..)` set here must equal the `true` set in `background_fields` —
         // that is what the headroom measurement counted, so a field lifted here but not
-        // counted there (or vice versa) would either truncate a band or shrink the pane's
-        // headroom for nothing. `pane_lifted_lifts_exactly_the_classified_backgrounds`
+        // counted there (or vice versa) would either truncate a band or shrink the
+        // frame's headroom for nothing. `frame_lifted_lifts_exactly_the_classified_backgrounds`
         // holds the two in agreement.
         Self {
             // Foregrounds and identity tones: verbatim. They are the document's meaning,
@@ -1379,7 +1419,7 @@ impl Theme {
             warning: self.warning,
             success: self.success,
             info: self.info,
-            pane_marker_fg: self.pane_marker_fg,
+            entry_marker_fg: self.entry_marker_fg,
             running_fg: self.running_fg,
             caret_fg: self.caret_fg,
             input_placeholder_fg: self.input_placeholder_fg,
@@ -1388,61 +1428,60 @@ impl Theme {
             keycap_label_fg: self.keycap_label_fg,
             keycap_accent_fg: self.keycap_accent_fg,
             keycap_warn_fg: self.keycap_warn_fg,
-            // Surfaces of *other* regions: verbatim. The composer panel, menus, toasts and
-            // the modal backdrop are painted from the unlifted theme, outside the
-            // transcript rect, so lifting them would move chrome the cue does not own —
-            // and it would charge the pane's headroom for surfaces the lift never reaches.
-            panel_bg: self.panel_bg,
-            input_bg_active: self.input_bg_active,
-            input_bg_inactive: self.input_bg_inactive,
-            toast_bg: self.toast_bg,
-            which_key_bg: self.which_key_bg,
-            backdrop: self.backdrop,
-            input_selection_bg: self.input_selection_bg,
-            crate_bg: self.crate_bg,
-            keycap_bg: self.keycap_bg,
             // Not colors.
             modal_dim_factor: self.modal_dim_factor,
             glyphs: self.glyphs,
             elevation: self.elevation,
-            // Backgrounds the transcript pane draws: lifted by the delta.
+            // Backgrounds the frame draws: lifted by the delta. Everything the frame
+            // can paint is in this set, so no surface can be left behind at the old
+            // page level — the failure that put a hard edge under the transcript and
+            // squeezed the composer's recessed tone up against the page.
             app_bg: lift(self.app_bg),
             code_bg: lift(self.code_bg),
             selected_bg: lift(self.selected_bg),
             user_panel_bg: lift(self.user_panel_bg),
             element_bg: lift(self.element_bg),
             menu_bg: lift(self.menu_bg),
+            panel_bg: lift(self.panel_bg),
+            input_bg_active: lift(self.input_bg_active),
+            input_bg_inactive: lift(self.input_bg_inactive),
+            toast_bg: lift(self.toast_bg),
+            which_key_bg: lift(self.which_key_bg),
+            backdrop: lift(self.backdrop),
+            input_selection_bg: lift(self.input_selection_bg),
+            crate_bg: lift(self.crate_bg),
+            keycap_bg: lift(self.keycap_bg),
             diff_add_bg: lift(self.diff_add_bg),
             diff_del_bg: lift(self.diff_del_bg),
             diff_add_hl: lift(self.diff_add_hl),
             diff_del_hl: lift(self.diff_del_hl),
             command_band_bg: lift(self.command_band_bg),
             command_band_bg_hover: lift(self.command_band_bg_hover),
-            // The declared wash tone is the *wish*, not a surface: it is what
-            // `pane_focus_delta` measured against, and the lifted theme's page already
+            // The declared lift tone is the *wish*, not a surface: it is what
+            // `focus_lift_delta` measured against, and the lifted theme's page already
             // carries the result. Lifting it again would imply the wish had a second
             // reading, so it stays put like every other non-surface token.
-            pane_focus_bg: self.pane_focus_bg,
+            focus_lift_bg: self.focus_lift_bg,
         }
     }
 
-    /// Whether this palette can carry a **whole-pane** focus wash.
+    /// Whether this palette can carry a **whole-frame** focus lift.
     ///
     /// Derived, never declared: a theme that cannot absorb the step (no RGB page, or
-    /// no headroom above its own bands) reports `false` and the transcript uses
-    /// [`Self::pane_focus_edge_style`]. That makes "which cue does this profile get"
+    /// no headroom above its own bands) reports `false` and the renderer uses
+    /// [`Self::focus_rail_style`]. That makes "which cue does this profile get"
     /// a property of the palette a user actually loaded, rather than of the
     /// archetype it was classified into — a hand-authored `Chromatic` theme on a
     /// near-white page now gets a correct answer instead of a washed-out one.
-    pub fn has_pane_wash(&self) -> bool {
-        self.pane_focus_delta().is_some()
+    pub fn has_focus_lift(&self) -> bool {
+        self.focus_lift_delta().is_some()
     }
 
     /// The **browse cue** for palettes that cannot lift the page: the pane's gutter
     /// columns in a quiet tone.
     ///
     /// This is the one place the design keeps an edge cue, and the reason is
-    /// structural rather than aesthetic. A whole-pane wash needs channel headroom;
+    /// structural rather than aesthetic. A whole-frame lift needs channel headroom;
     /// a profile without it still needs *some* pane-scoped background change, and the
     /// gutter is the largest region it can afford. (On a `Reset`-page console the
     /// alternative — tinting the whole viewport with a named slot — drowns the
@@ -1451,15 +1490,15 @@ impl Theme {
     /// `Structured` (VT100 / monochrome) has no color at all, so it degrades to
     /// reverse video — the same vocabulary every other focus and selection cue on
     /// that archetype uses (ADR-0053).
-    pub fn pane_focus_edge_style(&self) -> Style {
+    pub fn focus_rail_style(&self) -> Style {
         match self.elevation {
             ElevationArchetype::Structured => Style::default().add_modifier(Modifier::REVERSE),
             ElevationArchetype::Hybrid => Style::default().bg(self.selected_bg),
             // Reachable on a Chromatic palette whose headroom is gone. It must **not**
-            // borrow `pane_marker_fg`: the two answer different questions ("this pane is
+            // borrow `entry_marker_fg`: the two answer different questions ("this pane is
             // live" vs "the keyboard is on this entry"), and a shared tone makes a
             // browse-focused pane indistinguishable from an entry-marked one — the exact
-            // conflation the marker/band split exists to prevent. The gutter is a surface,
+            // conflation the marker/rail split exists to prevent. The gutter is a surface,
             // so it uses the scheme's raised tone, which is the rung the composer's panel
             // also occupies on this archetype.
             ElevationArchetype::Chromatic => Style::default().bg(self.element_bg),
@@ -1469,25 +1508,26 @@ impl Theme {
     /// The style of the **entry marker**: the single cell the pointed-at entry's
     /// header row carries in its reserved gutter (ADR-0145, amended).
     ///
-    /// A filled cell rather than a glyph, so it needs no glyph-set entry and cannot
-    /// drift between UTF-8 and ASCII terminals. On the `Structured` archetype it
+    /// A glyph on the page's own background rather than a filled block, so the mark
+    /// never punches a hole in whatever page level the frame is on: it is painted
+    /// from the *lifted* theme while the transcript owns the keyboard, and its
+    /// background is that theme's `surface()`. On the `Structured` archetype it
     /// degrades to reverse video, that archetype's only vocabulary (ADR-0053).
     ///
-    /// The fill is a **neutral luminance rung** on the color-carrying archetypes, so
-    /// it can be mistaken for neither a lifecycle hue nor a text selection — and it
-    /// is the same tone the wash-less fallback uses, which is why the two never
-    /// disagree about what "the keyboard is here" looks like.
-    pub fn pane_marker_style(&self) -> Style {
+    /// The foreground is a **neutral luminance rung** on the color-carrying
+    /// archetypes, so it can be mistaken for neither a lifecycle hue nor a text
+    /// selection.
+    pub fn entry_marker_style(&self) -> Style {
         match self.elevation {
             ElevationArchetype::Structured => Style::default().add_modifier(Modifier::REVERSE),
             ElevationArchetype::Hybrid | ElevationArchetype::Chromatic => {
-                Style::default().fg(self.pane_marker_fg).bg(self.surface())
+                Style::default().fg(self.entry_marker_fg).bg(self.surface())
             }
         }
     }
 
     /// The glyph used to mark the active transcript entry in the gutter.
-    pub fn pane_marker_glyph(&self) -> &'static str {
+    pub fn entry_marker_glyph(&self) -> &'static str {
         if self.glyphs.corner_tl == "+" {
             "|"
         } else {
@@ -1918,9 +1958,9 @@ impl Theme {
     // Component Overrides Tokens
     pub fn components(&self) -> ComponentsTokens {
         ComponentsTokens {
-            pane: PaneTokens {
-                wash_bg: self.pane_focus_bg,
-                marker_fg: self.pane_marker_fg,
+            frame: FrameTokens {
+                lift_bg: self.focus_lift_bg,
+                marker_fg: self.entry_marker_fg,
             },
             input: InputTokens {
                 bg_active: self.input_bg_active,

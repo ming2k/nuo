@@ -42,7 +42,8 @@ counted separately, which is what the ledger does.
 
 ### 3. The context segment renders spend after the percentage
 
-`context_usage_spans` appends ` · $0.0042` when a positive cost exists. The
+`context_usage_spans` appends the spend as a same-rank peer — a two-column
+whitespace gap then `$0.0042` — when a positive cost exists. The
 cost inherits the context segment's truncation behavior: a narrow bar drops
 the whole segment rather than showing a clipped price. The context keycap
 opens Thread Stats, which already has the detailed breakdown.

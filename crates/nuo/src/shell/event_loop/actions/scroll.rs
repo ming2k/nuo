@@ -119,7 +119,7 @@ pub(crate) fn handle_wheel(
         Some(
             UiKey::OauthUrl | UiKey::OauthCode | UiKey::SettingsOption(_) | UiKey::SettingsRow(_),
         ) => scroll_tick(app, !up),
-        Some(UiKey::ProviderDelete | UiKey::PreAttach) => {}
+        Some(UiKey::ProviderDelete | UiKey::TrustReview) => {}
         Some(
             UiKey::Sheet(crate::shell::sheet::SheetKind::Permission) | UiKey::PermissionAction(_),
         ) if app.human.permission_show_details => {

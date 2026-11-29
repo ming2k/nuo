@@ -145,6 +145,19 @@ pub enum NoticeKind {
     Truncated,
 }
 
+/// SHA-256 identity of a byte string, in the `sha256:<hex>` spelling every
+/// durable identity in this crate uses.
+///
+/// Durable records carry this and never an in-process hash: the Rust std hasher
+/// is not stable across builds, so a stored one would make "did this block move"
+/// answerable only by the build that wrote it (`[INV-CTXPLAN-03]`).
+pub fn content_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("sha256:{:x}", hasher.finalize())
+}
+
 /// One block as the assembler measured it.
 ///
 /// Inactive sources are retained with a reason: "why is this block not in my
@@ -166,6 +179,13 @@ pub struct PlannedBlock {
     pub active: bool,
     /// Why an inactive source contributed nothing.
     pub inactive_reason: Option<&'static str>,
+    /// [`content_digest`] of the block's rendered bytes; empty when inactive.
+    ///
+    /// Not bytes: a digest is what lets drift name *which* block moved without
+    /// carrying the prompt (`[INV-CTXPLAN-06]`), and it is what makes the same
+    /// classification available after a restart, against a durable baseline
+    /// (`[INV-CTXEPOCH-03]`).
+    pub digest: String,
 }
 
 impl PlannedBlock {
@@ -186,6 +206,7 @@ impl PlannedBlock {
             elision: None,
             active: false,
             inactive_reason: Some(reason),
+            digest: String::new(),
         }
     }
 }
@@ -194,6 +215,13 @@ impl PlannedBlock {
 ///
 /// Deliberately narrower than [`PlannedBlock`]: durable records carry what
 /// answers an operational question, not the rendered text.
+///
+/// `digest` is the one exception, and it is not text: it is the SHA-256 identity
+/// of the block's rendered bytes. Without it, a durable record can answer "the
+/// prefix moved" but not *which block* moved, so a reopened thread could only
+/// report a whole-prefix change. With it, drift classification works across a
+/// process restart exactly as it does live (`[INV-CTXPLAN-03]`: durable identity
+/// is SHA-256, never an in-process hash).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedBlockRecord {
     pub id: String,
@@ -205,6 +233,11 @@ pub struct PlannedBlockRecord {
     pub dropped_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inactive: bool,
+    /// SHA-256 of the block's rendered bytes. `None` on records written before
+    /// the digest existed, which a reader must treat as "not recorded" rather
+    /// than "unchanged".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
 }
 
 impl From<&PlannedBlock> for PlannedBlockRecord {
@@ -217,7 +250,39 @@ impl From<&PlannedBlock> for PlannedBlockRecord {
             tokens: planned.tokens,
             dropped_tokens: planned.elision.as_ref().map(Elision::dropped_tokens),
             inactive: !planned.active,
+            digest: (!planned.digest.is_empty()).then(|| planned.digest.clone()),
         }
+    }
+}
+
+/// What a [`PrefixDrift`] was measured against.
+///
+/// The vocabulary is separate from the drift itself because the two answer
+/// different questions: *what moved* and *what it moved away from*. A reopened
+/// thread has no previous request in this process, so comparing to one would
+/// report `None` on the single most interesting request the thread ever makes —
+/// the first one after a restart (`[INV-CTXEPOCH-03]`, ADR-0273).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DriftBasis {
+    /// No comparison happened: this is the first request this process assembled
+    /// for this thread and no baseline exists.
+    #[default]
+    None,
+    /// Compared with the previous request assembled for the same thread in this
+    /// process.
+    PreviousRequest,
+    /// Compared with the thread's frozen context baseline, because this is the
+    /// first request assembled for it in this process. `epoch` names which
+    /// baseline, so "moved since birth" and "moved since `/context rebase`" are
+    /// distinguishable.
+    ThreadBaseline { epoch: u64 },
+}
+
+impl DriftBasis {
+    /// Whether the comparison used a durable thread baseline.
+    pub fn is_baseline(&self) -> bool {
+        matches!(self, Self::ThreadBaseline { .. })
     }
 }
 
@@ -225,7 +290,11 @@ impl From<&PlannedBlock> for PlannedBlockRecord {
 ///
 /// [`Self::Head`] is a defect signal: a frame or `Frozen` block changed while the
 /// route did not, which means a source is impure, the ordering is unstable, or a
-/// workspace value was classified too stably.
+/// workspace value was classified too stably. The *same* movement against a
+/// thread baseline is not a defect — it means the running build composes a
+/// different frozen contract than the build the thread was born under — so the
+/// reader must consult [`ContextPlan::drift_basis`] before calling it one
+/// (`[INV-CTXEPOCH-03]`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PrefixDrift {
@@ -234,7 +303,8 @@ pub enum PrefixDrift {
     None,
     /// Only `Session`/`Workspace`/`Turn` blocks moved.
     Suffix { blocks: Vec<String> },
-    /// A frame or `Frozen` block changed with no route change. A defect.
+    /// A frame or `Frozen` block changed with no route change. A defect against
+    /// the previous request; a build change against a thread baseline.
     Head { blocks: Vec<String> },
     /// The identity/route changed, so a new prefix is expected.
     Route,
@@ -242,8 +312,26 @@ pub enum PrefixDrift {
 
 impl PrefixDrift {
     /// Whether this drift is an unexplained defect.
+    ///
+    /// Only a `Head` movement *within one process* is a defect. Against a
+    /// baseline it is the expected consequence of upgrading the binary, and
+    /// calling that a defect would train operators to ignore the one warning
+    /// that catches an impure source.
     pub fn is_defect(&self) -> bool {
         matches!(self, Self::Head { .. })
+    }
+
+    /// Whether this drift is a defect given what it was measured against.
+    pub fn is_defect_against(&self, basis: &DriftBasis) -> bool {
+        self.is_defect() && !basis.is_baseline()
+    }
+
+    /// The block ids that moved.
+    pub fn moved(&self) -> &[String] {
+        match self {
+            Self::None | Self::Route => &[],
+            Self::Suffix { blocks } | Self::Head { blocks } => blocks,
+        }
     }
 }
 
@@ -257,6 +345,27 @@ pub struct ContextPlan {
     pub fixed_tokens: usize,
     pub notices: Vec<ContextNotice>,
     pub drift: PrefixDrift,
+    /// What [`Self::drift`] was measured against.
+    pub drift_basis: DriftBasis,
+    /// How the frozen project context on disk differs from this thread's
+    /// baseline (`[INV-CTXEPOCH-02]`, ADR-0273).
+    ///
+    /// Distinct from `drift` on purpose: `drift` says the *prompt* moved,
+    /// `baseline_drift` says the *workspace* moved. A thread that restored its
+    /// baseline reports `drift: none` while still disclosing that the files it
+    /// restored from are no longer what is on disk.
+    pub baseline_drift: crate::context::BaselineDrift,
+    /// The baseline epoch this request was assembled under, when the caller
+    /// knows it.
+    pub epoch: Option<u64>,
+    /// SHA-256 identity of the cacheable prefix this plan renders.
+    ///
+    /// Computed here, once, from the same bytes `fixed` holds — so the value a
+    /// baseline stores, the value drift compares, and the value a forensic
+    /// record carries are one computation rather than three spellings of it.
+    pub prefix_fingerprint: String,
+    /// Route fingerprint the plan was measured on.
+    pub route: String,
 }
 
 impl ContextPlan {
@@ -268,5 +377,11 @@ impl ContextPlan {
     /// The planned row for one source id.
     pub fn block(&self, id: &str) -> Option<&PlannedBlock> {
         self.blocks.iter().find(|block| block.id == id)
+    }
+
+    /// Whether this plan's drift is a defect rather than an explained movement
+    /// (`INV-CTXEPOCH-03`).
+    pub fn drift_is_defect(&self) -> bool {
+        self.drift.is_defect_against(&self.drift_basis)
     }
 }

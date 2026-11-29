@@ -33,25 +33,45 @@ impl TranslatorState {
                     .await;
             }
             AgentResponse::ProviderPicker(snapshot) => {
-                self.picker = snapshot.clone();
                 self.mutations.send(M::ProviderPicker(snapshot)).await;
             }
-            AgentResponse::ProviderSwitched { provider, model } => {
-                // Refreshes the hint bar; NOT appended to the transcript
+            AgentResponse::ProviderSwitched {
+                thread_id,
+                provider,
+                model,
+                effort,
+                thinking,
+            } => {
+                // Refreshes the hint bar for the addressed thread only
+                // (ADR-0251, ADR-0277); NOT appended to the transcript
                 // (the acknowledgment is a command ack).
-                self.current_provider = provider.clone();
-                self.current_model = model.clone();
-                let live = self.live_session.clone();
-                if !live.is_empty() {
-                    let ts = self.thread_mut(&live);
+                let target_id = if !thread_id.is_empty() {
+                    Some(thread_id)
+                } else if !self.live_session.is_empty() {
+                    Some(self.live_session.clone())
+                } else {
+                    None
+                };
+                if target_id.is_none() || target_id.as_deref() == Some(self.live_session.as_str()) {
+                    self.current_provider = provider.clone();
+                    self.current_model = model.clone();
+                    self.current_effort = effort.clone();
+                    self.current_thinking = thinking;
+                }
+                if let Some(ref tid) = target_id {
+                    let ts = self.thread_mut(tid);
                     ts.provider = provider.clone();
                     ts.model = model.clone();
+                    ts.effort = effort.clone();
+                    ts.thinking = thinking;
                 }
                 self.mutations
                     .send(M::ProviderSwitched {
-                        thread_id: None,
+                        thread_id: target_id,
                         provider,
                         model,
+                        effort,
+                        thinking,
                     })
                     .await;
             }
@@ -156,11 +176,15 @@ impl TranslatorState {
                     let ts = self.thread_mut(&tid);
                     ts.provider = provider.clone();
                     ts.model = model.clone();
+                    ts.effort = delta.effort.clone();
+                    ts.thinking = delta.thinking;
                     self.mutations
                         .send(M::ProviderSwitched {
                             thread_id: Some(tid),
                             provider,
                             model,
+                            effort: delta.effort,
+                            thinking: delta.thinking,
                         })
                         .await;
                 }

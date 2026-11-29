@@ -502,7 +502,7 @@ async fn alt_o_opens_the_viewer_even_with_a_dialog_up() {
         crate::shell::input::Dispatch {
             overlay: app.surfaces.surfaces.active_overlay(),
             sheet: None,
-            pre_attach: false,
+            trust_review: false,
             scene: app.current_scene(),
             key_overrides: Default::default(),
             focus: crate::shell::focus::FocusPlane::Composer,
@@ -545,7 +545,7 @@ async fn the_viewer_owns_its_keys_while_open() {
             crate::shell::input::Dispatch {
                 overlay: None,
                 sheet: None,
-                pre_attach: false,
+                trust_review: false,
                 scene: app.current_scene(),
                 key_overrides: Default::default(),
                 focus: crate::shell::focus::FocusPlane::Composer,

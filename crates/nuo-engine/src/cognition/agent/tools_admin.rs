@@ -98,15 +98,15 @@ impl Agent {
     /// Bind the SQLite persistence handle used to load and save `Always` /
     /// `Revoked` permission rules for the active `(role_id, workspace)` scope.
     pub fn bind_permission_persistence(&self, handle: nuo_persistence::db::PersistenceHandle) {
-        let backend: Arc<dyn nuo_guardrails::PermissionBackend> =
+        let backend: Arc<dyn nuo_security::PermissionBackend> =
             Arc::new(crate::runtime::permission_backend::SqlitePermissionBackend::new(handle));
         self.context.permissions.set_backend(Some(backend));
     }
 
-    /// Install or clear a custom [`nuo_guardrails::PermissionBackend`] (test seam).
+    /// Install or clear a custom [`nuo_security::PermissionBackend`] (test seam).
     pub fn set_permission_backend(
         &self,
-        backend: Option<Arc<dyn nuo_guardrails::PermissionBackend>>,
+        backend: Option<Arc<dyn nuo_security::PermissionBackend>>,
     ) {
         self.context.permissions.set_backend(backend);
     }
@@ -138,7 +138,7 @@ impl Agent {
     pub fn is_permission_allowed(&self, tool: &str, scope: &str) -> bool {
         self.context
             .permissions
-            .is_allowed(&nuo_guardrails::permission_store::PermissionRule {
+            .is_allowed(&nuo_security::permission_store::PermissionRule {
                 tool: tool.to_string(),
                 scope: scope.to_string(),
             })

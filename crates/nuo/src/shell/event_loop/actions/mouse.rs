@@ -214,6 +214,19 @@ pub(super) async fn handle_selection_start(
             app.surfaces.modal_index = index;
             handle_permission_submit(app, runtime).await;
         }
+        Some(UiKey::TrustReview) => {
+            // The review's answer is a key, never a click: a pointer gesture is
+            // not a decision, so a press anywhere in the body it owns is inert.
+            //
+            // It must also not fall through to the shared tail below, which hands
+            // the keyboard to the composer plane: there is no composer behind the
+            // review, and claiming one would leave the frame routing keys to a
+            // surface that is not painted.
+            app.threads.selection = SelectionState::None;
+            app.viewport.drag.cancel();
+            app.viewport.ui.runtime.release_pointer();
+            return;
+        }
         Some(UiKey::Sheet(crate::shell::sheet::SheetKind::Permission)) => {
             if let Some(cursor) =
                 app.viewport.ui.document.cursor_at(x, y).filter(|cursor| {
@@ -350,9 +363,6 @@ pub(super) async fn handle_selection_start(
                 app.surfaces.surfaces.put_active_view(ent);
                 if outcome == crate::shell::surfaces::DialogOutcome::Dismiss {
                     app.surfaces.surfaces.pop_overlay();
-                    if let Some(help_action) = app.surfaces.pending_help_action.take() {
-                        execute_help_action(app, runtime, help_action, viewed_session_id).await;
-                    }
                     return;
                 }
                 if outcome.is_consumed() {
@@ -823,69 +833,6 @@ pub(super) async fn handle_hover(app: &mut App, _runtime: &UiRuntime, x: u16, y:
             .or_else(|| Some(std::time::Instant::now())),
         (Some(_), _) => Some(std::time::Instant::now()),
     };
-}
-
-pub(crate) async fn execute_help_action(
-    app: &mut App,
-    runtime: &UiRuntime,
-    action: crate::shell::overlays::help::HelpActionKind,
-    viewed_session_id: &str,
-) {
-    use crate::shell::overlays::help::HelpActionKind as K;
-    match action {
-        K::NewTab => {
-            super::tabs::start_fresh_thread_bare(app);
-        }
-        K::CloseTab => {
-            let idx = app.surfaces.surfaces.active_tab_index();
-            app.close_tab(idx);
-        }
-        K::Dashboard => {
-            app.switch_scene(crate::shell::surfaces::SceneKind::Dashboard);
-        }
-        K::Settings => {
-            app.switch_scene(crate::shell::surfaces::SceneKind::Settings);
-        }
-        K::Palette => {
-            super::enter_panel(
-                app,
-                crate::shell::surfaces::DialogKind::Palette,
-                runtime,
-                viewed_session_id,
-            );
-        }
-        K::Sessions => {
-            super::enter_panel(
-                app,
-                crate::shell::surfaces::DialogKind::Threads,
-                runtime,
-                viewed_session_id,
-            );
-        }
-        K::ContextPlan => {
-            super::enter_panel(
-                app,
-                crate::shell::surfaces::DialogKind::ContextPlan,
-                runtime,
-                viewed_session_id,
-            );
-        }
-        K::Notices => {
-            app.open_notice_viewer();
-        }
-        K::ThreadStats => {
-            super::enter_panel(
-                app,
-                crate::shell::surfaces::DialogKind::ThreadStats,
-                runtime,
-                viewed_session_id,
-            );
-        }
-        K::Connections => {
-            super::open_active_connection_detail(app, runtime, viewed_session_id);
-        }
-        K::CloseHelp => {}
-    }
 }
 
 #[cfg(test)]

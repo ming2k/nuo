@@ -574,6 +574,8 @@ async fn control_suspend_session_parks_a_contentful_session() {
             command_catalog: nuo_tool::CommandCatalog::default(),
             initial_provider: "test-provider".into(),
             initial_model: "test-model".into(),
+            initial_effort: None,
+            initial_thinking: None,
             created_at: std::time::Instant::now(),
             last_activity: tokio::sync::Mutex::new(std::time::Instant::now()),
             last_seen_tick: std::sync::atomic::AtomicU64::new(0),

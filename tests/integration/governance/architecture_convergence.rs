@@ -306,7 +306,7 @@ fn filesystem_tools_have_no_document_parser_edge() {
 
 #[test]
 fn guardrails_has_no_persistence_edge() {
-    let dependencies = crate::common::manifest_dependencies("crates/nuo-guardrails/Cargo.toml");
+    let dependencies = crate::common::manifest_dependencies("crates/nuo-security/Cargo.toml");
     assert!(
         dependencies.contains("nuo-protocol"),
         "the guardrails scan read no `nuo-protocol` edge; a scan that sees nothing certifies \
@@ -1451,5 +1451,71 @@ fn retired_parallel_thread_store_surface_is_absent() {
     assert!(
         violations.is_empty(),
         "retired ThreadStore surface reappeared ([INV-SESSSTORE-01], ADR-0256): {violations:#?}"
+    );
+}
+
+/// `[INV-WATCH-01]` / `[INV-WATCH-03]` (ADR-0278):
+/// - Direct `notify::` usage is confined to `crates/nuo-host/src/fs_watcher.rs`.
+/// - Production `FsWatcher::new` construction is confined to `fs_watcher.rs`,
+///   `ThreadRegistry::shared_fs_watcher` (`registry/types.rs`), and the
+///   session-scoped fallback in `composition/bootstrap.rs`.
+/// - `composition/bootstrap.rs` must never discard `teardown_token` (`teardown_token: _`).
+#[test]
+fn fs_watcher_multiplexing_and_teardown_boundaries_hold() {
+    let root = workspace_root();
+    let mut violations = Vec::new();
+    let allowed_fs_watcher_new = [
+        "crates/nuo-host/src/fs_watcher.rs",
+        "crates/nuo-server/src/runtime/registry/types.rs",
+        "crates/nuo-server/src/composition/bootstrap.rs",
+    ];
+
+    for crate_dir in tier_crates(&root) {
+        for path in rust_files(&crate_dir.join("src")) {
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel.ends_with("/tests.rs") || rel.contains("/tests/") {
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap_or_default();
+            // Stop before inline `#[cfg(test)]` modules so unit tests may construct hubs.
+            let prod_source = source.split("#[cfg(test)]").next().unwrap_or(&source);
+            for (idx, line) in prod_source.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if rel != "crates/nuo-host/src/fs_watcher.rs" && line.contains("notify::") {
+                    violations.push(format!(
+                        "{rel}:{}: direct `notify::` usage outside nuo-host/src/fs_watcher.rs",
+                        idx + 1
+                    ));
+                }
+                if !allowed_fs_watcher_new.contains(&rel.as_str())
+                    && line.contains("FsWatcher::new(")
+                {
+                    violations.push(format!(
+                        "{rel}:{}: unauthorized `FsWatcher::new(` — subscribe to the shared FsWatcher hub instead",
+                        idx + 1
+                    ));
+                }
+                if rel == "crates/nuo-server/src/composition/bootstrap.rs"
+                    && line.contains("teardown_token: _")
+                {
+                    violations.push(format!(
+                        "{rel}:{}: `teardown_token` must never be discarded in bootstrap",
+                        idx + 1
+                    ));
+                }
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "filesystem watcher / session teardown governance violated ([INV-WATCH-01], [INV-WATCH-03], ADR-0278): {violations:#?}"
     );
 }

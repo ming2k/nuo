@@ -32,16 +32,15 @@ pub mod supervised;
 pub mod workspace_sandbox;
 
 pub use environment::{detect_device_fingerprint, detect_runtime_environment, generate_session_id};
-pub use fs_watcher::{FsEvent, FsEventKind, FsWatcher};
+pub use fs_watcher::{FsEvent, FsEventKind, FsWatcher, WatchSubscription};
 pub use nuo_protocol::SecretString;
-// The protocol layer owns these zero-I/O contracts. Host keeps the module
-// paths as re-exports so a host consumer names one owner, not a copy.
-pub use nuo_protocol::{security, shared_roots, web_config};
-pub use security::{
-    AssetLocator, AssetSpec, AttestationStatus, PROJECT_INSTRUCTION_PATHS,
-    PROJECT_INSTRUCTIONS_DIR, PROJECT_RULE_FILES, TrustDomain, WorkspaceSecuritySnapshot,
-    WorkspaceTrustState,
-};
+// The protocol layer owns these zero-I/O contracts.
+//
+// The security types are **not** re-exported here. `[INV-SEC-18]`/§13.2 require
+// one import path: a second `pub use` of another crate's security vocabulary is
+// how two consumers end up naming different definitions. Import them from
+// `nuo_protocol` directly.
+pub use nuo_protocol::{shared_roots, web_config};
 pub use shared_roots::SharedAdditionalRoots;
 pub use supervised::{
     BackgroundJobInfo, BackgroundJobOutcome, BackgroundJobService, JobId, JobKind, JobSpec,

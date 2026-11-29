@@ -48,7 +48,7 @@ pub enum NoticeKind {
     ///
     /// This is a **condition**, not a fault: the trust store is healthy and the
     /// harness is reporting a fact about the workspace. It is what the attach
-    /// escalation and the pre-attach gate speak in.
+    /// escalation and the workspace-trust review speak in.
     TrustChanged,
     /// A trust **decision could not be applied** — the grant or refusal could
     /// not be persisted, so the workspace's trust state did not move.
@@ -97,6 +97,21 @@ pub enum NoticeKind {
     /// path"). While they shared a kind, a body-size refusal would have told the
     /// user to change models to fix a problem the model never had.
     PayloadRelief,
+    /// The project context on disk no longer matches the context this thread's
+    /// prompt is frozen against (ADR-0273).
+    ///
+    /// This is what a reopened thread says instead of silently adopting a
+    /// different `AGENTS.md`. The thread keeps assembling its frozen copy — that
+    /// is the consistency guarantee — and this notice is the disclosure that the
+    /// frozen copy is no longer what the repository says. `/context rebase` adopts
+    /// the current files as the next epoch.
+    ///
+    /// Deliberately its own kind rather than a [`Self::Configuration`] warning: a
+    /// configuration error means a surface was **not applied**, while this means a
+    /// surface was applied *as frozen* and has since moved. Same severity is not
+    /// the same fact, and a client that showed one as the other would send the
+    /// user to fix a file that is not broken.
+    ContextBaseline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,6 +441,23 @@ impl AgentNotice {
         Self::new(
             NoticeKind::TrustFailure,
             NoticeSeverity::Error,
+            title,
+            NoticeSource::Harness,
+        )
+    }
+
+    /// Build a context-baseline notice: the project context on disk moved on
+    /// from the context this thread's prompt is frozen against (ADR-0273).
+    ///
+    /// `Warning`, not `Error`: nothing failed. The thread is still assembling the
+    /// prompt it promised, and the disclosure exists so the operator can decide
+    /// whether the *repository's* newer rules should be adopted (`/context
+    /// rebase`) — a decision only a human can make, since adopting a moved rules
+    /// document changes what the model is governed by mid-conversation.
+    pub fn context_baseline(title: impl Into<String>) -> Self {
+        Self::new(
+            NoticeKind::ContextBaseline,
+            NoticeSeverity::Warning,
             title,
             NoticeSource::Harness,
         )

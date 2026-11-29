@@ -255,6 +255,143 @@ mod guarded_get_tests {
     }
 }
 
+mod provider_wiring_tests {
+    use super::*;
+    use nuo_protocol::{
+        SecretString, SharedWebConfig, WebConfig, WebProviderAxis, WebReaderProvider,
+        WebRuntimeConfig, WebSearchProvider, web_provider_capabilities,
+    };
+
+    fn runtime(provider: WebSearchProvider, reader: WebReaderProvider) -> WebRuntimeConfig {
+        let mut cfg = WebRuntimeConfig {
+            behavior: WebConfig {
+                provider,
+                reader,
+                ..WebConfig::default()
+            },
+            ..WebRuntimeConfig::default()
+        };
+        cfg.search_credential = Some(SecretString::new("search-key"));
+        cfg.reader_credential = Some(SecretString::new("reader-key"));
+        cfg
+    }
+
+    /// Every search provider the settings panel advertises must be constructible
+    /// and must answer to a distinct label. This is the gate that keeps
+    /// `web_provider_capabilities` (the panel's list) and `build_provider` (the
+    /// runtime's list) from drifting apart as vendors are added.
+    #[test]
+    fn every_advertised_search_provider_builds_and_has_a_distinct_label() {
+        let advertised: Vec<_> = web_provider_capabilities()
+            .into_iter()
+            .filter(|capability| capability.axis == WebProviderAxis::Search)
+            .collect();
+        assert!(advertised.len() >= 9, "search vendors must be advertised");
+
+        let mut labels = std::collections::BTreeSet::new();
+        for capability in advertised {
+            let provider: WebSearchProvider = capability.id.parse().expect("advertised id parses");
+            let built =
+                crate::search::build_provider(&runtime(provider, WebReaderProvider::Disabled));
+            assert!(
+                !built.name().trim().is_empty(),
+                "{} must have a result label the model can see",
+                capability.id
+            );
+            assert!(
+                labels.insert(built.name().to_string()),
+                "{} reuses another provider's label `{}`",
+                capability.id,
+                built.name()
+            );
+        }
+    }
+
+    /// The same gate on the reader axis, plus the requirement that a built
+    /// reader is one the tool layer can actually drive.
+    #[test]
+    fn every_advertised_reader_builds_and_reports_its_own_name() {
+        for capability in web_provider_capabilities()
+            .into_iter()
+            .filter(|capability| capability.axis == WebProviderAxis::Reader)
+        {
+            let reader: WebReaderProvider = capability.id.parse().expect("advertised id parses");
+            let built = crate::reader::build_reader(&runtime(WebSearchProvider::Exa, reader));
+            assert_eq!(
+                built.name(),
+                capability.id,
+                "a reader's label is the id the settings panel and the result header share"
+            );
+        }
+    }
+
+    /// `raw` is a contract, not a hint: a backend that cannot return the site's
+    /// own markup must say so, and the tool must refuse the flag instead of
+    /// silently answering with extracted text the model did not ask for.
+    #[test]
+    fn only_the_readers_that_honour_raw_advertise_it() {
+        let advertised = |reader: WebReaderProvider| {
+            crate::reader::build_reader(&runtime(WebSearchProvider::Exa, reader)).supports_raw()
+        };
+        assert!(advertised(WebReaderProvider::Jina));
+        assert!(advertised(WebReaderProvider::Firecrawl));
+        assert!(
+            !advertised(WebReaderProvider::Deepseek),
+            "the fetch endpoint answers Markdown only; `raw` has no wire meaning there"
+        );
+    }
+
+    /// A reader backend selected without its credential is unavailable — the
+    /// same rule the search axis follows — and the tool reports it rather than
+    /// advertising a capability that would fail on the first call.
+    #[test]
+    fn a_hosted_reader_is_unavailable_until_its_credential_is_resolved() {
+        let shared = SharedWebConfig::new(runtime(
+            WebSearchProvider::Exa,
+            WebReaderProvider::Firecrawl,
+        ));
+        let reader = WebReaderTool::with_shared_config(shared.clone());
+        assert!(reader.is_available());
+
+        let mut missing_key = runtime(WebSearchProvider::Exa, WebReaderProvider::Firecrawl);
+        missing_key.reader_credential = None;
+        shared.replace(missing_key);
+        assert!(
+            !reader.is_available(),
+            "Firecrawl requires a key; an unresolved credential must not look ready"
+        );
+    }
+
+    /// A provider's request builder is the wire contract. Credential failures
+    /// must be refused before a request exists, so a missing key never becomes
+    /// an anonymous call to a hosted API.
+    #[tokio::test]
+    async fn a_keyed_provider_refuses_to_call_without_its_credential() {
+        for provider in [
+            WebSearchProvider::Serper,
+            WebSearchProvider::Brave,
+            WebSearchProvider::Deepseek,
+            WebSearchProvider::Tavily,
+            WebSearchProvider::Bocha,
+        ] {
+            let mut cfg = runtime(provider, WebReaderProvider::Disabled);
+            cfg.search_credential = None;
+            let built = crate::search::build_provider(&cfg);
+            let client = crate::http::WebHttp::new(&cfg.behavior);
+            let outcome = built.search(&client, "query").await;
+            let error = match outcome {
+                Ok(_) => panic!("{} called a hosted API without a credential", built.name()),
+                Err(error) => error,
+            };
+            assert!(
+                error.contains(built.name()),
+                "{} must name itself in the refusal, got: {error}",
+                built.name()
+            );
+        }
+    }
+}
+
 mod shared_config_tests {
     use super::*;
     use nuo_protocol::{

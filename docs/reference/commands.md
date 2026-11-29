@@ -41,7 +41,8 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | `/diff` | View what this thread changed in the workspace, grouped by whether the change can be undone | reading |
 | `/undo` | Undo the last round's reversible file changes; refuses anything that moved on since | act |
 | `/stats` | View context token accounting and thread stats | reading |
-| `/context` | Open the context-plan inspector: the request's token layers, every declared block in emission order with its rendered text, every disclosed loss, and prefix drift (`/context --json` is the machine form) | reading |
+| `/context` | Open the context-plan inspector: the request's token layers, every declared block in emission order with its rendered text, every disclosed loss, prefix drift with the comparison it was measured against, and the thread's frozen context epoch (`/context --json` is the machine form) | reading |
+| `/context rebase` | Adopt the current workspace files (`AGENTS.md`, `.nuo/instructions/**`, topology) as the thread's next frozen context epoch; the prompt changes at the next request, never silently mid-thread | act |
 | `/trace` | Inspect session execution trace and latency waterfall | reading |
 | `/usage` | Cross-session token usage statistics overlay | reading |
 | `/quotas` | Provider quota pool and allowance dashboard | reading |

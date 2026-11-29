@@ -22,6 +22,20 @@ pub enum SceneKind {
 }
 
 impl SceneKind {
+    /// Every scene, in declaration order.
+    ///
+    /// The enumeration every exhaustive claim about scenes iterates, so "does
+    /// this property hold for all of them?" is a loop rather than a literal list
+    /// a seventh scene can be absent from.
+    pub const ALL: [Self; 6] = [
+        Self::Thread,
+        Self::Dashboard,
+        Self::Settings,
+        Self::Subagent,
+        Self::CommandLog,
+        Self::Diff,
+    ];
+
     /// Human label: palette section titles and context headers.
     pub fn label(self) -> &'static str {
         match self {
@@ -51,11 +65,33 @@ impl SceneKind {
         self.scene_label()
     }
 
-    /// Whether this scene *is* content the user reads rather than a workspace
-    /// they act in — the property that decides whether the chat pane and its
-    /// composer are hidden behind it.
-    pub fn is_reading_scene(self) -> bool {
-        matches!(self, Self::CommandLog | Self::Diff)
+    /// Whether this scene **is** the chat workspace: a transcript with a
+    /// composer attached to it.
+    ///
+    /// This is a *capability of the scene*, and it is the one property the
+    /// shell actually asks about. Two consequences follow from it, and they are
+    /// the same fact seen twice:
+    ///
+    /// - the chat scenes do not replace the frame's chrome, they *are* its
+    ///   body — so a body renderer draws them and the shared stage paints the
+    ///   head band and footer around them;
+    /// - every other scene owns the whole viewport (its own body *and* its own
+    ///   footer), so the transcript pass does not run, the composer keeps no
+    ///   height, its hint bar is absent, and ↑/↓ page its own body instead of
+    ///   walking a chat list.
+    ///
+    /// Call sites used to spell this out as the literal set
+    /// `Dashboard | Settings | CommandLog | Diff` — seven copies of one fact,
+    /// which is how a fifth scene could be added and still have the composer
+    /// measured behind it. A declared capability cannot drift from itself.
+    ///
+    /// (This replaces a dead `is_reading_scene` whose doc claimed to decide
+    /// "whether the chat pane and its composer are hidden". It did not: no
+    /// caller read it, and it named a different, narrower set — `CommandLog |
+    /// Diff` — than the one every call site wrote out. A predicate nobody reads
+    /// is not a capability; it is a label, and it was already wrong.)
+    pub fn is_chat_pane(self) -> bool {
+        matches!(self, Self::Thread | Self::Subagent)
     }
 }
 

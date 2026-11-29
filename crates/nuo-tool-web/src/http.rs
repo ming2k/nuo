@@ -62,8 +62,10 @@ pub struct GuardedWebHttp {
 impl GuardedWebHttp {
     /// Build an SSRF-guarded handle from resolved `[web]` behavior.
     pub fn new(config: &WebConfig) -> Self {
-        let timeout = Duration::from_secs(config.timeout_secs.max(1));
-        Self::with_resolver(crate::ssrf::SsrfGuardedResolver, timeout)
+        Self::with_resolver(
+            crate::ssrf::SsrfGuardedResolver,
+            crate::request_timeout(config),
+        )
     }
 
     fn with_resolver<R: netune::DnsResolver + 'static>(resolver: R, timeout: Duration) -> Self {
@@ -114,8 +116,7 @@ impl GuardedWebHttp {
 impl WebHttp {
     /// Build the handle from resolved `[web]` behavior.
     pub fn new(config: &WebConfig) -> Self {
-        let timeout = Duration::from_secs(config.timeout_secs.max(1));
-        Self::build(timeout)
+        Self::build(crate::request_timeout(config))
     }
 
     fn build(timeout: Duration) -> Self {

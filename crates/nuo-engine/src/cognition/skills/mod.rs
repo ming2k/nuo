@@ -160,42 +160,63 @@ impl SkillRegistry {
         self.apply_scan(result);
     }
 
-    /// Spawn a reactive, platform-agnostic filesystem watcher (inotify/kqueue/FSEvents/ReadDirectoryChangesW)
-    /// on all discoverable skill root paths. Whenever a file change occurs, automatically re-runs discovery.
-    pub fn spawn_reactive_watcher(&self) -> Option<tokio::task::JoinHandle<()>> {
+    /// Spawn a reactive, platform-agnostic filesystem watcher on all
+    /// discoverable skill root paths via the shared [`nuo_host::FsWatcher`] hub
+    /// (ADR-0278).
+    ///
+    /// Whenever a file change occurs, automatically re-runs discovery. The
+    /// watcher task exits promptly when `cancel` fires, dropping its RAII
+    /// [`nuo_host::WatchSubscription`] and releasing all watch references.
+    pub fn spawn_reactive_watcher(
+        &self,
+        fs_watcher: &nuo_host::FsWatcher,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> tokio::task::JoinHandle<()> {
         let config = match self.inner.read() {
             Ok(inner) => inner.config.clone(),
             Err(err) => err.into_inner().config.clone(),
         };
         let roots = discoverable_skill_directories(&config);
-        let mut watcher = match nuo_host::FsWatcher::new(nuo_host::FsWatcher::DEFAULT_DEBOUNCE) {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::warn!("failed to initialize reactive skills fs watcher: {e}");
-                return None;
-            }
-        };
+        let mut subscription = fs_watcher.subscribe();
 
         for root in roots {
-            let _ = watcher.watch_if_exists(&root, true);
+            let _ = subscription.watch_if_exists(&root, true);
         }
 
-        let mut events_rx = watcher.subscribe();
         let registry = self.clone();
 
-        Some(tokio::spawn(async move {
-            let _watcher = watcher;
-            // Immediate initial discovery on startup: populates the empty registry
-            registry.reload().await;
-
-            while let Ok(event) = events_rx.recv().await {
-                tracing::debug!(
-                    "reactive skill filesystem event: {:?}, reloading...",
-                    event.kind
-                );
-                registry.reload().await;
+        tokio::spawn(async move {
+            // Immediate initial discovery on startup: populates the registry
+            // (and refreshes remote sources) while remaining cancellable.
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return,
+                () = registry.reload() => {}
             }
-        }))
+
+            loop {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => break,
+                    event = subscription.recv() => {
+                        let Some(event) = event else {
+                            break;
+                        };
+                        tracing::debug!(
+                            "reactive skill filesystem event: {:?}, reloading...",
+                            event.kind
+                        );
+                        tokio::select! {
+                            biased;
+                            () = cancel.cancelled() => break,
+                            () = registry.reload() => {}
+                        }
+                    }
+                }
+            }
+            // `subscription` drops here, decrementing refcounts and unwatching
+            // any root whose refcount hits zero ([INV-WATCH-02]).
+        })
     }
 
     /// Install (or clear) the shadow-notice sink. The sink is called after a
@@ -418,8 +439,11 @@ mod tests {
             Some("initial".to_string())
         );
 
-        // Spawn reactive watcher
-        let _watcher_task = registry.spawn_reactive_watcher();
+        // Spawn reactive watcher on a shared FsWatcher hub
+        let hub = nuo_host::FsWatcher::new(std::time::Duration::from_millis(50)).expect("hub");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let watcher_task = registry.spawn_reactive_watcher(&hub, cancel.clone());
+        assert!(hub.is_watching(project_root.join(".nuo/skills")));
 
         // Write updated skill file
         std::fs::write(
@@ -443,6 +467,15 @@ mod tests {
             reloaded,
             "registry should automatically update via reactive fs watcher"
         );
+
+        // Cancelling the session token terminates the task and unwatches all roots ([INV-WATCH-03])
+        cancel.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(2), watcher_task)
+            .await
+            .expect("watcher task must exit promptly on cancel")
+            .expect("watcher task must not panic");
+        assert_eq!(hub.watched_path_count(), 0);
+        assert_eq!(hub.total_ref_count(), 0);
     }
 
     #[tokio::test]
@@ -467,7 +500,9 @@ mod tests {
         assert!(registry.lock().list().is_empty());
 
         // Spawn reactive watcher
-        let _watcher_task = registry.spawn_reactive_watcher();
+        let hub = nuo_host::FsWatcher::new(std::time::Duration::from_millis(50)).expect("hub");
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let watcher_task = registry.spawn_reactive_watcher(&hub, cancel.clone());
 
         // Must populate automatically without manual reload or /trust
         let mut loaded = false;
@@ -482,5 +517,9 @@ mod tests {
             loaded,
             "empty registry must be populated automatically on watcher startup"
         );
+
+        cancel.cancel();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), watcher_task).await;
+        assert_eq!(hub.watched_path_count(), 0);
     }
 }

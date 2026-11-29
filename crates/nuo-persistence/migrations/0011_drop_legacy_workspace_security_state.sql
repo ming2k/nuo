@@ -1,0 +1,11 @@
+-- Retire the serialized workspace-trust map that `workspace_trust_grants`
+-- replaced (ADR-0274, RFC-0007 Phase 2).
+--
+-- The two stores are not translated. A translation would have to map the old
+-- per-domain digest maps onto one row per domain and pick a single expiry model
+-- from the two the old record carried; getting that wrong is a *widened* grant,
+-- which is the one failure this subsystem exists to prevent. Dropping the key
+-- leaves every present domain `Quarantined`, so the user re-trusts once
+-- (RFC-0007 §11.1). A one-time review is recoverable; a silently broadened
+-- durable grant is not.
+DELETE FROM kv_store WHERE key = 'state:workspace_security';

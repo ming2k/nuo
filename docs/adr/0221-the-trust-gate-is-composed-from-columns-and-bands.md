@@ -8,12 +8,14 @@ superseded_by: null
 amends:
   - "[ADR-0127](0127-workspace-trust-review-obligation-request-lifecycle-and-consistent-refusal.md) §2 (the gate's question wording is reduced to one line per reason class; the assets it used to name in prose are named on their rows)"
   - "[ADR-0127](0127-workspace-trust-review-obligation-request-lifecycle-and-consistent-refusal.md) §7 (`[INV-TRUST-09]`'s pixel assertions are re-anchored on columns and tones rather than on the `|  [Changed]` label syntax)"
+amended_by:
+  - "[ADR-0270](0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md) (the column/band composition, the status vocabulary and the compact card measure stand; the `ask_user` question model, `answer_to_domains`, `gate_request` and the `Esc skip` footer do not)"
 negative_knowledge: true
 ---
 
 # 0221. The Workspace Trust Gate Is Composed From Columns and Bands, Not Glyphs and Prose
 
-- **Status**: Accepted
+- **Status**: Accepted, amended by [ADR-0270](0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md)
 - **Date**: 2026-12-21
 - **Amends**: [ADR-0127](0127-workspace-trust-review-obligation-request-lifecycle-and-consistent-refusal.md)
   §2 and §7
@@ -28,7 +30,18 @@ negative_knowledge: true
 
 ## Context and Problem Statement
 
-The pre-attach gate is the one surface that owns the entire terminal, and it
+> **Amended by [ADR-0270](0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md).**
+> Everything below about *composition* — columns instead of separator glyphs, a
+> status column instead of a bracketed token, bands instead of rules, the compact
+> card measure, the severity ladder — still holds and is what the surface paints
+> today. What ADR-0270 removed is the *frame* (the gate is a thread body beneath
+> the head band, not a full-screen interstitial), the *question model* (there is
+> no synthesized `ask_user` request, no `answer_to_domains` label mapping, no
+> `open_closed`), and the *`Esc skip` footer* (a dismissal key was always a
+> denial). Read the sections below for composition; read ADR-0270 for the
+> lifecycle, the mandatory two-verb decision, and the thread-resident state.
+
+The pre-attach gate was the one surface that owned the entire terminal, and it
 was the least designed thing in the product. A user meeting it saw:
 
 ```
@@ -145,7 +158,7 @@ on) while dropping the three sentences that restated it.
 
 ### 4. The surface is composed of sections, separated by one blank row
 
-`draw_pre_attach` assembles context → title → headline → decision band →
+`draw_trust_review` assembles context → title → headline → decision band →
 consequence → footer, joining sections with exactly one blank row. There is no
 rule glyph: the decision block is a `theme.raised()` band with the pointed-at row
 at `theme.selected()`, so grouping is carried by background steps. The band
@@ -207,27 +220,31 @@ on the first keystroke.
 - `[INV-TRUST-10] A painted status is a value`: an option label carries no
   status syntax, and no consumer parses a label to recover a decision. Enforced
   by `view::trust_gate::tests::the_label_is_the_plain_asset_name` and
-  `shell::snapshot_tests::pre_attach::the_painted_gate_carries_no_status_syntax_in_the_asset_name`.
+  `shell::snapshot_tests::trust_review::the_painted_card_carries_no_status_syntax_in_the_asset_name`.
 - `[INV-TRUST-11] An answer maps through the offered set`: a label naming an
   unoffered asset grants nothing. Enforced by
   `view::trust_gate::tests::an_answer_naming_an_unoffered_asset_grants_nothing`.
 - `[INV-TRUST-12] Sections are separated by area`: no rule glyph on the gate, and
   statuses share a trailing column. Enforced by
-  `the_painted_gate_separates_sections_by_area_not_by_a_rule` and
-  `the_painted_gate_aligns_statuses_into_one_column`.
+  `snapshot_tests::trust_review::the_painted_card_separates_sections_by_area_not_by_a_rule`
+  and `the_painted_card_aligns_statuses_into_one_column`.
 - `[INV-TRUST-13] A footer advertises only keys that exist`: a one-row gate does
   not mention navigation, and a multi-row gate's four keys all fit. Enforced by
-  `the_painted_gate_advertises_only_keys_that_exist`.
+  `snapshot_tests::trust_review::the_painted_card_advertises_only_keys_that_exist`.
 - `[INV-TRUST-15] An unadvertised key cannot change the answer`: a one-row gate is
   not multi-select, so `Space` cannot deselect the only asset and turn the grant
   into a refusal. Enforced by
-  `shell::pre_attach::tests::a_single_asset_gate_cannot_be_deselected_by_a_key_it_does_not_advertise`.
+  `shell::trust_review::tests::a_single_asset_gate_is_binary_and_cannot_be_toggled`.
 - `[INV-TRUST-16] The panel's width is a measure, not a fraction`: it claims its
   reading measure and yields only the frame's margin. Enforced by
-  `shell::pre_attach::tests::the_panel_claims_its_measure_and_yields_only_the_frame_margin`.
-- `[INV-TRUST-14] A closed question has a closed state machine`: navigation
-  cannot reach an unpainted row. Enforced by
-  `question_model::tests::a_closed_question_never_parks_the_highlight_on_an_unpainted_row`.
+  `shell::trust_review::tests::the_panel_claims_its_measure_and_yields_only_the_frame_margin`.
+- `[INV-TRUST-14] A closed question has a closed state machine` — **retired by
+  [ADR-0270](0270-the-trust-review-is-a-thread-body-and-a-mandatory-two-verb-decision.md).**
+  The review is no longer a question, so there is no closed `QuestionModel` shape
+  to keep in step with the painter: its rows are concrete `TrustDomainView`s and
+  the cursor cannot address a row that is not in the vector. `QuestionModel` has
+  one shape again (`open`), and a question that *is* a question keeps its
+  free-text row.
 
 ## Consequences
 
@@ -271,7 +288,7 @@ on the first keystroke.
   reads as a table header — implying columns where there are none. The decision
   block is one object; a band says so with area alone.
 
-### Alternative C: keep `Workspace trust · ~/projects/nuo` on one line with two tones
+### Alternative C: keep `Workspace trust` and `~/projects/nuo` on one line separated by a middle dot
 
 - **Why considered**: Saves a row, and tone does distinguish the two fields.
 - **Why rejected**: The `·` is still a glyph asserting a relationship. Two fields
@@ -281,7 +298,7 @@ on the first keystroke.
 
 ### Alternative D: suppress the "Other" row only in the renderer
 
-- **Why considered**: The gate has its own `draw_pre_attach`, so the painter
+- **Why considered**: The gate had its own painter, so the painter
   could simply skip the trailing row.
 - **Why rejected**: That is exactly the bug. Navigation, selection, and `Enter`
   read the model, not the painter, so a row the painter skips is a row the user

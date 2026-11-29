@@ -24,10 +24,10 @@ pub struct Dispatch {
     /// The AI-initiated sheet occupying the composer slot, if any (
     /// §3).
     pub sheet: Option<crate::shell::sheet::SheetKind>,
-    /// `true` while the PreAttach interstitial surface owns
-    /// the terminal. Mirrors `App::pre_attach.is_some()` so `route_event`
-    /// can route keyboard events to PreAttach without inspecting `App`.
-    pub pre_attach: bool,
+    /// `true` while the viewed thread's body is the workspace-trust review.
+    /// Mirrors `App::trust_review_open()` so `route_event` can route the
+    /// review's keys without inspecting `App`.
+    pub trust_review: bool,
     /// The root scene the user stands in.
     pub scene: crate::shell::surfaces::SceneKind,
     /// User remaps of the global chords (`[keybindings]` config).
@@ -197,13 +197,9 @@ fn scrolls_own_body(
                 )
         )
     } else {
-        matches!(
-            scene,
-            crate::shell::surfaces::SceneKind::Dashboard
-                | crate::shell::surfaces::SceneKind::Settings
-                | crate::shell::surfaces::SceneKind::CommandLog
-                | crate::shell::surfaces::SceneKind::Diff
-        )
+        // A scene that is not the chat pane owns its own whole viewport, so the
+        // scroll keys page *it* rather than the transcript it does not paint.
+        !scene.is_chat_pane()
     }
 }
 
@@ -321,7 +317,7 @@ fn pointer_action(
 
 /// Route one key press through the modality ladder, in order: release filter,
 /// sovereign help, the notice viewer, hard-bound global chords, scene-blocked
-/// surfaces, PreAttach, the foreground surface schemes, then the shared
+/// surfaces, the workspace-trust review, the foreground surface schemes, then the shared
 /// fallback key map.
 fn route_key_event(router: &mut MotionRouter<'_>, key: KeyEvent) -> InputAction {
     // Ignore key release events: Windows Console / ConPTY and enhanced
@@ -336,10 +332,15 @@ fn route_key_event(router: &mut MotionRouter<'_>, key: KeyEvent) -> InputAction 
 
     // F1 / Alt-h opens the sovereign Help dialog (ADR-0131 [INV-HELP-03]).
     // When an overlay is active, F1 flows down to modal dispatch for in-dialog key guidance.
+    //
+    // Help stays sovereign over the trust review for the same reason it is
+    // sovereign over every other surface: it is a read-only reference dialog that
+    // renders *above* whatever it was opened from, and nothing in it can answer a
+    // decision. Its own modal policy takes the keyboard while it is up, so the
+    // review resumes untouched when it closes.
     if (physical_key == crate::shell::keymap::Key::F1
         || physical_key == crate::shell::keymap::Key::ALT_H)
         && router.dispatch.overlay.is_none()
-        && !router.dispatch.pre_attach
     {
         return InputAction::OpenHelp;
     }
@@ -370,15 +371,17 @@ fn route_key_event(router: &mut MotionRouter<'_>, key: KeyEvent) -> InputAction 
         return InputAction::None;
     }
 
-    // PreAttach interstitial owns the keyboard. The
-    // four navigation keys map to dedicated PreAttach actions
-    // and everything else is swallowed (no chat composer,
-    // modal, or sheet behind the surface). Global chords
-    // (Ctrl+C) still resolve above as escape hatches,
-    // which is consistent with how SessionsPicker handles
-    // them — the operator always has a force-quit path.
-    if router.dispatch.pre_attach {
-        return pre_attach_action(key.code);
+    // The trust review owns the thread body and therefore the thread's
+    // keyboard. Its own keys resolve; **everything else is swallowed**
+    // (`None`), never translated into an answer — the previous shape turned any
+    // unbound key into a persisted refusal of every offered asset.
+    //
+    // Global chords still resolve above this arm: `Alt+1..9` / `Alt+w` / `Alt+,`
+    // move between tabs and scenes (the review is a body, the head band above it
+    // stays live), and `Ctrl+C` remains the operator's force-quit on every
+    // surface.
+    if router.dispatch.trust_review {
+        return trust_review_action(key.code);
     }
 
     // Ctrl+F opens/focuses transcript search in the Thread scene when no
@@ -522,6 +525,7 @@ fn registered_global_action(
             // are resolved by its scheme well before this arm.
             if dispatch.overlay.is_none()
                 && dispatch.sheet.is_none()
+                && !dispatch.trust_review
                 && dispatch.scene == crate::shell::surfaces::SceneKind::Thread
             {
                 Some(InputAction::ToggleFocusPlane)
@@ -568,17 +572,25 @@ fn registered_global_action(
     }
 }
 
-/// PreAttach's four navigation keys; everything else cancels the interstitial.
-fn pre_attach_action(code: KeyCode) -> InputAction {
+/// The trust review's own keys. Everything else is `None` — inert, never an
+/// answer.
+///
+/// There is deliberately no `Esc` arm. A review that can be dismissed without
+/// naming an answer is a review that gets dismissed unread, and the previous
+/// surface's `Esc` was labelled `skip` while *durably denying* every offered
+/// asset — an irreversible security decision behind the one key every terminal
+/// user reads as "close this". `Q`/`Esc`/Ctrl+C are not answers here; the only
+/// exit that is not an answer is leaving the thread, and its pending decision
+/// waits on the thread.
+fn trust_review_action(code: KeyCode) -> InputAction {
     match code {
-        KeyCode::Up => InputAction::PreAttachUp,
-        KeyCode::Down => InputAction::PreAttachDown,
-        KeyCode::Char(' ') => InputAction::PreAttachToggle,
-        KeyCode::Enter => InputAction::PreAttachSubmit,
-        // Backspace, Delete, unrecognized chars, all Fn keys, all
-        // Ctrl+X chords (other than the globals handled above)
-        // fall through to Esc semantics.
-        _ => InputAction::PreAttachCancel,
+        KeyCode::Up => InputAction::TrustReviewUp,
+        KeyCode::Down => InputAction::TrustReviewDown,
+        KeyCode::Char(' ') => InputAction::TrustReviewToggle,
+        KeyCode::Left | KeyCode::BackTab => InputAction::TrustReviewVerbPrev,
+        KeyCode::Right | KeyCode::Tab => InputAction::TrustReviewVerbNext,
+        KeyCode::Enter => InputAction::TrustReviewSubmit,
+        _ => InputAction::None,
     }
 }
 

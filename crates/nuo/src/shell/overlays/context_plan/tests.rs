@@ -26,6 +26,7 @@ fn block(id: &str, stability: Stability, tokens: usize) -> PlannedBlockView {
         elision: None,
         active: true,
         inactive_reason: None,
+        digest: nuo_protocol::content_digest(format!("body of {id}").as_bytes()),
         body: Some(format!("body of {id}")),
     }
 }
@@ -207,8 +208,46 @@ fn a_head_drift_is_rendered_as_the_defect_it_is() {
     plan.drift = PrefixDrift::Head {
         blocks: vec!["agent.precedence".to_string()],
     };
+    plan.drift_basis = nuo_protocol::DriftBasis::PreviousRequest;
     let text = text_of(&build_context_plan_body(Some(&plan), 0, false, &theme()));
     assert!(text.contains("DEFECT"), "{text}");
+    assert!(
+        text.contains("vs previous request"),
+        "the row must name the comparison that produced the verdict: {text}"
+    );
+}
+
+/// The same `Head` movement against a thread baseline is an upgraded build, not a
+/// defect — and the row must say so, or the one warning that catches an impure
+/// source is trained away by routine upgrades (`[INV-CTXEPOCH-03]`).
+#[test]
+fn a_head_drift_against_a_baseline_is_explained_rather_than_accused() {
+    let mut plan = plan(vec![block("agent.precedence", Stability::Frozen, 152)]);
+    plan.drift = PrefixDrift::Head {
+        blocks: vec!["agent.precedence".to_string()],
+    };
+    plan.drift_basis = nuo_protocol::DriftBasis::ThreadBaseline { epoch: 2 };
+    plan.epoch = Some(2);
+    let text = text_of(&build_context_plan_body(Some(&plan), 0, false, &theme()));
+    assert!(!text.contains("DEFECT"), "{text}");
+    assert!(text.contains("the build composes"), "{text}");
+    assert!(text.contains("vs thread baseline epoch 2"), "{text}");
+}
+
+/// A moved rules document is the row a reopened thread needs: the drift row
+/// describes this process, this one describes durable state that outlives it.
+#[test]
+fn a_moved_project_context_is_a_row_with_the_remedy() {
+    let mut plan = plan(vec![block("project.rules", Stability::Workspace, 440)]);
+    plan.epoch = Some(3);
+    plan.baseline_drift = nuo_protocol::BaselineDrift::Moved {
+        inputs: vec!["project_rules".to_string()],
+        instructions_moved: true,
+    };
+    let text = text_of(&build_context_plan_body(Some(&plan), 0, false, &theme()));
+    assert!(text.contains("epoch 3"), "{text}");
+    assert!(text.contains("PROJECT RULES MOVED"), "{text}");
+    assert!(text.contains("/context rebase"), "{text}");
 }
 
 #[test]

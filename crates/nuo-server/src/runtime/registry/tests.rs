@@ -255,6 +255,8 @@ mod acp_fabric_tests {
             command_catalog: nuo_tool::CommandCatalog::default(),
             initial_provider: "mock".to_string(),
             initial_model: "mock-model".to_string(),
+            initial_effort: None,
+            initial_thinking: None,
             created_at: std::time::Instant::now(),
             last_activity: Mutex::new(std::time::Instant::now()),
             last_seen_tick: std::sync::atomic::AtomicU64::new(0),

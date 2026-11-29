@@ -1,25 +1,38 @@
 //! Pluggable web-search backends.
 //!
-//! Each backend implements the `SearchProvider` trait and lives in its own
-//! module (`exa`, `parallel`, `duckduckgo`, `searxng`, `tavily`). The tool layer
-//! ([`crate::WebSearchTool`]) is a thin shell that delegates to the one
-//! provider selected in `[web]` via the `build_provider` factory. Adding a new backend is one new module + one
-//! match arm in `build_provider`; the tool and the other backends never
-//! change.
+//! Each backend implements the [`SearchProvider`] trait and lives in its own
+//! module (`exa`, `parallel`, `duckduckgo`, `searxng`, `tavily`, `bocha`,
+//! `serper`, `brave`, `deepseek`). The tool layer ([`crate::WebSearchTool`]) is
+//! a thin shell that delegates to the one provider selected in `[web]` via the
+//! [`build_provider`] factory. Adding a new backend is one new module plus one
+//! match arm in `build_provider`; the tool and the other backends never change.
+//!
+//! Two shapes coexist on purpose. Backends whose response is structured JSON
+//! parse it into [`SearchResult`] so the tool layer can budget entries
+//! individually. Backends that answer with a pre-rendered, model-optimized text
+//! blob (Exa, Parallel) return [`ProviderOutput::Blob`] and let the same budget
+//! apply. The crate-level `rest` module owns the JSON-over-HTTP plumbing every
+//! backend shares, and `mcp` owns the `tools/call` dialect the hosted MCP
+//! backends share; each vendor's field mapping stays next to its own endpoint.
 //!
 //! Default backend is the hosted Exa MCP endpoint (`mcp.exa.ai`), used
 //! keylessly and anonymously — mirroring the approach taken by other coding
 //! agents. Be aware that with the default, search queries are sent to a
-//! third-party service; set a different `provider` (e.g. self-hosted
-//! `searxng`) in `config.toml` if that matters.
+//! third-party service; select a different `provider` (e.g. self-hosted
+//! `searxng`) in Settings → Web Search, or set it in `agent.toml`'s `[web]`
+//! table, if that matters.
 use async_trait::async_trait;
 use nuo_protocol::{WebRuntimeConfig, WebSearchProvider};
 
 pub mod bocha;
+pub mod brave;
+pub mod deepseek;
 pub mod duckduckgo;
 pub mod exa;
+pub mod mcp;
 pub mod parallel;
 pub mod searxng;
+pub mod serper;
 pub mod tavily;
 
 /// A single search hit. Backends that return structured results (DDG, SearXNG,
@@ -35,23 +48,26 @@ pub struct SearchResult {
 
 /// What a backend produced for one query.
 ///
-/// The tool layer owns the token budget for both shapes: structured results
-/// are formatted entry-by-entry with titles+URLs never truncated (they are the
-/// model's candidate list), and blobs go through the same token cap. This is
-/// the known-limitation fix: providers no longer pre-format.
+/// The tool layer owns the token budget for both shapes: structured results are
+/// budgeted hit-by-hit with titles and URLs never truncated, and a blob is split
+/// into hits first so it gets the same treatment. Backends never pre-format for
+/// the model, and they never decide how much of an answer fits.
 pub enum ProviderOutput {
-    /// Parsed, structured hits — preferred: the tool layer can dedupe URLs,
-    /// cap per-domain counts, and budget each entry individually.
+    /// Parsed, structured hits — preferred: the tool layer can budget each
+    /// entry individually and keep every URL it can afford.
     Results(Vec<SearchResult>),
     /// A pre-rendered, model-optimized text blob from the backend (Exa,
-    /// Parallel). Passed through with the shared token cap.
+    /// Parallel). Split into hits, then budgeted like the structured shape.
     Blob(String),
 }
 
-/// The plugin contract. A backend turns a query into either structured hits
-/// or a pre-rendered blob; the tool layer owns formatting and budgets.
-/// Implementations own their HTTP shape and parsing; the tool layer only
-/// handles argument parsing and client/proxy setup.
+/// The plugin contract. A backend turns a query into either structured hits or a
+/// pre-rendered blob; the tool layer owns formatting and budgets.
+///
+/// An implementation owns its wire shape (endpoint, auth header, request body,
+/// response field names) and its parsing. It does not own the client: the tool
+/// builds one [`crate::http::WebHttp`] per configuration revision and passes it
+/// in, so every backend in a call shares one connection pool and one timeout.
 #[async_trait]
 pub trait SearchProvider: Send + Sync {
     /// Human-readable label included in the result header, e.g. `"Exa"`.
@@ -103,16 +119,42 @@ pub fn build_provider(cfg: &WebRuntimeConfig) -> Box<dyn SearchProvider> {
         WebSearchProvider::Parallel => Box::new(parallel::ParallelProvider { api_key }),
         WebSearchProvider::DuckDuckGo => Box::new(duckduckgo::DdgProvider),
         WebSearchProvider::Searxng => Box::new(searxng::SearxngProvider {
-            url: cfg.behavior.searxng_url.clone(),
+            // Read through the capability-checked accessor so the field is
+            // only honoured for a provider that actually declares a
+            // user-supplied endpoint.
+            url: cfg.behavior.search_endpoint().map(str::to_string),
         }),
         WebSearchProvider::Tavily => Box::new(tavily::TavilyProvider { api_key }),
         WebSearchProvider::Bocha => Box::new(bocha::BochaProvider { api_key }),
+        WebSearchProvider::Serper => Box::new(serper::SerperProvider { api_key }),
+        WebSearchProvider::Brave => Box::new(brave::BraveProvider { api_key }),
+        WebSearchProvider::Deepseek => Box::new(deepseek::DeepseekSearchProvider { api_key }),
     }
 }
 
 /// A realistic browser User-Agent, shared by the scraping-style backends.
-pub(super) const MOZILLA_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-    (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+///
+/// One definition for the whole crate: [`crate::client::MOZILLA_UA`].
+pub(super) use crate::client::MOZILLA_UA;
+
+/// Build one hit, rejecting entries without a usable URL or title.
+///
+/// A hit without a URL is not a candidate the model can open, so it is dropped
+/// rather than shown as a dead entry the model will try to `read_url` and fail
+/// on. Every structured backend funnels its parsed entries through here, so the
+/// rule cannot differ per vendor.
+pub(super) fn hit(title: &str, url: &str, snippet: &str) -> Option<SearchResult> {
+    let url = url.trim();
+    let title = title.trim();
+    if title.is_empty() || !url.starts_with("http") {
+        return None;
+    }
+    Some(SearchResult {
+        title: title.to_string(),
+        url: url.to_string(),
+        snippet: snippet.trim().to_string(),
+    })
+}
 
 /// Render structured results under a token budget.
 ///
@@ -126,49 +168,6 @@ pub(super) const MOZILLA_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) A
 /// This replaces the old behaviour where a pre-formatted list was simply
 /// chopped at 4 000 tokens — which could cut mid-entry and swallow the URLs
 /// of every result after the cut.
-#[allow(dead_code)]
-pub(super) fn format_results(query: &str, source: &str, results: Vec<SearchResult>) -> String {
-    if results.is_empty() {
-        return format!("No results found for '{query}' (via {source}).");
-    }
-    let header = format!("Search results for '{query}' (via {source}):\n\n");
-    let mut remaining =
-        MAX_RESULT_TOKENS.saturating_sub(nuo_tool::tokenizer::count_tokens(&header));
-    let mut out = String::with_capacity(header.len() + 1024);
-    out.push_str(&header);
-    let mut dropped = 0usize;
-    for (idx, result) in results.iter().enumerate() {
-        // The always-kept line: title + URL. Never truncated.
-        let head = format!("{}. {}\n   {}\n", idx + 1, result.title, result.url);
-        let head_tokens = nuo_tool::tokenizer::count_tokens(&head);
-        if head_tokens + 12 >= remaining {
-            // Not even the title+URL line fits (12 ≈ the omitted-snippet
-            // marker's cost). Drop the entry; count it in the notice.
-            dropped = results.len() - idx;
-            break;
-        }
-        remaining -= head_tokens;
-        let snippet_tokens = nuo_tool::tokenizer::count_tokens(&result.snippet);
-        if snippet_tokens <= remaining {
-            out.push_str(&head);
-            out.push_str(&format!("   {}\n", result.snippet));
-            remaining -= snippet_tokens;
-        } else {
-            // Degrade to title+URL only rather than cutting the list.
-            out.push_str(&head);
-            out.push_str("   [snippet omitted to fit the result budget]\n");
-            remaining = remaining.saturating_sub(12);
-        }
-    }
-    if dropped > 0 {
-        out.push_str(&format!(
-            "\n[... {dropped} more results omitted to fit the {}-token budget — narrow the query if the tail matters ...]",
-            MAX_RESULT_TOKENS
-        ));
-    }
-    out
-}
-
 pub(crate) fn results_to_hits(results: Vec<SearchResult>) -> (Vec<nuo_tool::WebSearchHit>, bool) {
     let hits = results
         .into_iter()
@@ -250,9 +249,13 @@ pub(crate) fn budget_web_hits(
     let mut remaining = MAX_RESULT_TOKENS;
     let mut truncated = false;
     for hit in hits {
+        // The always-kept line: title + URL, never truncated. They are the
+        // model's candidate list, and a URL cut in half is a dead link.
         let head = format!("{}\n{}", hit.title, hit.url);
         let head_tokens = nuo_tool::tokenizer::count_tokens(&head);
-        if head_tokens + 12 >= remaining {
+        if head_tokens + OMITTED_MARKER_TOKENS >= remaining {
+            // Not even title+URL fits. Drop this and every later entry, and say
+            // so: a silent short list reads as "only this many results exist".
             truncated = true;
             break;
         }
@@ -261,9 +264,19 @@ pub(crate) fn budget_web_hits(
         let snippet = if snippet_tokens <= remaining {
             remaining -= snippet_tokens;
             hit.snippet
+        } else if remaining > OMITTED_MARKER_TOKENS {
+            // Truncate the snippet into what is left rather than dropping it:
+            // a cut excerpt still carries the sentence that made this hit
+            // relevant, and for a blob backend the snippet *is* the payload.
+            let budget = remaining - OMITTED_MARKER_TOKENS;
+            let (keep, kept) = nuo_tool::tokenizer::truncate_to_tokens(&hit.snippet, budget);
+            remaining = remaining.saturating_sub(kept);
+            truncated = true;
+            keep.to_string()
         } else {
-            remaining = remaining.saturating_sub(12);
-            "[snippet omitted to fit the result budget]".to_string()
+            remaining = remaining.saturating_sub(OMITTED_MARKER_TOKENS);
+            truncated = true;
+            "[snippet omitted: result budget exhausted]".to_string()
         };
         out.push(nuo_tool::WebSearchHit {
             title: hit.title,
@@ -275,208 +288,88 @@ pub(crate) fn budget_web_hits(
     (out, truncated)
 }
 
-/// Token budget for one `websearch` result. Shared by the structured
-/// renderer and the blob pass-through.
+/// Token cost reserved for an omission marker, so a marker never pushes the
+/// total past [`MAX_RESULT_TOKENS`].
+const OMITTED_MARKER_TOKENS: usize = 12;
+
+/// Token budget for one `websearch` result, shared by the structured-hit
+/// budgets (`results_to_hits` / `blob_to_hits`).
 pub(super) const MAX_RESULT_TOKENS: usize = 4_000;
-
-/// Guard the model's context window against huge provider payloads.
-/// Token-bounded: the cut lands on an exact token boundary and the
-/// notice reports the context cost in the model's own unit.
-#[allow(dead_code)]
-pub(super) fn cap_output(text: &str) -> String {
-    const MAX_TOKENS: usize = 4_000;
-    let total = nuo_tool::tokenizer::count_tokens(text);
-    if total <= MAX_TOKENS {
-        return text.to_string();
-    }
-    let (prefix, kept) = nuo_tool::tokenizer::truncate_to_tokens(text, MAX_TOKENS);
-    let dropped = total - kept;
-    format!("{prefix}\n\n[... {dropped} more tokens truncated ...]")
-}
-
-/// Invoke a hosted MCP-style search endpoint via JSON-RPC `tools/call` and
-/// extract the first `text` content block from the response. Handles both the
-/// single-JSON and Server-Sent-Events (`data: {...}`) response shapes used by
-/// the Exa and Parallel endpoints.
-pub(super) async fn mcp_tools_call(
-    client: &crate::http::WebHttp,
-    url: &str,
-    tool: &str,
-    arguments: serde_json::Value,
-    extra_headers: &[(String, String)],
-) -> Result<String, String> {
-    let body = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": { "name": tool, "arguments": arguments }
-    });
-    let mut headers = http::HeaderMap::new();
-    headers.insert(
-        http::header::ACCEPT,
-        http::HeaderValue::from_static("application/json, text/event-stream"),
-    );
-    for (name, value) in extra_headers {
-        if let Ok(v) = http::header::HeaderValue::from_str(value)
-            && let Ok(n) = http::header::HeaderName::from_bytes(name.as_bytes())
-        {
-            headers.insert(n, v);
-        }
-    }
-    let response = client
-        .post_json(url, headers, &body)
-        .await
-        .map_err(|e| format!("{tool} request failed: {e}"))?;
-    let status = response.status;
-    if !status.is_success() {
-        return Err(format!(
-            "{tool} returned HTTP {status}: {}",
-            response.body.chars().take(300).collect::<String>()
-        ));
-    }
-    let text = response.body;
-    extract_mcp_text(&text).ok_or_else(|| format!("{tool} returned no content (HTTP {status})"))
-}
-
-/// Pull the first `text` block out of an MCP response, trying the whole body as
-/// JSON first, then each SSE `data:` line.
-fn extract_mcp_text(body: &str) -> Option<String> {
-    if let Some(text) = parse_mcp_payload(body.trim()) {
-        return Some(text);
-    }
-    for line in body.lines() {
-        if let Some(rest) = line.trim().strip_prefix("data:")
-            && let Some(text) = parse_mcp_payload(rest.trim())
-        {
-            return Some(text);
-        }
-    }
-    None
-}
-
-fn parse_mcp_payload(payload: &str) -> Option<String> {
-    if payload.is_empty() || !payload.starts_with('{') {
-        return None;
-    }
-    let value: serde_json::Value = serde_json::from_str(payload).ok()?;
-    let content = value.get("result")?.get("content")?.as_array()?;
-    for item in content {
-        let is_text = item
-            .get("type")
-            .and_then(|t| t.as_str())
-            .is_some_and(|t| t == "text");
-        if is_text && let Some(text) = item.get("text").and_then(|t| t.as_str()) {
-            return Some(text.to_string());
-        }
-    }
-    None
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn format_results_handles_empty_and_nonempty() {
-        assert!(format_results("q", "SearXNG", Vec::new()).contains("No results found"));
-        let r = vec![SearchResult {
-            title: "T".to_string(),
-            url: "https://e.com".to_string(),
-            snippet: "S".to_string(),
-        }];
-        assert!(format_results("q", "Tavily", r).contains("1. T\n   https://e.com"));
-    }
-
-    #[test]
-    fn format_results_never_drops_titles_or_urls() {
-        // 30 results with long snippets: the budget cannot hold them all, but
-        // every title+URL that fits must survive — they are the candidate
-        // list. Snippets degrade first, entries drop last, with a notice.
-        let results: Vec<SearchResult> = (0..30)
-            .map(|i| SearchResult {
+    fn budget_keeps_every_url_it_can_afford_and_reports_truncation() {
+        // 30 hits with long snippets: the budget cannot hold them all, so every
+        // title+URL that fits must survive (they are the candidate list), and
+        // the overflow must be reported rather than silently shortened.
+        let hits: Vec<nuo_tool::WebSearchHit> = (0..30)
+            .map(|i| nuo_tool::WebSearchHit {
                 title: format!("Result number {i} with a title"),
                 url: format!("https://example.com/page/{i}"),
+                domain: "example.com".to_string(),
                 snippet: "filler snippet. ".repeat(60),
             })
             .collect();
-        let out = format_results("q", "Exa", results.clone());
-        // Early entries keep their full snippet.
-        assert!(out.contains("1. Result number 0 with a title"));
-        assert!(out.contains("https://example.com/page/0"));
-        // The very first entries must never lose their URL.
-        assert!(out.contains("https://example.com/page/1"));
-        assert!(out.contains("https://example.com/page/2"));
-        // Budget engagement is visible one way or another.
-        let degraded = out.contains("[snippet omitted to fit the result budget]");
-        let dropped = out.contains("more results omitted to fit");
+        let (out, truncated) = budget_web_hits(hits);
+        assert!(truncated, "the budget must report that it engaged");
+        assert!(!out.is_empty(), "early hits are never dropped");
+        assert!(out[0].url.contains("/page/0"));
+        assert!(out[1].url.contains("/page/1"));
+        // Every surviving hit keeps a whole URL: a URL cut in half is a dead
+        // link, so the budget must never mangle one.
+        for hit in &out {
+            assert!(
+                hit.url.starts_with("https://example.com/page/")
+                    && hit
+                        .url
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|n| { n.parse::<usize>().is_ok() }),
+                "a surviving hit must keep a whole URL, got {:?}",
+                hit.url
+            );
+        }
+        // The last surviving snippet is the one that paid for the next head, so
+        // at least one snippet must have been shortened or dropped.
+        let shortened = out
+            .iter()
+            .any(|hit| hit.snippet != "filler snippet. ".repeat(60));
         assert!(
-            degraded || dropped,
-            "expected either snippet degradation or dropped-entry notice:\n{out}"
+            shortened,
+            "the budget must have shortened a snippet to fit the later heads"
         );
         // Total stays inside the budget.
-        let body = out.split("\n[... ").next().unwrap_or(&out).to_string();
+        let total = out
+            .iter()
+            .map(|hit| {
+                nuo_tool::tokenizer::count_tokens(&hit.title)
+                    + nuo_tool::tokenizer::count_tokens(&hit.url)
+                    + nuo_tool::tokenizer::count_tokens(&hit.snippet)
+            })
+            .sum::<usize>();
         assert!(
-            nuo_tool::tokenizer::count_tokens(&body) <= MAX_RESULT_TOKENS + 100,
-            "body tokens = {}",
-            nuo_tool::tokenizer::count_tokens(&body)
+            total <= MAX_RESULT_TOKENS,
+            "total tokens = {total} exceeds {MAX_RESULT_TOKENS}"
         );
     }
 
     #[test]
-    fn format_results_prefers_full_snippet_over_degradation() {
-        // Small result set with short snippets: nothing degrades, nothing is
-        // dropped, and no budget notices appear.
-        let results: Vec<SearchResult> = (0..3)
-            .map(|i| SearchResult {
+    fn budget_keeps_a_small_result_set_whole() {
+        let hits: Vec<nuo_tool::WebSearchHit> = (0..3)
+            .map(|i| nuo_tool::WebSearchHit {
                 title: format!("T{i}"),
                 url: format!("https://e.com/{i}"),
+                domain: "e.com".to_string(),
                 snippet: format!("snippet {i}"),
             })
             .collect();
-        let out = format_results("q", "Exa", results);
-        assert!(!out.contains("[snippet omitted"));
-        assert!(!out.contains("more results omitted"));
-        assert!(out.contains("snippet 0"));
-        assert!(out.contains("snippet 2"));
-    }
-
-    #[test]
-    fn extract_mcp_text_parses_single_json_payload() {
-        let body = r#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"hello world"}]}}"#;
-        assert_eq!(extract_mcp_text(body), Some("hello world".to_string()));
-    }
-
-    #[test]
-    fn extract_mcp_text_parses_sse_stream() {
-        let body = "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n\n";
-        assert_eq!(extract_mcp_text(body), Some("hi".to_string()));
-    }
-
-    #[test]
-    fn extract_mcp_text_ignores_non_text_blocks() {
-        let body = r#"{"result":{"content":[{"type":"image","data":"x"}]}}"#;
-        assert_eq!(extract_mcp_text(body), None);
-    }
-
-    #[test]
-    fn cap_output_truncates_long_text() {
-        // Token-dense text (words, not merge-friendly runs) so the 4 000-token
-        // cap actually engages: 'a'*20 000 is only ~2 500 tokens because cl100k
-        // merges long 'a' runs into single tokens.
-        let long = "the quick brown fox jumps over the lazy dog. ".repeat(2_000);
-        let out = cap_output(&long);
-        assert!(
-            out.contains("tokens truncated"),
-            "got tail: {}",
-            &out[out.len().saturating_sub(80)..]
-        );
-        // Within the budget by the exact tokenizer's own measure.
-        let body = out.split("\n\n[... ").next().unwrap_or("");
-        assert!(
-            nuo_tool::tokenizer::count_tokens(body) <= 4_000,
-            "body tokens = {}",
-            nuo_tool::tokenizer::count_tokens(body)
-        );
+        let (out, truncated) = budget_web_hits(hits);
+        assert!(!truncated);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[2].snippet, "snippet 2");
     }
 
     #[test]

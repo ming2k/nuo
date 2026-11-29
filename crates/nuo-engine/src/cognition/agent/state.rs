@@ -5,6 +5,8 @@
 //! todo lists, and the identity/preset accessors.
 use super::*;
 
+use crate::cognition::model_request::AssemblyPurpose;
+
 /// Whether any message in `messages` carries an inline image attachment.
 pub(crate) fn carries_images(messages: &[Message]) -> bool {
     messages.iter().any(|message| {
@@ -206,11 +208,16 @@ impl Agent {
             context: substate::ContextState {
                 todos,
                 round_counter,
-                permissions: Arc::new(nuo_guardrails::permission_store::PermissionStore::new()),
+                permissions: Arc::new(nuo_security::permission_store::PermissionStore::new()),
                 additional_workspace_roots: nuo_protocol::SharedAdditionalRoots::empty(),
                 cross_workspace_gate: tokio::sync::Mutex::new(()),
                 workspace_topology_cache: std::sync::Mutex::new(None),
                 last_measurement: std::sync::Mutex::new(None),
+                context_baseline: Arc::new(std::sync::Mutex::new(None)),
+                pending_baseline: std::sync::Mutex::new(None),
+                announced_baseline_epoch: std::sync::atomic::AtomicU64::new(u64::MAX),
+                pending_baseline_notice: std::sync::Mutex::new(None),
+                baseline_drift_override: std::sync::Mutex::new(None),
                 workspace_security: Arc::new(std::sync::Mutex::new(
                     nuo_protocol::WorkspaceSecuritySnapshot::default(),
                 )),
@@ -250,10 +257,12 @@ impl Agent {
                 execution_policy: std::sync::RwLock::new(
                     nuo_protocol::ExecutionPolicy::root_default(),
                 ),
-                interaction: Arc::new(nuo_guardrails::interaction::InteractionController::default()),
+                interaction: Arc::new(
+                    nuo_security::enforcement::interaction::InteractionController::default(),
+                ),
                 human_broker: crate::human_broker::HumanRequestBroker::new(),
                 bash_policy: std::sync::RwLock::new(
-                    nuo_guardrails::bash_policy::BashPolicy::default(),
+                    nuo_security::enforcement::bash::BashPolicy::default(),
                 ),
                 hooks: crate::runtime::hook_runner::HookRunner::new(),
                 turn_persist: std::sync::Mutex::new(None),
@@ -587,174 +596,6 @@ impl Agent {
     pub(crate) fn tool_manager(&self) -> &crate::tool_manager::ToolManager {
         &self.tools.tool_manager
     }
-
-    /// The permission policy chain for this agent. Built fresh per call.
-    /// Holds the complete authority policy chain. Interaction-only behavior
-    /// (`ask_user`, stdin, and missing-authority prompting) stays in
-    /// `execute_tool`, outside the authority context by construction.
-    pub(crate) fn permission_chain(&self) -> nuo_guardrails::permission_policy::PermissionChain {
-        nuo_guardrails::permission_policy::PermissionChain::new(
-            nuo_guardrails::permission_policy::default_chain(),
-        )
-    }
-
-    /// The workspace topology shown to the model, cached by root-manifest
-    /// mtime.
-    ///
-    /// ADR-0052's detector reads the root `Cargo.toml` and every explicitly
-    /// listed member manifest. That is cheap for a `crates/*` workspace but
-    /// linear in the member count for a repo that lists dozens of paths, and
-    /// it used to run on every model request. The topology only changes when
-    /// the root manifest changes, so one `stat` is the right invalidation
-    /// signal.
-    fn workspace_topology(&self) -> Option<String> {
-        let root = self.workspace_root()?;
-        let manifest = root.join("Cargo.toml");
-        let mtime = std::fs::metadata(&manifest)
-            .and_then(|metadata| metadata.modified())
-            .ok();
-        let mut cache = self
-            .context
-            .workspace_topology_cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if let Some((cached_root, cached_mtime, topology)) = cache.as_ref()
-            && cached_root == &root
-            && *cached_mtime == mtime
-        {
-            return topology.clone();
-        }
-        let topology = detect_workspace_topology(&root);
-        *cache = Some((root, mtime, topology.clone()));
-        topology
-    }
-
-    /// Snapshot the live state available to declared context sources.
-    fn context_inputs(&self, tools: &[Arc<dyn Tool>]) -> crate::ContextInputs {
-        let provider_guidance = self.provider.prompt_hints().system_guidance;
-        let role = self.active_role();
-        let connection = self.provider.provider_id();
-        let model = self.provider.model();
-        let provider_kind = self.instruction_provider_kind();
-        let route = nuo_protocol::InstructionRoute {
-            role: role.as_deref(),
-            provider: provider_kind.as_deref(),
-            connection: (!connection.is_empty()).then_some(connection.as_str()),
-            model: (!model.is_empty()).then_some(model.as_str()),
-        };
-        let matched = |instructions: &std::sync::RwLock<Vec<nuo_protocol::ScopedInstruction>>| {
-            let mut matched = instructions
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .iter()
-                .filter(|instruction| instruction.selector.matches(&route))
-                .cloned()
-                .collect::<Vec<_>>();
-            matched.sort_by(|left, right| {
-                left.selector
-                    .order_key()
-                    .cmp(&right.selector.order_key())
-                    .then_with(|| left.ordinal.cmp(&right.ordinal))
-                    .then_with(|| left.id.cmp(&right.id))
-            });
-            matched
-        };
-        let user_instructions = matched(&self.context.user_instructions);
-        let project_instructions = matched(&self.context.project_instructions);
-        let skill_catalog = {
-            let registry = self.context.skills_registry.lock();
-            let mut skills = registry
-                .list()
-                .into_iter()
-                .filter(|skill| skill.enabled && !skill.quarantined)
-                .map(|skill| {
-                    let description = skill
-                        .short_description
-                        .clone()
-                        .unwrap_or_else(|| skill.description.clone());
-                    (skill.name, description)
-                })
-                .collect::<Vec<_>>();
-            skills.sort_by(|left, right| left.0.cmp(&right.0));
-            // No truncation here: the catalog source bounds itself and discloses
-            // what it left out ([`INV-CTXSRC-02`], ADR-0199).
-            skills
-        };
-        let tool_surface = crate::ToolSurface::new(
-            tools.iter().map(|tool| tool.as_ref()),
-            self.provider.supports_parallel_tool_calls(),
-        );
-
-        crate::ContextInputs {
-            identity_preamble: self
-                .identity
-                .read()
-                .map(|guard| guard.preamble())
-                .unwrap_or_default(),
-            tool_surface,
-            user_instructions,
-            provider_guidance,
-            project_rules: self
-                .context
-                .project_rules
-                .read()
-                .map(|rules| rules.clone())
-                .unwrap_or_default(),
-            additional_workspace_roots: self
-                .context
-                .additional_workspace_roots
-                .snapshot()
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect(),
-            workspace_topology: self.workspace_topology(),
-            workspace_root: self.workspace_root().map(|p| p.display().to_string()),
-            project_instructions,
-            skill_catalog,
-            response_language: self
-                .context
-                .response_language
-                .read()
-                .unwrap_or_else(|error| error.into_inner())
-                .clone(),
-        }
-    }
-}
-
-/// Lightweight workspace member topology detector (ADR-0052, [INV-INST-04]).
-/// Parses the root manifest if it declares a workspace, emitting member crate names and descriptions.
-fn detect_workspace_topology(root: &std::path::Path) -> Option<String> {
-    let cargo_toml_path = root.join("Cargo.toml");
-    let content = std::fs::read_to_string(&cargo_toml_path).ok()?;
-    let parsed: toml::Value = toml::from_str(&content).ok()?;
-    let members = parsed.get("workspace")?.get("members")?.as_array()?;
-    let mut lines = Vec::new();
-    for member in members {
-        if let Some(m_str) = member.as_str() {
-            if !m_str.contains('*') {
-                let member_cargo = root.join(m_str).join("Cargo.toml");
-                let desc = std::fs::read_to_string(&member_cargo).ok().and_then(|c| {
-                    let v: toml::Value = toml::from_str(&c).ok()?;
-                    v.get("package")?
-                        .get("description")?
-                        .as_str()
-                        .map(|s| s.to_string())
-                });
-                if let Some(desc) = desc {
-                    lines.push(format!("- {m_str}: {desc}"));
-                } else {
-                    lines.push(format!("- {m_str}"));
-                }
-            } else {
-                lines.push(format!("- {m_str}"));
-            }
-        }
-    }
-    if lines.is_empty() {
-        None
-    } else {
-        Some(lines.join("\n"))
-    }
 }
 
 impl Agent {
@@ -772,7 +613,42 @@ impl Agent {
     /// harness has already seen reject an image, has its attachments projected
     /// away for this request only. That is what makes switching to a text-only
     /// model mid-session survivable even when the history carries images.
+    /// Assemble the request the harness would *send* for `messages`.
+    ///
+    /// This is the dispatch path: it records the measurement `/context` renders and
+    /// may freeze the thread's context baseline. Public because the measured plan is
+    /// a product surface, and a host (or an integration test) must be able to reach
+    /// exactly the assembly the round loop uses rather than a lookalike
+    /// (`[INV-CTXPLAN-01]`).
+    ///
+    /// Use [`Self::estimate_next_request_tokens`] for a pure projection: it builds
+    /// the same bytes but commits nothing (`[INV-CTXEPOCH-09]`).
+    pub fn assemble_dispatch_request(&self, messages: &[Message]) -> nuo_protocol::ModelRequest {
+        self.model_request(messages)
+    }
+
     pub(crate) fn model_request(&self, messages: &[Message]) -> nuo_protocol::ModelRequest {
+        self.model_request_for(messages, AssemblyPurpose::Dispatch)
+    }
+
+    /// Build one request for an observation rather than a dispatch.
+    ///
+    /// Estimation, `/debug preview`, and a retry re-materialization all build the
+    /// exact bytes the dispatch path will build — but none of them is the prompt
+    /// the thread runs on. They must therefore read the drift witness without
+    /// moving it, record no measurement, and capture no context baseline; the old
+    /// single path committed all three, so a user who typed `/debug preview` on a
+    /// fresh thread froze its context from a projection no model ever saw
+    /// (`[INV-CTXEPOCH-04]`, ADR-0273).
+    pub(crate) fn observe_model_request(&self, messages: &[Message]) -> nuo_protocol::ModelRequest {
+        self.model_request_for(messages, AssemblyPurpose::Observe)
+    }
+
+    fn model_request_for(
+        &self,
+        messages: &[Message],
+        purpose: AssemblyPurpose,
+    ) -> nuo_protocol::ModelRequest {
         // One clone of the provider-relevant window: system rows are rare, so
         // filtering first halves the per-turn memcpy of the old
         // clone-then-clone pipeline. Skill injection sees the same window;
@@ -810,14 +686,25 @@ impl Agent {
         self.project_images_away_if_unusable(&mut enriched);
 
         let tools = self.visible_tools();
+        let thread_key = self.thread_key();
         let context = self.context_inputs(&tools);
         let route = self.provider.route_fingerprint();
+        let baseline = self.context_baseline();
+        let baseline_drift = self.context_baseline_drift();
         let plan = self.context.model_request_assembler.plan(
-            &context,
-            route.0.as_str(),
-            self.instruction_ceiling(),
+            crate::cognition::model_request::PlanRequest {
+                thread: &thread_key,
+                inputs: &context,
+                route: route.0.as_str(),
+                ceiling_tokens: self.instruction_ceiling(),
+                baseline: baseline.as_ref(),
+                baseline_drift,
+            },
+            purpose,
         );
-        self.record_context_plan(&plan);
+        if purpose == AssemblyPurpose::Dispatch {
+            self.record_context_plan(&plan);
+        }
         self.context
             .model_request_assembler
             .build(plan, enriched, &tools)
@@ -830,7 +717,7 @@ impl Agent {
     /// Derived from the declared context window through the one compaction
     /// policy, so it moves with `/model` exactly like every other threshold
     /// (`[INV-CONTEXT-01]`, ADR-0214).
-    fn instruction_ceiling(&self) -> usize {
+    pub(super) fn instruction_ceiling(&self) -> usize {
         nuo_protocol::CompactionPolicy::default()
             .resolve(self.provider.model_capabilities().context_window)
             .instructions_ceiling_tokens
@@ -843,9 +730,10 @@ impl Agent {
     /// numbers forward would make the inspector agree with a request that no
     /// longer exists (ADR-0220 §4).
     fn record_context_plan(&self, plan: &nuo_protocol::ContextPlan) {
-        if plan.drift.is_defect() {
+        if plan.drift_is_defect() {
             tracing::warn!(
                 drift = ?plan.drift,
+                basis = ?plan.drift_basis,
                 "prefix drift in a frame or frozen block with no route change; \
                  a context source is impure or misclassified ([INV-CTXSRC-08])"
             );
@@ -853,6 +741,8 @@ impl Agent {
         if !plan.notices.is_empty() {
             tracing::debug!(notices = ?plan.notices, "context projection disclosed a loss");
         }
+        self.refresh_pending_baseline(plan);
+        self.announce_baseline_drift(plan);
         let mut slot = self
             .context
             .last_measurement
@@ -932,15 +822,40 @@ impl Agent {
         thread: &nuo_protocol::Thread,
         branch: &nuo_protocol::BranchId,
     ) -> Result<nuo_protocol::ModelRequest, nuo_protocol::ThreadError> {
+        self.model_request_from_thread_for(thread, branch, AssemblyPurpose::Dispatch)
+    }
+
+    /// The same projection, with an explicit purpose.
+    ///
+    /// A replay that is about to be sent is a dispatch; a re-materialization the
+    /// harness throws away (payload relief, overflow compaction) is an
+    /// observation and must not move the witness (`[INV-CTXEPOCH-04]`).
+    pub(crate) fn model_request_from_thread_for(
+        &self,
+        thread: &nuo_protocol::Thread,
+        branch: &nuo_protocol::BranchId,
+        purpose: AssemblyPurpose,
+    ) -> Result<nuo_protocol::ModelRequest, nuo_protocol::ThreadError> {
         let tools = self.visible_tools();
+        let thread_key = self.thread_key();
         let context = self.context_inputs(&tools);
         let route = self.provider.route_fingerprint();
+        let baseline = self.context_baseline();
+        let baseline_drift = self.context_baseline_drift();
         let plan = self.context.model_request_assembler.plan(
-            &context,
-            route.0.as_str(),
-            self.instruction_ceiling(),
+            crate::cognition::model_request::PlanRequest {
+                thread: &thread_key,
+                inputs: &context,
+                route: route.0.as_str(),
+                ceiling_tokens: self.instruction_ceiling(),
+                baseline: baseline.as_ref(),
+                baseline_drift,
+            },
+            purpose,
         );
-        self.record_context_plan(&plan);
+        if purpose == AssemblyPurpose::Dispatch {
+            self.record_context_plan(&plan);
+        }
         let request = self
             .context
             .model_request_assembler
@@ -1094,7 +1009,13 @@ impl Agent {
     /// plan but no estimate would show an operator a context whose cost column is
     /// blank for a request the harness already knows the shape of (ADR-0220 §4).
     pub fn estimate_next_request_tokens(&self, messages: &[Message]) -> RequestTokenEstimate {
-        let request = self.model_request(messages);
+        // An estimate is an observation: it builds the same bytes the dispatch
+        // path will build, but it is not the prompt the thread runs on, so it must
+        // not move the drift witness, record a measurement, or freeze a baseline
+        // (`[INV-CTXEPOCH-04]`, ADR-0273). It runs on the blocking pool and, on a
+        // fresh thread, races the real dispatch — committing state here froze the
+        // thread's context from a request no model ever saw.
+        let request = self.observe_model_request(messages);
         let estimate = self.estimate_model_request(&request);
         self.record_request_estimate(estimate);
         estimate
@@ -1108,7 +1029,10 @@ impl Agent {
     /// including the freshly composed system prompt and injected skills —
     /// rather than a degenerate reconstruction.
     pub fn prepare_request_messages_debug(&self, messages: &mut Vec<Message>) {
-        let req = self.model_request(messages);
+        // A preview is an observation. Committing the measurement here would let a
+        // user freeze their thread's context baseline — and trip the next request's
+        // drift classification — by typing `/debug preview` on a fresh thread.
+        let req = self.observe_model_request(messages);
         let mut debug_messages = Vec::new();
         if !req.instructions.is_empty() {
             // No origin: `Role::System` is the whole fact. Stamping an injection
@@ -1199,7 +1123,7 @@ impl Agent {
     /// Built-in dangerous-command rules remain compiled into the policy; config
     /// only supplies toggles and user-defined overrides/additions.
     pub fn set_bash_policy(&self, config: &nuo_persistence::config::BashPolicyConfig) {
-        let policy = nuo_guardrails::bash_policy::BashPolicy::from_config(config);
+        let policy = nuo_security::enforcement::bash::BashPolicy::from_config(config);
         for error in policy.invalid_rules() {
             tracing::warn!(error = %error, "ignoring invalid bash policy rule");
         }
@@ -1760,12 +1684,31 @@ impl Agent {
         Ok(None)
     }
 
+    /// Bind this agent to a thread.
+    ///
+    /// Binding is also where the previous thread's drift witness is dropped: a
+    /// witness describes the prompt *this process* last assembled for that thread,
+    /// and retaining one per thread the server ever saw would grow without bound
+    /// over a long-lived process. A reopened thread then compares against its
+    /// durable baseline, which is the honest and durable answer
+    /// (`[INV-CTXEPOCH-03]`, ADR-0273).
     pub fn set_thread_id(&self, thread_id: impl Into<String>) {
-        *self
+        let next = thread_id.into();
+        let mut slot = self
             .context
             .thread_id
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(thread_id.into());
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(previous) = slot.as_deref().filter(|previous| *previous != next) {
+            // Same key derivation the assembler uses, or a subagent's slot (which
+            // carries the `#subagent` suffix) would survive the rebind and be
+            // compared against the next thread's prompt.
+            self.context
+                .model_request_assembler
+                .forget(&format!("{previous}#subagent"));
+            self.context.model_request_assembler.forget(previous);
+        }
+        *slot = Some(next);
     }
 
     pub fn thread_id_handle(&self) -> Arc<std::sync::Mutex<Option<String>>> {
@@ -1866,6 +1809,8 @@ mod budget_tests {
             conversation_messages: 0,
             blocks: Vec::new(),
             drift: nuo_protocol::PrefixDrift::None,
+            drift_basis: nuo_protocol::DriftBasis::None,
+            context_epoch: None,
         });
 
         assert_eq!(count.load(Ordering::SeqCst), 1);

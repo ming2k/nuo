@@ -123,7 +123,7 @@ Subscription endpoints (discovered from the binary and probed live):
 `GET /alpha/web-search` (POST) → search results (`/alpha/web-fetch` same)
 `POST /alpha/fingerprint/record` — not probed (device fingerprint); treat as optional.
 
-Plan ID vocabulary (`individual-go` 10 · `individual-go-v1` 10 · `individual-goat` 70 · `individual-provider` 15 · `individual-pro` 30 · `individual-pro-v1` 80 · `individual-max` 150 · `individual-ultra` 300 · `teams-pro` 40/pooled) is **server data**, never const'd into the TS/Rust client; Nuo snapshot titles using this vocabulary are display-only.
+Plan ID vocabulary (`individual-go` 10, `individual-go-v1` 10, `individual-goat` 70, `individual-provider` 15, `individual-pro` 30, `individual-pro-v1` 80, `individual-max` 150, `individual-ultra` 300, `teams-pro` 40/pooled) is **server data**, never const'd into the TS/Rust client; Nuo snapshot titles using this vocabulary are display-only.
 
 ### Client-side projection of the subscription lane
 

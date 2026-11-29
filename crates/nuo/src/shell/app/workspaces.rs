@@ -79,6 +79,10 @@ pub struct ThreadInstance {
     // ---- Per-thread server projections ------------------------------------
     pub current_provider: String,
     pub current_model: String,
+    /// Authoritative effective reasoning effort for this thread (ADR-0277).
+    pub current_effort: Option<String>,
+    /// Authoritative effective thinking switch for this thread (ADR-0277).
+    pub current_thinking: Option<bool>,
     pub current_workspace: String,
     pub current_role: Option<String>,
     pub loop_status: LoopStatus,
@@ -96,6 +100,20 @@ pub struct ThreadInstance {
     pub session_tree: nuo_protocol::ThreadTree,
     pub session_context: Option<nuo_protocol::ThreadContextSnapshot>,
     pub token_report: Option<nuo_protocol::TokenSourceReport>,
+    /// This thread's workspace-trust posture, from the last `HarnessSnapshot`.
+    ///
+    /// Per thread, not per process: two resident tabs can sit in two different
+    /// workspaces, and a tab that is not the one being viewed still owes a
+    /// decision. Residency is why the review survives a tab switch.
+    pub workspace_security: nuo_protocol::WorkspaceSecuritySnapshot,
+    /// `Some` while this thread's body is the workspace-trust review instead of
+    /// a transcript.
+    ///
+    /// Owned by the thread for the same reason the snapshot is: the review is a
+    /// property of the workspace the tab is bound to, so switching away parks it
+    /// and switching back restores it. There is no process-wide latch — a
+    /// settled snapshot (or a committed decision) is what removes it.
+    pub trust_review: Option<crate::shell::trust_review::TrustReviewState>,
     /// Per-round completion summaries received live during this client session,
     /// consumed by `/trace`'s L1 Round Inspector for exact wall/paused timing
     /// (ADR-0263 `[INV-TRACE-03]`).
@@ -130,6 +148,8 @@ impl ThreadInstance {
             search: TranscriptSearchState::default(),
             current_provider: String::new(),
             current_model: String::new(),
+            current_effort: None,
+            current_thinking: None,
             current_workspace: String::new(),
             current_role: None,
             loop_status: LoopStatus::Idle,
@@ -147,6 +167,8 @@ impl ThreadInstance {
             session_tree: nuo_protocol::ThreadTree::default(),
             session_context: None,
             token_report: None,
+            workspace_security: nuo_protocol::WorkspaceSecuritySnapshot::default(),
+            trust_review: None,
             round_summaries: HashMap::new(),
             context_plan: None,
             context_plan_loaded: false,
@@ -193,7 +215,14 @@ impl ThreadInstance {
     /// Reset per-thread transient chrome & telemetry when `/new` or `/resume`
     /// replaces a thread in place under a new id so the fresh thread never
     /// inherits the superseded thread's activity bar, cost, tasks, or context plan.
+    ///
+    /// The workspace posture resets with the id: a re-keyed thread is a
+    /// different workspace question, and a review left over from the superseded
+    /// thread would be asking about content nobody opened. The next
+    /// `HarnessSnapshot` re-derives both.
     pub fn reset_ephemeral_chrome(&mut self) {
+        self.workspace_security = nuo_protocol::WorkspaceSecuritySnapshot::default();
+        self.trust_review = None;
         self.loop_status = LoopStatus::Idle;
         self.harness_retry_pending = false;
         self.set_phase(None);

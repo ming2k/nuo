@@ -1,0 +1,26 @@
+[package]
+name = "nuo-security"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+publish = false
+[dependencies]
+# No `async-trait` and no async runtime: `[INV-SEC-12]` — the policy crate is
+# synchronous by manifest, so a gate that wants to `.await` cannot compile here.
+nuo-tool = { workspace = true }
+nuo-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+# `async-trait` is a *test* dependency only: the stub `Tool` implementations in
+# `permission_policy/tests.rs` must satisfy `nuo-tool`'s trait, which is async.
+# All policy tests themselves are plain synchronous `#[test]` functions.
+async-trait = { workspace = true }
+
+[lints]
+workspace = true

@@ -49,14 +49,14 @@ Same fact, multiple owners:
 
 | Fact | Owners | Where |
 | :--- | :--- | :--- |
-| `phase` | **3** | `SessionState` · `ThreadWorkspace` · `SessionChrome` |
+| `phase` | **3** | `SessionState`  `ThreadWorkspace`  `SessionChrome` |
 | `round_count` | **3** | same |
 | `current_turn` | **3** | same |
 | `round_started_at` | **3** | same |
-| `scroll` | **3** | `TranscriptState` · `ThreadWorkspace` · `TabContextState` |
+| `scroll` | **3** | `TranscriptState`  `ThreadWorkspace`  `TabContextState` |
 | `focus` | **3** | same |
-| `loop_status` | 2 | `SessionState` · `ThreadWorkspace` |
-| `provider` / `model` / `workspace` / `role` | 2 | `SessionState` (flat, foreground only) · `ThreadWorkspace` |
+| `loop_status` | 2 | `SessionState`  `ThreadWorkspace` |
+| `provider` / `model` / `workspace` / `role` | 2 | `SessionState` (flat, foreground only)  `ThreadWorkspace` |
 
 ### 2. The copies are kept in step by hand
 

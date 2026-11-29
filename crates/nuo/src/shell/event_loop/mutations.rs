@@ -26,7 +26,6 @@ use nuo_protocol::{InputRequest, ProviderPickerSnapshot, ThreadOverview};
 use nuo_tool::{PermissionRequest, SubagentEvent, ToolStream, UserQuestionRequest};
 
 use crate::shell::app::{OauthAddSignal, ProviderRetryState};
-use crate::shell::pre_attach::PreAttachSignal;
 use nuo_view::model::document::TranscriptMessage;
 use nuo_view::phase::Phase;
 
@@ -455,16 +454,24 @@ pub(crate) enum AppMutation {
     Oauth(OauthAddSignal),
     WebSearchConfig(Option<nuo_protocol::WebSearchConfigView>),
     ServerEndpoints(nuo_protocol::ServerEndpointsReport),
-    PreAttach(PreAttachSignal),
-    /// A failed trust-grant round-trip for the mounted PreAttach surface
-    /// the server could not persist the trust decision. The
-    /// applier gates on the surface being mounted — with no gate up, the
-    /// notice keeps its normal transcript/toast flow.
-    PreAttachAttestationError(String),
+    /// A failed workspace-trust round-trip: the server could not persist the
+    /// decision, so the thread's review surface resumes with the cause on
+    /// screen.
+    ///
+    /// Carries the thread explicitly. A refusal or grant is *this workspace's*,
+    /// and a failure that resumed the wrong tab's review (or none) would either
+    /// resurrect a settled decision or bury the cause on a tab nobody is
+    /// looking at.
+    TrustReviewAttestationError {
+        thread_id: Option<String>,
+        message: String,
+    },
     ProviderSwitched {
         thread_id: Option<String>,
         provider: String,
         model: String,
+        effort: Option<String>,
+        thinking: Option<bool>,
     },
     ContextTokens {
         session_id: String,

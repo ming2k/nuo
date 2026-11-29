@@ -385,6 +385,19 @@ impl SubagentTool {
         {
             subagent.bind_workspace_security_handle(handle);
         }
+        // The thread's frozen project context is shared by handle, not cloned: a
+        // child that read today's `AGENTS.md` while its parent assembled the frozen
+        // copy would answer under different rules than the thread it reports into,
+        // and a `/context rebase` must reach both (`[INV-CTXEPOCH-08]`).
+        if let Some(handle) = self
+            .parent_context_baseline
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .cloned()
+        {
+            subagent.bind_context_baseline_handle(handle);
+        }
         subagent
     }
 

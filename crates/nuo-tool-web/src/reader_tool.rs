@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use nuo_protocol::{SharedWebConfig, WebReaderProvider, WebRuntimeConfig};
+use nuo_protocol::{SharedWebConfig, WebRuntimeConfig};
 use nuo_tool::Tool;
 
 use nuo_tool::{BuiltinTool, ToolSchema};
@@ -20,16 +20,17 @@ struct WebReaderArgs {
     raw: Option<bool>,
 }
 
-struct CachedClients {
+struct CachedReader {
     revision: u64,
     api: std::sync::Arc<crate::http::WebHttp>,
     guarded: std::sync::Arc<crate::http::GuardedWebHttp>,
+    provider: Box<dyn crate::reader::ReaderProvider>,
 }
 
 /// Read a web page URL and extract its clean Markdown content via the configured Reader.
 pub struct WebReaderTool {
     config: SharedWebConfig,
-    clients: RwLock<Option<CachedClients>>,
+    cached: RwLock<Option<CachedReader>>,
 }
 
 impl WebReaderTool {
@@ -42,53 +43,71 @@ impl WebReaderTool {
     pub fn with_shared_config(config: SharedWebConfig) -> Self {
         Self {
             config,
-            clients: RwLock::new(None),
+            cached: RwLock::new(None),
         }
     }
 
     pub fn client(&self) -> std::sync::Arc<crate::http::WebHttp> {
         let (revision, snapshot) = self.config.snapshot();
-        self.clients_for(revision, &snapshot).0
+        self.cached_for(revision, &snapshot).api.clone()
     }
 
     pub fn guarded_client(&self) -> std::sync::Arc<crate::http::GuardedWebHttp> {
         let (revision, snapshot) = self.config.snapshot();
-        self.clients_for(revision, &snapshot).1
+        self.cached_for(revision, &snapshot).guarded.clone()
     }
 
-    /// Resolve the HTTP clients against the exact runtime snapshot used by the
-    /// rest of one operation. This prevents a hot update from mixing a reader
-    /// built at revision N+1 with timeout state built at revision N.
-    fn clients_for(
-        &self,
-        revision: u64,
-        snapshot: &WebRuntimeConfig,
-    ) -> (
-        std::sync::Arc<crate::http::WebHttp>,
-        std::sync::Arc<crate::http::GuardedWebHttp>,
-    ) {
+    /// The reader selected by the same snapshot that resolved the HTTP clients.
+    ///
+    /// Returning a snapshot-owned handle (instead of reading the shared config
+    /// again at call time) keeps one operation on one revision: a hot update
+    /// cannot pair a reader built at revision N+1 with clients built at N.
+    pub(crate) fn reader(&self) -> (std::sync::Arc<crate::http::WebHttp>, ReaderHandle) {
+        let (revision, snapshot) = self.config.snapshot();
+        let cached = self.cached_for(revision, &snapshot);
+        (
+            cached.api.clone(),
+            ReaderHandle {
+                provider: cached.provider,
+            },
+        )
+    }
+
+    fn cached_for(&self, revision: u64, snapshot: &WebRuntimeConfig) -> CachedReader {
         {
             let guard = self
-                .clients
+                .cached
                 .read()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(cached) = guard.as_ref()
                 && cached.revision == revision
             {
-                return (cached.api.clone(), cached.guarded.clone());
+                return CachedReader {
+                    revision,
+                    api: cached.api.clone(),
+                    guarded: cached.guarded.clone(),
+                    provider: cached.provider.clone(),
+                };
             }
         }
         let api = std::sync::Arc::new(crate::http::WebHttp::new(&snapshot.behavior));
         let guarded = std::sync::Arc::new(crate::http::GuardedWebHttp::new(&snapshot.behavior));
+        let provider = crate::reader::build_reader(snapshot);
         *self
-            .clients
+            .cached
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedClients {
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedReader {
             revision,
             api: api.clone(),
             guarded: guarded.clone(),
+            provider: provider.clone(),
         });
-        (api, guarded)
+        CachedReader {
+            revision,
+            api,
+            guarded,
+            provider,
+        }
     }
 
     pub async fn snapshot(
@@ -98,8 +117,32 @@ impl WebReaderTool {
         last_modified: Option<&str>,
     ) -> Result<WebSnapshotResult, String> {
         let (revision, snapshot) = self.config.snapshot();
-        let client = self.clients_for(revision, &snapshot).1;
+        let client = self.cached_for(revision, &snapshot).guarded;
         take_snapshot(&client, url, etag, last_modified).await
+    }
+}
+
+/// A reader handle paired with the revision that built it.
+pub(crate) struct ReaderHandle {
+    provider: Box<dyn crate::reader::ReaderProvider>,
+}
+
+impl ReaderHandle {
+    pub(crate) fn name(&self) -> &'static str {
+        self.provider.name()
+    }
+
+    pub(crate) fn supports_raw(&self) -> bool {
+        self.provider.supports_raw()
+    }
+
+    pub(crate) async fn read(
+        &self,
+        client: &crate::http::WebHttp,
+        url: &str,
+        raw: bool,
+    ) -> Result<crate::reader::ReaderOutput, String> {
+        self.provider.read(client, url, raw).await
     }
 }
 
@@ -135,14 +178,13 @@ impl Tool for WebReaderTool {
         BuiltinTool::ReadUrl.aliases()
     }
     fn is_available(&self) -> bool {
-        let snapshot = self.config.get();
-        matches!(snapshot.behavior.reader, WebReaderProvider::Jina)
+        crate::readiness::reader_ready(&self.config.get())
     }
     fn description(&self) -> &str {
         "Fetch a URL and return its content as Markdown."
     }
     fn timeout(&self) -> Option<std::time::Duration> {
-        Some(std::time::Duration::from_secs(30))
+        Some(crate::tool_timeout(&self.config.get().behavior))
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -164,18 +206,30 @@ impl Tool for WebReaderTool {
         }
         crate::ssrf::assert_public_url(url).await?;
         let raw = args.raw.unwrap_or(false);
-        let (revision, snapshot) = self.config.snapshot();
-        let client = self.clients_for(revision, &snapshot).0;
-        let reader = crate::reader::build_reader(&snapshot);
+        let (client, reader) = self.reader();
+        if raw && !reader.supports_raw() {
+            return Err(nuo_tool::ToolError::invalid_args(
+                self.name(),
+                format!(
+                    "the configured reader (`{}`) cannot return the site's own markup; \
+                     `raw` is unsupported. Drop `raw` or select a reader that offers it.",
+                    reader.name()
+                ),
+            ));
+        }
         let reader_name = reader.name();
         let output = reader.read(&client, url, raw).await?;
         let body = output.text;
         let domain = crate::ssrf::extract_host(url).unwrap_or_else(|| "web".to_string());
         let title = extract_page_title(&body);
+        // `tokens` reports the page's real size so the model knows how much it is
+        // *not* seeing; `markdown` is the bounded window. Truncating to the whole
+        // budget (not a fraction of it) is what makes the reported ceiling and the
+        // delivered text the same number.
         let tokens = nuo_tool::tokenizer::count_tokens(&body);
         let (markdown, truncated) = if tokens > WEB_READER_MAX_TOKENS {
             let (keep, _kept) =
-                nuo_tool::tokenizer::truncate_to_tokens(&body, WEB_READER_MAX_TOKENS / 2);
+                nuo_tool::tokenizer::truncate_to_tokens(&body, WEB_READER_MAX_TOKENS);
             (keep.to_string(), true)
         } else {
             (body, false)

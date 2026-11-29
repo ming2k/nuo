@@ -1,7 +1,5 @@
 //! Session hydration, thread metadata and harness snapshot handling.
 
-use std::sync::atomic::Ordering;
-
 use nuo_protocol::{AgentResponse, RoundEvent};
 
 use crate::shell::event_loop;
@@ -154,6 +152,8 @@ impl TranslatorState {
                     let ts = self.thread_mut(&sid);
                     ts.provider = snapshot.provider.clone();
                     ts.model = snapshot.model.clone();
+                    ts.effort = snapshot.effort.clone();
+                    ts.thinking = snapshot.thinking;
                     ts.needs_round_rebase = true;
                 }
                 if self.live_session.is_empty() {
@@ -227,6 +227,8 @@ impl TranslatorState {
                         thread_id: Some(sid),
                         provider: snapshot.provider,
                         model: snapshot.model,
+                        effort: snapshot.effort,
+                        thinking: snapshot.thinking,
                     })
                     .await;
             }
@@ -367,23 +369,10 @@ impl TranslatorState {
                 )
                 .await;
 
-                // Publish a quarantined snapshot to
-                // the PreAttach mount when the per-run gate
-                // has not already answered. The applier
-                // deduplicates (it mounts only when the
-                // interstitial is absent).
-                {
-                    let gate_needed = !self.trust_gate_dismissed.load(Ordering::SeqCst)
-                        && nuo_view::trust_gate::gate_request(&snapshot.workspace_security)
-                            .is_some();
-                    if gate_needed {
-                        self.mutations
-                            .send(M::PreAttach(crate::shell::PreAttachSignal {
-                                snapshot: snapshot.workspace_security.clone(),
-                            }))
-                            .await;
-                    }
-                }
+                // The workspace-trust posture rides the harness snapshot into
+                // the applier, which reconciles it *per thread*: a review is a
+                // property of the workspace a tab is bound to, so a background
+                // tab keeps owing its decision instead of losing it.
                 if !running {
                     // The dispatch cycle is complete: any
                     // command component still Pending will

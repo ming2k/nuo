@@ -251,15 +251,16 @@ pub fn draw_reasoning_trace(
 
 /// Build the one-row summary of a reasoning trace.
 ///
-/// `band` is the row's surface: `None` for the ambient page (a reasoning trace
-/// is flat, like a tool step), or the keyboard-focus band while this trace is
-/// the entry the transcript plane has highlighted (ADR-0145).
+/// A reasoning trace is flat, like a tool step: its row is the ambient page, and
+/// keyboard ownership of the transcript is never painted here (ADR-0145,
+/// amended). There used to be an optional `band` parameter for a per-row focus
+/// background; it is gone with the disclosure card form it existed for, so no
+/// caller can reintroduce a row-scoped focus cue by passing one.
 pub(crate) fn reasoning_summary_line(
     marker: &str,
     summary: &str,
     marker_color: Color,
     summary_color: Color,
-    band: Option<Color>,
     full_width: usize,
 ) -> Line<'static> {
     let marker_text = format!("{} ", marker);
@@ -267,7 +268,7 @@ pub(crate) fn reasoning_summary_line(
     let budget = full_width.saturating_sub(used);
     let summary_text = truncate_to_width(summary, budget);
     used += summary_text.width();
-    let base = Style::default().bg(band.unwrap_or(Color::Reset));
+    let base = Style::default();
     Line::from(vec![
         Span::styled(
             marker_text,
@@ -315,7 +316,6 @@ fn draw_reasoning_summary(
         summary,
         summary_color,
         summary_color,
-        None,
         ctx.full_width,
     );
     if let Some(rect) = ctx.paint(line.clone()) {

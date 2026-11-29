@@ -90,7 +90,7 @@ Given an available horizontal width $W$ and an affordance set ordered by priorit
 ```text
 [ Available Width W: 36 columns ]
 Full Affordances (Demand: 52 cols):
-  Enter send (10)  ·  Shift-Enter newline (19)  ·  Ctrl+R history (14)  ·  Tab complete (12)
+  Enter send (10)    Shift-Enter newline (19)    Ctrl+R history (14)    Tab complete (12)
 Fit Calculation:
   Max fit M = 2 items (27 cols).
   Floor-1 rule: K = M - 1 = 1 item.

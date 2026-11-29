@@ -414,21 +414,15 @@ pub(super) fn render_dialog(
                 .as_any_mut()
                 .downcast_mut::<HelpDialog>()
                 .expect("kind");
-            let unread_faults = if app.has_unread_notice_fault() {
-                app.unread_notices()
-            } else {
-                0
-            };
+            // One projection, shared with the palette and the in-dialog key
+            // reference, so no two discovery surfaces can disagree about what
+            // the frame contains (`[INV-HELP-05]`).
+            let help_ctx = crate::shell::palette::PaletteContext::capture(app);
             Some(crate::shell::overlays::draw_help_modal(
                 frame,
-                area,
-                app.current_scene(),
-                Some(ctx.viewed_session_id),
-                unread_faults,
-                &app.surfaces.key_overrides,
-                &app.surfaces.surface_overrides,
+                &help_ctx,
+                d.show_all,
                 &mut d.scroll,
-                &mut d.actions,
                 ctx.theme,
             ))
         }

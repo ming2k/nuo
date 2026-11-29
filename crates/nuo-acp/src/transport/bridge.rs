@@ -69,10 +69,21 @@ impl TransportBridge {
 ///
 /// Envelopes whose target address starts with `prefix` are handed to the sink
 /// instead of being resolved locally.
+///
+/// `enforcement` is **required**, not derived from the sender's type: an
+/// in-process sender and a socket sender both implement `TransportSender`, so the
+/// transport cannot tell the router whether the envelope leaves the process. The
+/// caller — the one place that knows what it just built — says so, and
+/// [`crate::routing::BoundaryEnforcement::crossing`] /
+/// [`crate::routing::BoundaryEnforcement::in_process`] make the two answers
+/// impossible to confuse with a bare boolean (`[INV-SEC-19]`).
 pub async fn attach_outbound(
     router: &AgentRouter,
     prefix: impl Into<String>,
     sender: Arc<dyn crate::transport::TransportSender>,
+    enforcement: crate::routing::BoundaryEnforcement,
 ) {
-    router.add_remote_gateway(prefix.into(), sender).await;
+    router
+        .add_remote_gateway(prefix.into(), sender, enforcement)
+        .await;
 }

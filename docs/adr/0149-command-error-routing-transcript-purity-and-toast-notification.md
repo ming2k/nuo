@@ -60,7 +60,7 @@ When a slash command is unrecognized or fails execution:
 - The shell dispatches `AppMutation::NoticeDisclosure` carrying a `ClientNotice::CommandReceipt` with `failed: true`.
 - When `failed: true`, `CommandReceipt::render()` extracts the concise error headline from the body into `title`, rather than leaving the title as a bare invocation string. This ensures the toast immediately informs the user of the exact failure cause.
 - The presentation substrate displays an elevated `ToastBubble` positioned in the top-right corner (`x = width - toast_width - 2`, `y = 1`) with `NoticeSeverity::Error`.
-- The toast displays the error explanation or closest fuzzy match suggestion (e.g. `Unknown command: /modles · Did you mean /models?`), and the navigational pointer (`Alt-o · all notices`).
+- The toast displays the error explanation or closest fuzzy match suggestion (e.g. `Unknown command: /modles  Did you mean /models?`), and the navigational pointer (`Alt-o  all notices`).
 - The receipt is permanently logged in the L2 Surface Log (Notice Center, accessible via `Alt-o`), ensuring full auditability without polluting the conversation canvas.
 
 ### 4. Recoverable Rejection Integrated with Withdrawal (`[INV-CMD-12]`)

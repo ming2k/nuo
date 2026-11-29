@@ -760,6 +760,144 @@ async fn todos_round_trip_through_state_entries() {
     assert!(!reloaded.todos().await.is_empty());
 }
 
+// ---------------------------------------------------------------------------
+// The thread context baseline (ADR-0273)
+// ---------------------------------------------------------------------------
+
+fn frozen_baseline(rules: &str) -> nuo_protocol::ThreadContextBaseline {
+    let snapshot = nuo_protocol::WorkspaceContextSnapshot {
+        project_rules: rules.to_string(),
+        ..Default::default()
+    };
+    let mut baseline = nuo_protocol::ThreadContextBaseline::birth(snapshot.clone(), 1_000);
+    baseline.inputs = snapshot.digests();
+    baseline.with_measured_prompt("sha256:prefix", "provider:model", 200_000, 16_000, &[])
+}
+
+/// The baseline is session state, so it rides the journal and survives a reload.
+///
+/// This is the whole point of storing it: a process restart must not lose the
+/// context the thread was frozen against.
+#[tokio::test]
+async fn the_context_baseline_round_trips_through_the_journal() {
+    let dir = temp_dir("baseline");
+    let path = dir.join("session.json");
+    let store = ThreadSession::for_path(path.clone());
+    let baseline = frozen_baseline("Run nextest.");
+    assert!(
+        store
+            .ensure_context_baseline(baseline.clone())
+            .await
+            .unwrap(),
+        "the first capture writes"
+    );
+
+    let reloaded = ThreadSession::for_path(path);
+    let restored = reloaded
+        .context_baseline()
+        .await
+        .expect("a baseline is durable session state");
+    assert_eq!(restored, baseline);
+    assert_eq!(restored.snapshot.project_rules, "Run nextest.");
+    assert!(restored.is_measured());
+}
+
+/// A birth capture never replaces an existing epoch.
+///
+/// `ensure_context_baseline` is the request path's write, and the request path
+/// runs on every turn: a non-idempotent write here would silently re-freeze the
+/// thread on whatever the workspace says now.
+#[tokio::test]
+async fn ensuring_a_baseline_twice_keeps_the_first_epoch() {
+    let dir = temp_dir("baseline-idempotent");
+    let store = ThreadSession::for_path(dir.join("session.json"));
+    store.reset_with(None, None).await.unwrap();
+    let first = frozen_baseline("rules at birth");
+    assert!(store.ensure_context_baseline(first.clone()).await.unwrap());
+    assert!(
+        !store
+            .ensure_context_baseline(frozen_baseline("rules later"))
+            .await
+            .unwrap(),
+        "a second capture reports that it wrote nothing"
+    );
+    assert_eq!(store.context_baseline().await, Some(first));
+}
+
+/// A rebase is an act: it replaces the epoch and reports what it replaced, so a
+/// caller can tell "adopted" from "there was nothing to adopt".
+#[tokio::test]
+async fn a_rebase_appends_an_epoch_and_reports_the_previous_one() {
+    let dir = temp_dir("baseline-rebase");
+    let store = ThreadSession::for_path(dir.join("session.json"));
+    store.reset_with(None, None).await.unwrap();
+    let birth = frozen_baseline("rules at birth");
+    store.ensure_context_baseline(birth.clone()).await.unwrap();
+
+    let snapshot = nuo_protocol::WorkspaceContextSnapshot {
+        project_rules: "rules now".to_string(),
+        ..Default::default()
+    };
+    let mut next = birth.rebase(snapshot.clone(), 2_000, 7);
+    next.inputs = snapshot.digests();
+    let previous = store
+        .set_context_baseline(next.clone())
+        .await
+        .unwrap()
+        .expect("there was an epoch to replace");
+    assert_eq!(previous, birth);
+    let stored = store.context_baseline().await.expect("stored");
+    assert_eq!(stored.epoch, 1);
+    assert_eq!(stored.origin, nuo_protocol::BaselineOrigin::Rebase);
+    assert_eq!(stored.round, 7);
+    assert_eq!(stored.snapshot.project_rules, "rules now");
+    assert!(
+        !stored.is_measured(),
+        "a rebase states the new context; the next request measures its prompt"
+    );
+    assert_eq!(stored.inputs.len(), nuo_protocol::FROZEN_INPUT_KEYS.len());
+}
+
+/// Completing an unmeasured epoch is narrow on purpose: only the same epoch, and
+/// only while it is unmeasured.
+#[tokio::test]
+async fn only_an_unmeasured_epoch_of_the_same_number_is_completed() {
+    let dir = temp_dir("baseline-complete");
+    let store = ThreadSession::for_path(dir.join("session.json"));
+    store.reset_with(None, None).await.unwrap();
+    let birth = frozen_baseline("rules");
+    store.ensure_context_baseline(birth.clone()).await.unwrap();
+    assert!(
+        !store
+            .complete_context_baseline(frozen_baseline("other"))
+            .await
+            .unwrap(),
+        "an already-measured epoch is final"
+    );
+
+    let snapshot = nuo_protocol::WorkspaceContextSnapshot::default();
+    let mut unmeasured = birth.rebase(snapshot, 3_000, 1);
+    store
+        .set_context_baseline(unmeasured.clone())
+        .await
+        .unwrap();
+    unmeasured = unmeasured.with_measured_prompt("sha256:new", "r", 1, 1, &[]);
+    assert!(
+        store
+            .complete_context_baseline(unmeasured.clone())
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.context_baseline().await, Some(unmeasured));
+
+    let mut stale = birth.rebase(nuo_protocol::WorkspaceContextSnapshot::default(), 4_000, 2);
+    stale = stale.with_measured_prompt("sha256:stale", "r", 1, 1, &[]);
+    assert!(
+        !store.complete_context_baseline(stale).await.unwrap(),
+        "a completion for a different epoch must not clobber the stored one"
+    );
+}
+
 #[tokio::test]
 async fn title_is_terminal_once_set() {
     let store = store("title").await;
@@ -887,16 +1025,31 @@ async fn provider_selection_round_trips() {
         .replace_messages(vec![user("real work")])
         .await
         .unwrap();
+    let mut tunings = nuo_protocol::TunableSettings::new();
+    tunings.set_effort(Some(nuo_protocol::Effort::Low));
+    tunings.set_thinking(Some(true));
     store
         .set_provider_selection(Some(ProviderSelection {
             connection: "anthropic".into(),
             model: Some("claude-sonnet-4".into()),
+            tunings: tunings.clone(),
         }))
         .await
         .unwrap();
     let reloaded = ThreadSession::for_path(path);
     let selection = reloaded.provider_selection().await.unwrap();
     assert_eq!(selection.connection, "anthropic");
+    assert_eq!(selection.model.as_deref(), Some("claude-sonnet-4"));
+    assert_eq!(selection.tunings, tunings);
+    assert_eq!(selection.tunings.effort(), Some(nuo_protocol::Effort::Low));
+    assert_eq!(selection.tunings.thinking(), Some(true));
+
+    // Legacy JSON without `tunings` still deserializes cleanly as empty (route default).
+    let legacy: ProviderSelection =
+        serde_json::from_str(r#"{"provider":"openai","model":"gpt-5"}"#).unwrap();
+    assert_eq!(legacy.connection, "openai");
+    assert_eq!(legacy.model.as_deref(), Some("gpt-5"));
+    assert!(legacy.tunings.is_empty());
 }
 
 #[tokio::test]
@@ -948,6 +1101,8 @@ fn request_projection(round: u64, turn: u64) -> nuo_protocol::RequestProjection 
         conversation_messages: 1,
         blocks: Vec::new(),
         drift: nuo_protocol::PrefixDrift::None,
+        drift_basis: nuo_protocol::DriftBasis::None,
+        context_epoch: None,
     }
 }
 

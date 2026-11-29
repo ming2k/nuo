@@ -569,8 +569,11 @@ impl Dirs {
         self.cache_dir.join("skills").join("remote")
     }
 
-    /// User-global slash commands (`$XDG_DATA_HOME/nuo/commands`). Project
-    /// commands still live under `.nuo/commands/` in the working directory.
+    /// User-global slash commands (`$XDG_DATA_HOME/nuo/commands`).
+    ///
+    /// Project-local `.nuo/commands/` is deliberately not read by this build:
+    /// no loader ships, and RFC-0007 §7.2 records the exclusion with that
+    /// reason.
     pub fn user_commands_dir(&self) -> PathBuf {
         self.data_dir.join("commands")
     }

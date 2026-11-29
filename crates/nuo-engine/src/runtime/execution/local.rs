@@ -276,59 +276,24 @@ impl WorkspaceFsProvider {
     }
 
     fn confined(&self, path: &Path) -> Result<PathBuf, FsError> {
-        let expanded = nuo_protocol::execution::expand_tilde(path);
-        let candidate = if expanded.is_absolute() {
-            expanded
-        } else {
-            self.root.join(expanded)
-        };
-        let resolved = resolve_existing_ancestor(&candidate).ok_or_else(|| {
-            FsError::PermissionDenied(format!(
-                "workspace sandbox could not resolve '{}'",
-                path.display()
-            ))
-        })?;
-        let admitted = !self.confinement.is_confined()
-            || resolved.starts_with(&self.root)
-            || nuo_protocol::execution::admits_temp_path(&resolved)
-            || nuo_protocol::execution::admits_skills_path(&resolved)
-            || self
-                .additional_roots
-                .snapshot()
-                .iter()
-                .any(|extra| resolved.starts_with(extra));
-        if admitted {
-            // Operate on the checked path, not the original spelling. This
-            // collapses `..` and already-resolved symlink parents so the I/O
-            // call cannot reinterpret a different lexical route.
-            Ok(resolved)
-        } else {
-            let detail = format!(
-                "'{}' is outside the admitted workspace roots [{}]",
-                path.display(),
-                self.admitted_set()
-            );
-            Err(FsError::PermissionDenied(detail))
-        }
+        // One algorithm, shared with `ExecutionEnvironment::resolve_path`
+        // (`[INV-SEC-14]`). Before this delegation this method had the canonical
+        // pass but skipped the lexical one — the inverse of `resolve_path`, which
+        // had the lexical pass and skipped the canonical one. Two guards, each
+        // half of the correct check, is why RFC-0007 D4 exists.
+        let roots = nuo_protocol::execution::AdmittedRoots::new(
+            self.root.clone(),
+            self.additional_roots.snapshot(),
+        );
+        nuo_protocol::execution::resolve_contained(
+            &path.to_string_lossy(),
+            &roots,
+            !self.confinement.is_confined(),
+        )
+        .map_err(|escape| {
+            FsError::PermissionDenied(format!("{escape} [admitted: {}]", self.admitted_set()))
+        })
     }
-}
-
-fn resolve_existing_ancestor(path: &Path) -> Option<PathBuf> {
-    let mut cursor = path;
-    let mut suffix = Vec::new();
-    // `Path::exists` follows symlinks and therefore treats a dangling link as
-    // absent. `symlink_metadata` recognizes the directory entry itself; the
-    // following canonicalization then rejects the dangling link instead of
-    // rebuilding it lexically beneath an admitted parent.
-    while std::fs::symlink_metadata(cursor).is_err() {
-        suffix.push(cursor.file_name()?.to_os_string());
-        cursor = cursor.parent()?;
-    }
-    let mut resolved = std::fs::canonicalize(cursor).ok()?;
-    for component in suffix.into_iter().rev() {
-        resolved.push(component);
-    }
-    Some(resolved)
 }
 
 #[async_trait]

@@ -49,7 +49,6 @@ pub mod keymap;
 pub mod modal_keys;
 pub mod overlays;
 pub(crate) mod palette;
-pub mod pre_attach;
 pub mod question_model;
 pub mod render;
 pub mod runner;
@@ -60,6 +59,7 @@ pub mod supervisor;
 pub mod surfaces;
 pub mod terminal;
 pub mod transcript;
+pub mod trust_review;
 pub mod ui;
 
 pub use app::{App, CaretOwner, ProviderDeleteChoice, SelectionEdge};
@@ -75,7 +75,7 @@ pub use nuo_view::{
     disclosure_config, footer_stack, landing, layout, markdown_table, message_body, model, notice,
     phase, providers, text_layout, tools, trust_gate,
 };
-pub use pre_attach::{PreAttachDecision, PreAttachSignal, PreAttachState};
+pub use trust_review::{TrustReviewAction, TrustReviewOutcome, TrustReviewState};
 
 /// Test support: flatten a rendered grid into one string per row.
 #[cfg(test)]
@@ -201,25 +201,25 @@ impl StartupOverlay {
 /// for the active 10fps render heartbeat. The listener still applies it and
 /// marks the UI dirty immediately; it merely avoids waking the event loop for
 /// every token. Starts, ends, errors, permissions, and tool lifecycle changes
-/// Initial `App::pre_attach` value resolved from the acceptance
-/// environment. Returns the PreAttach acceptance fixture when
-/// `NUO_FORCE_PRE_ATTACH` is set to a truthy value (`1`, `true`,
-/// `yes`, `on` — case-insensitive); `None` otherwise, so the
-/// per-frame sync owns the production mounting path through the
-/// `pre_attach_signal` cell.
+/// Install the workspace-trust review acceptance fixture when
+/// `NUO_FORCE_TRUST_REVIEW` is truthy (`1`, `true`, `yes`, `on` —
+/// case-insensitive).
 ///
-/// Documented alongside the other `NUO_*` acceptance toggles per
-fn pre_attach_initial() -> Option<PreAttachState> {
-    let raw = std::env::var("NUO_FORCE_PRE_ATTACH")
+/// The fixture is mounted on the **initial thread**, which is where a real
+/// review lives: the surface is a thread-scene body, so an acceptance harness
+/// that mounted it anywhere else would not be exercising the path it documents.
+/// A synthesized snapshot with every domain awaiting review is deterministic, so
+/// the `expect` states an invariant rather than handling a case.
+fn install_trust_review_fixture(app: &mut App) {
+    let raw = std::env::var("NUO_FORCE_TRUST_REVIEW")
         .ok()
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty());
     let truthy = |v: &str| matches!(v, "1" | "true" | "yes" | "on");
     if raw.as_deref().is_some_and(truthy) {
-        tracing::info!("nuo: NUO_FORCE_PRE_ATTACH set — mounting PreAttach acceptance fixture");
-        Some(PreAttachState::acceptance_fixture())
-    } else {
-        None
+        tracing::info!("nuo: NUO_FORCE_TRUST_REVIEW set — mounting the review acceptance fixture");
+        app.threads.fg_mut().trust_review =
+            Some(crate::shell::trust_review::TrustReviewState::acceptance_fixture());
     }
 }
 
@@ -435,7 +435,6 @@ async fn start_ui_runtime(
 
     // Loop → translator coordination facts (see `event_loop::runtime`).
     let is_responding = Arc::new(AtomicBool::new(false));
-    let trust_gate_dismissed = Arc::new(AtomicBool::new(false));
     let awaiting_oauth_add = Arc::new(AtomicBool::new(false));
     let viewed_session_id = Arc::new(Mutex::new(None::<String>));
 
@@ -446,7 +445,6 @@ async fn start_ui_runtime(
         dirty_notify,
         is_responding,
         awaiting_oauth_add,
-        trust_gate_dismissed,
         viewed_session_id,
         mutations,
     };
@@ -515,9 +513,9 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
     initial_thread.current_model = boot.initial_model;
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let theme_files = crate::shell::config::load_all_theme_files(Some(&cwd));
+    let theme_files = crate::shell::config::load_all_theme_files();
 
-    App {
+    let mut app = App {
         session: SessionState {
             queue_exit_session: None,
             subscribed_threads: {
@@ -528,7 +526,6 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
                 set
             },
             live_session_id: boot.live_session_init.clone(),
-            workspace_security: nuo_protocol::WorkspaceSecuritySnapshot::default(),
             tui_config: (*boot.tui_config).clone(),
             session_detail: None,
             cwd,
@@ -679,7 +676,6 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             websearch_config: None,
             config_dropdown: None,
             config_selected_rect: None,
-            pre_attach: pre_attach_initial(),
             dashboard_filter: String::new(),
             dashboard_filtering: false,
             dashboard_view_usage: false,
@@ -694,7 +690,6 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             host_kill_confirm: None,
             host_kill_confirm_id: None,
             switch_to_target: None,
-            pending_help_action: None,
             palette_recents: Default::default(),
             switch_to_prompt: None,
             startup_overlay: boot.startup_overlay,
@@ -720,7 +715,6 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             theme: crate::shell::config::resolve_theme_with_profile(
                 &boot.tui_config.color_scheme,
                 &boot.tui_config.custom_color_scheme,
-                None,
                 &boot.profile,
             ),
             profile: boot.profile,
@@ -732,7 +726,6 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             editor_key: String::new(),
             editor_model: String::new(),
             editor_model_settings_only: false,
-            editor_target_is_builtin: false,
             editor_effort: "high".to_string(),
             editor_effort_levels: Vec::new(),
             editor_thinking_available: false,
@@ -791,7 +784,9 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             supervisor_cancel: None,
             supervisor_reconnect_notify: None,
         },
-    }
+    };
+    install_trust_review_fixture(&mut app);
+    app
 }
 
 pub(crate) async fn run_tui_with_input(
@@ -1052,7 +1047,6 @@ pub(crate) async fn run_supervised_tui(
         dirty_notify,
         is_responding: Arc::new(AtomicBool::new(false)),
         awaiting_oauth_add: Arc::new(AtomicBool::new(false)),
-        trust_gate_dismissed: Arc::new(AtomicBool::new(false)),
         viewed_session_id: Arc::new(Mutex::new(None::<String>)),
         mutations,
     };

@@ -195,6 +195,8 @@ async fn host_thread(
             command_catalog: nuo_tool::CommandCatalog::default(),
             initial_provider: "test-provider".into(),
             initial_model: "test-model".into(),
+            initial_effort: None,
+            initial_thinking: None,
             created_at: Instant::now(),
             last_activity: Mutex::new(Instant::now()),
             last_seen_tick: std::sync::atomic::AtomicU64::new(0),

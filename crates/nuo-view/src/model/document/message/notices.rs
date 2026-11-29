@@ -375,6 +375,9 @@ impl TranscriptMessage {
             nuo_tool::NoticeKind::Configuration => Some(NoticeOrigin::System {
                 topic: SystemNoticeTopic::Configuration,
             }),
+            nuo_tool::NoticeKind::ContextBaseline => Some(NoticeOrigin::System {
+                topic: SystemNoticeTopic::ContextBaseline,
+            }),
         };
         let parts = NoticeParts {
             origin,

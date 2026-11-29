@@ -8,12 +8,14 @@ superseded_by: null
 amends:
   - "[ADR-0219](0219-tabbar-carries-no-standing-keycap-and-help-discovery-moves-to-the-empty-state.md) (replaces the unconditional omission of a TabBar help entrance with a yield-first elastic help portal resolved from the live keymap)"
   - "[ADR-0131](0131-help-dialog-architecture-tabbar-status-cluster-and-model-bar-purification.md) §2 (the right-edge help entrance returns in elastic form, never as a fixed 13-column tax, and carries only the live-resolved chord)"
+amended_by:
+  - "[ADR-0272](0272-help-is-a-contextual-card-first-progressive-disclosure-two-views-and-the-middle-dot-ban.md) (extends in-situ progressive disclosure from chrome into the Help dialog body itself)"
 negative_knowledge: true
 ---
 
 # 0245. TabBar Elastic Help Portal and In-Situ Progressive Disclosure
 
-- **Status**: Accepted
+- **Status**: Accepted; amended by [ADR-0272](0272-help-is-a-contextual-card-first-progressive-disclosure-two-views-and-the-middle-dot-ban.md)
 - **Date**: 2026-11-24
 - **Amends**: [ADR-0219](0219-tabbar-carries-no-standing-keycap-and-help-discovery-moves-to-the-empty-state.md),
   [ADR-0131](0131-help-dialog-architecture-tabbar-status-cluster-and-model-bar-purification.md) §2

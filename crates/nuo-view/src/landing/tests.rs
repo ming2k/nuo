@@ -87,13 +87,13 @@ fn landing_renders_resuming_thread_composed_with_phase() {
             nuo_protocol::ThreadPhase::Preparing {
                 stage: nuo_protocol::PrepareStage::Thread,
             },
-            "Resuming 7c405d7e · preparing thread store…",
+            "Resuming 7c405d7e  preparing thread store…",
         ),
         (
             nuo_protocol::ThreadPhase::Preparing {
                 stage: nuo_protocol::PrepareStage::Hooks,
             },
-            "Resuming 7c405d7e · preparing hooks…",
+            "Resuming 7c405d7e  preparing hooks…",
         ),
     ];
     for (phase, expected) in cases {
@@ -136,7 +136,7 @@ fn landing_renders_honest_server_and_thread_phases_and_matches_line_count() {
     let server_cases = [
         (
             nuo_protocol::ServerPhase::initializing(nuo_protocol::ServerInitStage::Storage),
-            "Initializing Nuo server · storage…",
+            "Initializing Nuo server  storage…",
         ),
         (
             nuo_protocol::ServerPhase::initializing_with(
@@ -144,7 +144,7 @@ fn landing_renders_honest_server_and_thread_phases_and_matches_line_count() {
                 Some(nuo_protocol::StorageInitDetail::BackingUp { target_version: 9 }),
                 None,
             ),
-            "Initializing Nuo server · backing up database before v9…",
+            "Initializing Nuo server  backing up database before v9…",
         ),
         (
             nuo_protocol::ServerPhase::initializing_with(
@@ -156,7 +156,7 @@ fn landing_renders_honest_server_and_thread_phases_and_matches_line_count() {
                 }),
                 None,
             ),
-            "Initializing Nuo server · migrating database (2/3 · 0009_pure_catalog)…",
+            "Initializing Nuo server  migrating database (2/3  0009_pure_catalog)…",
         ),
         (
             nuo_protocol::ServerPhase::initializing_with(
@@ -164,11 +164,11 @@ fn landing_renders_honest_server_and_thread_phases_and_matches_line_count() {
                 Some(nuo_protocol::StorageInitDetail::Verifying),
                 None,
             ),
-            "Initializing Nuo server · verifying database integrity…",
+            "Initializing Nuo server  verifying database integrity…",
         ),
         (
             nuo_protocol::ServerPhase::initializing(nuo_protocol::ServerInitStage::Runtime),
-            "Initializing Nuo server · runtime…",
+            "Initializing Nuo server  runtime…",
         ),
         (
             nuo_protocol::ServerPhase::Reloading,
@@ -316,8 +316,7 @@ fn narrow_viewport_clamps_every_guidance_line_within_budget() {
             Some(1),
         )),
         LandingGuidance::Connecting {
-            label: "Reconnecting to 127.0.0.1:9800 (2/10, retrying in 5.0s · Esc to cancel)…"
-                .into(),
+            label: "Reconnecting to 127.0.0.1:9800 (2/10, retrying in 5.0s  Esc to cancel)…".into(),
         },
         LandingGuidance::Tour,
     ];
@@ -343,7 +342,7 @@ fn server_and_thread_phase_status_map_every_phase_honestly() {
             nuo_protocol::ServerInitStage::Storage
         ))
         .as_deref(),
-        Some("initializing server · storage…")
+        Some("initializing server  storage…")
     );
     assert_eq!(
         server_phase_status_at(
@@ -371,7 +370,7 @@ fn server_and_thread_phase_status_map_every_phase_honestly() {
             2_500,
         )
         .as_deref(),
-        Some("migrating database (1/2 · 0009_pure_catalog)…")
+        Some("migrating database (1/2  0009_pure_catalog)…")
     );
     assert_eq!(
         server_phase_status(&nuo_protocol::ServerPhase::initializing_with(
@@ -387,7 +386,7 @@ fn server_and_thread_phase_status_map_every_phase_honestly() {
             nuo_protocol::ServerInitStage::Runtime
         ))
         .as_deref(),
-        Some("initializing server · runtime…")
+        Some("initializing server  runtime…")
     );
     assert_eq!(server_phase_status(&nuo_protocol::ServerPhase::Ready), None);
     assert_eq!(
@@ -411,25 +410,25 @@ fn server_and_thread_phase_status_map_every_phase_honestly() {
         thread_phase_status(&nuo_protocol::ThreadPhase::Preparing {
             stage: nuo_protocol::PrepareStage::Thread
         }),
-        Some("preparing · thread store…")
+        Some("preparing  thread store…")
     );
     assert_eq!(
         thread_phase_status(&nuo_protocol::ThreadPhase::Preparing {
             stage: nuo_protocol::PrepareStage::Provider
         }),
-        Some("preparing · provider…")
+        Some("preparing  provider…")
     );
     assert_eq!(
         thread_phase_status(&nuo_protocol::ThreadPhase::Preparing {
             stage: nuo_protocol::PrepareStage::Skills
         }),
-        Some("preparing · skills…")
+        Some("preparing  skills…")
     );
     assert_eq!(
         thread_phase_status(&nuo_protocol::ThreadPhase::Preparing {
             stage: nuo_protocol::PrepareStage::Hooks
         }),
-        Some("preparing · hooks…")
+        Some("preparing  hooks…")
     );
     assert_eq!(
         thread_phase_status(&nuo_protocol::ThreadPhase::Failed {
@@ -451,7 +450,7 @@ fn server_and_thread_phase_status_map_every_phase_honestly() {
                 stage: nuo_protocol::PrepareStage::Skills
             }
         ),
-        "resuming 7c405d7e · preparing skills…"
+        "resuming 7c405d7e  preparing skills…"
     );
     assert_eq!(
         resuming_thread_status(
