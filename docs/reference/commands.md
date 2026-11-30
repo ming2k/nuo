@@ -62,7 +62,6 @@ A verb carries its own class: it mutates or reads independently of its parent co
 | `/confinement` | `on` / `off` | Enable / disable workspace filesystem confinement | act |
 | `/jobs` | `kill` | Terminate an active background job | act |
 | `/jobs` | `logs` | Show a background job's recent output | reading |
-| `/skills` | `list` / `status` | List discovered skills / show health and trust state | reading |
 | `/trust` | `all`, `instructions`, `ex-workspace`, `mcp`, `skills`, `hooks`, `revoke`, `deny [domain]` | Trust, revoke, or refuse a project asset domain | act |
 | `/trust` | `status` | Show the trust state of every asset domain | reading |
 

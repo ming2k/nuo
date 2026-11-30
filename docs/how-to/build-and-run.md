@@ -89,7 +89,8 @@ Inside the interface:
 
 - `F1` (or `Alt-h`) opens the help card: the keymap and the command index.
 - `/models` switches this thread's model, preserving its context.
-- `/tools`, `/permissions`, `/skills`, `/mcp`, `/trust` shape this session and its project.
+- `/tools`, `/permissions`, `/auto-approve`, `/confinement` shape this thread's session; `/trust`, `/untrust` shape what its agent may read.
+- Skills and MCP are palette browsers (`Ctrl-Shift-p`); scaffolding `.nuo/` is `nuo init [dir]` in a shell.
 - The palette (`Ctrl-Shift-p`) reaches the client's own surfaces: Connections, Usage, Quotas,
   Notices, Ports. Those are **not** composer spellings — the composer serves the thread.
 - `Ctrl-c` leaves and restores the terminal (twice inside a thread; `Ctrl-Shift-p` → Quit does the same). Ending the thread as well is `Ctrl-Shift-p` → Kill Thread.
