@@ -192,6 +192,7 @@ pub async fn run_with_options(mut parsed: TuiCliArgs) -> Result<(), Box<dyn std:
         remote,
         token,
         port,
+        new_thread,
         ..
     } = parsed;
     let confined_at_start = !no_confinement;
@@ -301,9 +302,13 @@ pub async fn run_with_options(mut parsed: TuiCliArgs) -> Result<(), Box<dyn std:
         TuiMode::Fresh => {
             let overlay = crate::shell::StartupOverlay::resolve_from_env()
                 .unwrap_or(crate::shell::StartupOverlay::None);
+            // ADR-0282 `[INV-CONT-07]`: bare `nuo` restores the desk it left. A
+            // blank thread is an explicit request — `--new` / `-n`, or a prompt
+            // that has nowhere to go but a fresh thread.
+            let explicit_new = new_thread || prompt.is_some();
             run_attached(
                 None,
-                true,
+                explicit_new,
                 project_override,
                 unattended_at_start,
                 confined_at_start,
@@ -390,6 +395,147 @@ fn print_detach_epilogue(target_server: &client::ClientTarget) {
     }
 }
 
+/// The desk a cold start should restore (ADR-0282).
+///
+/// A plan is either "nothing" (an explicit attach, an explicit `--new`, the
+/// picker, or the dashboard) or a resolved entry with the tabs to re-mount. It
+/// also carries the lease outcome, because only a primary window may persist
+/// the desk afterwards (`[INV-CONT-04]`).
+#[derive(Debug)]
+pub(crate) struct RestorePlan {
+    /// Threads to re-mount, in tab order, excluding the focused one (which the
+    /// initial subscribe mounts).
+    pub extra_tabs: Vec<String>,
+    /// The thread to subscribe first.
+    pub active: Option<String>,
+    /// The bench session this window should attach, if any.
+    pub bench: crate::shell::bench_session::BenchSession,
+}
+
+impl RestorePlan {
+    /// A launch with no desk: an explicit target or an explicit new thread.
+    fn none() -> Self {
+        Self {
+            extra_tabs: Vec::new(),
+            active: None,
+            bench: crate::shell::bench_session::BenchSession::detached(),
+        }
+    }
+
+    fn focus_thread(&self) -> Option<&str> {
+        self.active.as_deref()
+    }
+}
+
+/// Resolve the desk a cold start should restore.
+///
+/// Precedence (`[INV-CONT-02]`, `[INV-HANDOFF-04]`):
+///
+/// 1. a one-shot `Handoff` ticket, which restores *this* window exactly;
+/// 2. otherwise the `Bench` behind the derived `EntryKey`, but only when this
+///    window wins the lease — a second window in the same project opens clean
+///    rather than cloning the primary's tabs.
+fn plan_restore(
+    remote: Option<&str>,
+    role: Option<&str>,
+    project_scope: Option<&std::path::Path>,
+) -> RestorePlan {
+    use crate::continuity::{BenchStore, EntryKey, LaunchContext, LeaseOutcome};
+
+    // A lingering ticket from a crash between write and `exec` is worthless;
+    // clear them before looking for today's.
+    crate::continuity::handoff::sweep_stale(&nuo_host::paths::get().handoffs_dir());
+
+    let entry = match (remote, role) {
+        (Some(endpoint), _) => EntryKey::derive(LaunchContext::Remote(endpoint)),
+        (None, Some(role)) if EntryKey::is_unbound_role(role) => {
+            EntryKey::derive(LaunchContext::UnboundRole(role))
+        }
+        (None, _) => {
+            let dir = project_scope
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            EntryKey::derive(LaunchContext::Project(&dir))
+        }
+    };
+
+    // Claim the desk first: both the hot-restart and cold-start paths need to
+    // know whether this window is allowed to own it (`[INV-CONT-04]`).
+    let outcome = crate::continuity::lease::acquire(&entry);
+    let primary = matches!(outcome, LeaseOutcome::Primary(_));
+
+    // 1. A hot-restart ticket wins outright: it names this very window, so it
+    //    restores even when a ticket names a different entry than the derived
+    //    one (a secondary window in another project's desk).
+    if let Some(ticket) = crate::continuity::handoff::take_from_env() {
+        let ticket_entry = ticket.entry().unwrap_or_else(|| entry.clone());
+        let mut bench = if primary {
+            crate::shell::bench_session::BenchSession::attach(ticket_entry, &outcome)
+        } else {
+            crate::shell::bench_session::BenchSession::detached()
+        };
+        bench.adopt(ticket.open_threads.clone(), ticket.active_thread.clone());
+        let active = ticket
+            .active_thread
+            .clone()
+            .or_else(|| ticket.open_threads.first().cloned());
+        return RestorePlan {
+            extra_tabs: split_extra_tabs(&ticket.open_threads, active.as_deref()),
+            active,
+            bench,
+        };
+    }
+
+    let bench_session = crate::shell::bench_session::BenchSession::attach(entry.clone(), &outcome);
+
+    // 2. A secondary window opens clean: the primary owns the desk, and
+    //    cloning its tabs would give two identical desks fighting over focus.
+    if !primary {
+        return RestorePlan {
+            extra_tabs: Vec::new(),
+            active: None,
+            bench: bench_session,
+        };
+    }
+
+    // 3. The primary window restores its own desk, when there is one.
+    let store = BenchStore::default();
+    let Some(bench) = store.load(&entry) else {
+        return RestorePlan {
+            extra_tabs: Vec::new(),
+            active: None,
+            bench: bench_session,
+        };
+    };
+    if bench.is_empty() {
+        return RestorePlan {
+            extra_tabs: Vec::new(),
+            active: None,
+            bench: bench_session,
+        };
+    }
+    let mut bench_session = bench_session;
+    bench_session.adopt(bench.open_threads.clone(), bench.active_thread.clone());
+    let active = bench
+        .active_thread
+        .clone()
+        .or_else(|| bench.open_threads.first().cloned());
+    RestorePlan {
+        extra_tabs: split_extra_tabs(&bench.open_threads, active.as_deref()),
+        active,
+        bench: bench_session,
+    }
+}
+
+/// Everything except the focused tab, which the initial subscribe mounts.
+fn split_extra_tabs(open: &[String], active: Option<&str>) -> Vec<String> {
+    open.iter()
+        .filter(|id| Some(id.as_str()) != active)
+        .cloned()
+        .collect()
+}
+
 /// Launch the interactive TUI with a single `App` lifetime owned by
 /// `supervisor::spawn_connection_supervisor` (ADR-0260):
 /// discovery, server startup, `Hello -> ServerHello`, live `ServerPhase`
@@ -411,7 +557,7 @@ pub async fn run_attached(
     token: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let init_options = client::ThreadInitOptions::new(unattended_at_start, confined_at_start)
-        .with_role(role)
+        .with_role(role.clone())
         .with_resume(resume);
     let is_remote = remote.is_some();
     let project_scope = if is_remote {
@@ -424,6 +570,23 @@ pub async fn run_attached(
     let dashboard_only_launch = matches!(initial_overlay, crate::shell::StartupOverlay::Dashboard)
         && session_id.is_none()
         && !fresh;
+    // `nuo attach` with no id asks for the picker; that is an explicit target,
+    // never a desk restore.
+    let wants_picker = matches!(initial_overlay, crate::shell::StartupOverlay::SessionsPicker);
+
+    // ADR-0282: a window that is *not* an explicit attach, an explicit picker,
+    // or an explicit new thread is a cold start, and a cold start restores the
+    // desk it left.
+    let restore = if dashboard_only_launch
+        || wants_picker
+        || session_id.is_some()
+        || fresh
+    {
+        RestorePlan::none()
+    } else {
+        plan_restore(remote.as_deref(), role.as_deref(), project_scope.as_deref())
+    };
+
     let initial_subscribe = if dashboard_only_launch {
         None
     } else {
@@ -432,8 +595,18 @@ pub async fn run_attached(
             None if fresh => nuo_protocol::ThreadTarget::New {
                 options: (!init_options.is_default()).then_some(init_options.clone()),
             },
-            None => nuo_protocol::ThreadTarget::Picker {
+            None if wants_picker => nuo_protocol::ThreadTarget::Picker {
                 options: Some(init_options.clone()),
+            },
+            None => match restore.focus_thread() {
+                // The restored desk names a thread: subscribe it first, and let
+                // the declarative reconciliation hydrate the rest
+                // (`[INV-CONT-05]`).
+                Some(id) => nuo_protocol::ThreadTarget::Attach { id: Some(id.to_string()) },
+                // No desk: a blank thread, exactly as `nuo --new` would.
+                None => nuo_protocol::ThreadTarget::New {
+                    options: (!init_options.is_default()).then_some(init_options.clone()),
+                },
             },
         };
         Some((target, project_scope.clone()))
@@ -465,9 +638,16 @@ pub async fn run_attached(
             startup_overlay: initial_overlay,
             initial_prompt,
             tui_config,
+            restore,
         },
     )
     .await?;
+
+    // Capture the desk before the outcome is consumed by the history flush:
+    // a restart must not depend on whether the link was still up at exit.
+    let restart = outcome.restart_requested;
+    let restart_signature = tabs_signature(&outcome);
+    let restart_entry = outcome.bench_entry.clone();
 
     if !outcome.active_session_id.is_empty()
         && let Some(exit_tx) = outcome.exit_tx
@@ -483,10 +663,91 @@ pub async fn run_attached(
     }
 
     session_guard.restore();
+
+    // ADR-0283: an in-place restart happens here, and only here — after the
+    // terminal is restored, the desk flushed, and the drafts sealed. Replacing
+    // the image any earlier would leave the successor re-entering raw mode over
+    // a half-restored screen.
+    if restart {
+        return restart_in_place(restart_entry, restart_signature);
+    }
+
     if let Some(target_server) = resolved_target {
         print_detach_epilogue(&target_server);
     }
     Ok(())
+}
+
+/// Replace this process's image in place, handing the window to the successor
+/// (ADR-0283 `[INV-HANDOFF-04]`, `[INV-HANDOFF-05]`).
+///
+/// On Unix this is a real `exec`: same PID, same TTY, same tmux pane, no
+/// return to the parent shell. Windows has no `exec`, so it spawns the
+/// installed image with inherited stdio and exits.
+fn restart_in_place(
+    entry: Option<crate::continuity::EntryKey>,
+    (open_threads, active_thread): (Vec<String>, Option<String>),
+) -> Result<(), Box<dyn std::error::Error>> {
+    use crate::continuity::{EntryKey, handoff};
+
+    let entry = entry
+        .or_else(|| std::env::current_dir().ok().map(|dir| {
+            EntryKey::derive(crate::continuity::LaunchContext::Project(&dir))
+        }))
+        .ok_or("cannot restart in place: this window has no entry key")?;
+
+    let ticket = handoff::Handoff::new(&entry, open_threads, active_thread)
+        .with_launch_args(handoff::launch_context_args(
+            &std::env::args().skip(1).collect::<Vec<String>>(),
+        ));
+    let path = handoff::write(&nuo_host::paths::get().handoffs_dir(), &ticket)?;
+    let program = std::env::current_exe()?;
+
+    eprintln!("nuo: restarting in place…");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = std::process::Command::new(&program)
+            .args(&ticket.launch_args)
+            .env(handoff::HANDOFF_ENV, &path)
+            .exec();
+        // `exec` only returns on failure; leave the ticket for the operator's
+        // next shell-driven launch rather than lying about a restart.
+        Err(format!(
+            "could not replace this process with {}: {error}",
+            program.display()
+        )
+        .into())
+    }
+
+    #[cfg(not(unix))]
+    {
+        let status = std::process::Command::new(&program)
+            .args(&ticket.launch_args)
+            .env(handoff::HANDOFF_ENV, &path)
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("the restarted nuo exited with {status}").into())
+        }
+    }
+}
+
+/// The open thread tabs and focused thread of a finished session.
+fn tabs_signature(outcome: &crate::shell::TuiOutcome) -> (Vec<String>, Option<String>) {
+    let tabs = outcome.tabs.as_deref().unwrap_or(&[]);
+    let open: Vec<String> = tabs
+        .iter()
+        .filter_map(|tab| tab.thread_id())
+        .map(str::to_string)
+        .collect();
+    let active = (!outcome.active_session_id.is_empty())
+        .then(|| outcome.active_session_id.clone())
+        .filter(|id| open.contains(id))
+        .or_else(|| open.first().cloned());
+    (open, active)
 }
 
 #[cfg(test)]
@@ -515,5 +776,29 @@ mod tests {
             relink_delay_ms(true, REMOTE_RELINK_MAX_ATTEMPTS + 1, |_| 0),
             None
         );
+    }
+
+    #[test]
+    fn a_restored_desk_mounts_the_focus_through_the_initial_subscribe() {
+        // The focused thread must not also be pre-mounted: the initial subscribe
+        // is what carries its readiness handshake, and a duplicate tab would be
+        // reconciled twice (`[INV-CONT-05]`).
+        let open = vec![
+            "th_1".to_string(),
+            "th_2".to_string(),
+            "th_3".to_string(),
+        ];
+        assert_eq!(
+            split_extra_tabs(&open, Some("th_2")),
+            vec!["th_1".to_string(), "th_3".to_string()]
+        );
+        assert_eq!(split_extra_tabs(&open, None), open);
+    }
+
+    #[test]
+    fn an_explicit_launch_never_restores_a_desk() {
+        let plan = RestorePlan::none();
+        assert!(plan.focus_thread().is_none());
+        assert!(plan.extra_tabs.is_empty());
     }
 }

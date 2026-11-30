@@ -36,10 +36,12 @@ pub mod completion;
 pub mod composer;
 pub mod composer_extension;
 pub mod composer_grid;
+pub mod bench_session;
 pub mod composer_hints;
 pub mod config;
 pub mod copy;
 pub mod draft_store;
+pub mod update_task;
 pub mod event_loop;
 pub mod focus;
 pub mod headless;
@@ -640,6 +642,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
                 nuo_host::paths::get().drafts_dir(),
                 &nuo_host::paths::get().db_file().to_string_lossy(),
             ),
+            bench: crate::shell::bench_session::BenchSession::detached(),
             dev_toast_pinned: std::env::var("NUO_DEV_TOAST")
                 .map(|v| !v.is_empty() && v != "0")
                 .unwrap_or(false),
@@ -775,6 +778,8 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             last_key_press: std::time::Instant::now(),
             link_down: false,
             relink_requested: false,
+            restart_requested: false,
+            update_task: None,
             phase: crate::shell::app::state::ClientLinkPhase::Connected {
                 server_id: String::new(),
             },
@@ -994,6 +999,8 @@ pub(crate) async fn run_tui_with_input(
         tabs,
         tab_history,
         relink_requested: app.link.relink_requested,
+        restart_requested: app.link.restart_requested,
+        bench_entry: app.surfaces.bench.entry().cloned(),
     })
 }
 
@@ -1010,6 +1017,8 @@ pub(crate) struct SupervisedTuiLaunch {
     pub startup_overlay: StartupOverlay,
     pub initial_prompt: Option<String>,
     pub tui_config: nuo_view::tui_config::TuiConfig,
+    /// The desk this cold start restores (ADR-0282).
+    pub restore: crate::shell::runner::RestorePlan,
 }
 
 /// Run the interactive TUI with a single `App` lifetime and an in-process
@@ -1031,6 +1040,7 @@ pub(crate) async fn run_supervised_tui(
         startup_overlay,
         initial_prompt,
         tui_config,
+        restore,
     } = launch;
 
     let profile = terminal::detect_terminal_profile();
@@ -1113,6 +1123,42 @@ pub(crate) async fn run_supervised_tui(
             .open_tab(crate::shell::surfaces::ClientTab::settings());
     }
 
+    // ADR-0282: mount the restored desk. The focused thread arrives through the
+    // initial subscribe (it needs the readiness handshake); the remaining tabs
+    // are mounted as placeholders here and hydrated by the declarative
+    // reconciliation once the link is live (`[INV-CONT-05]`).
+    let mut restore = restore;
+    for thread_id in std::mem::take(&mut restore.extra_tabs) {
+        app.surfaces
+            .surfaces
+            .open_tab(crate::shell::surfaces::ClientTab::thread(
+                &thread_id,
+                None::<String>,
+            ));
+    }
+    app.surfaces.bench = std::mem::replace(
+        &mut restore.bench,
+        crate::shell::bench_session::BenchSession::detached(),
+    );
+
+    // ADR-0284 `[INV-UPD-07]`: a rate-limited, opt-outable, off-the-critical-path
+    // release check. It never installs anything; it can only mention that a
+    // release exists, and only on a later launch (the task writes the cache
+    // this call reads).
+    if let Some(record) =
+        crate::update::check::spawn(&nuo_host::paths::get().update_check_file())
+        && record.update_available()
+    {
+        app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LocalAck {
+            topic: crate::shell::app::notice_catalog::ClientTopic::Client,
+            message: format!(
+                "nuo {} is available (installed: {}). Press `/update` to install it.",
+                record.latest,
+                env!("CARGO_PKG_VERSION")
+            ),
+        });
+    }
+
     let supervisor_handle = supervisor::spawn_connection_supervisor(supervisor::SupervisorConfig {
         remote,
         token,
@@ -1158,6 +1204,8 @@ pub(crate) async fn run_supervised_tui(
             tabs,
             tab_history,
             relink_requested: app.link.relink_requested,
+            restart_requested: app.link.restart_requested,
+            bench_entry: app.surfaces.bench.entry().cloned(),
         },
         final_target,
     ))
@@ -1181,6 +1229,13 @@ pub struct TuiOutcome {
     /// The attachment ended because the link died, not because the operator
     /// asked to leave (ADR-0136).
     pub relink_requested: bool,
+    /// The operator asked for an in-place restart (`/restart`, ADR-0283).
+    ///
+    /// The loop never execs itself: it returns, so the runner can restore the
+    /// terminal, flush the desk, and replace the image from one place.
+    pub restart_requested: bool,
+    /// The desk this window belonged to, for the handoff ticket.
+    pub bench_entry: Option<crate::continuity::EntryKey>,
 }
 
 pub async fn start_tui(

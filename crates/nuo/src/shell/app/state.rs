@@ -548,6 +548,12 @@ pub struct SurfacesState {
     /// to the thread. This is the only place an unsent draft can outlive the
     /// view that held it — and the only place it outlives the process.
     pub drafts: crate::shell::draft_store::DraftLedger,
+    /// This window's live relationship to its desk (ADR-0282).
+    ///
+    /// Detached by default so every test and every non-launch construction site
+    /// gets inert behaviour without naming the field; the runner attaches a
+    /// real session once the launch context and lease are resolved.
+    pub bench: crate::shell::bench_session::BenchSession,
     /// Authoritative foreground surface: the root Scene plus the LIFO overlay
     /// stack floating over it. The router is the single navigation
     /// truth — there is no parallel `active_modal` / `active_panel` /
@@ -731,6 +737,18 @@ pub struct LinkState {
     pub link_down: bool,
     /// The link died and reconnection is requested (ADR-0136, ADR-0260).
     pub relink_requested: bool,
+    /// The operator asked for an in-place restart (`/restart`, ADR-0283).
+    ///
+    /// A latch rather than an immediate `exec`: the event loop must unwind far
+    /// enough to restore the terminal and flush the desk before the image is
+    /// replaced (`[INV-HANDOFF-05]`).
+    pub restart_requested: bool,
+    /// A background `/update` install in flight (ADR-0284).
+    ///
+    /// The receiver is polled once per frame so the outcome lands in the notice
+    /// log; `None` means no update is running.
+    pub update_task:
+        Option<tokio::sync::oneshot::Receiver<Result<String, String>>>,
     /// Client transport connection phase projected above `ServerPhase` and
     /// `ThreadPhase` (ADR-0260 `[INV-SRVPHASE-05]`).
     pub phase: ClientLinkPhase,

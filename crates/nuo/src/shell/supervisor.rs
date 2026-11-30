@@ -119,6 +119,33 @@ pub(crate) fn spawn_connection_supervisor(config: SupervisorConfig) -> tokio::ta
         let mut ever_connected = false;
         let mut consecutive_relinks: u32 = 0;
 
+        // ADR-0283 `[INV-HANDOFF-01]`: a same-protocol server running an older
+        // image is connectable, and the user is told once rather than being
+        // refused. The disclosure is advisory: it never blocks the attach.
+        if let client::ClientTarget::Local(info) = &target_server
+            && let Some(reason) = client::compatibility(info).drift()
+        {
+            let message = match reason {
+                nuo_protocol::DriftReason::RebuiltImage => {
+                    "The running server is an older build of this nuo. `/restart` switches both to the current image."
+                }
+                nuo_protocol::DriftReason::VersionSkew => {
+                    "The running server is an older nuo release. `/restart` switches both to the installed one."
+                }
+            };
+            emit(
+                &runtime,
+                AppMutation::NoticeDisclosure(
+                    crate::shell::app::notice_catalog::ClientNotice::LocalAck {
+                        topic: crate::shell::app::notice_catalog::ClientTopic::Client,
+                        message: message.to_string(),
+                    }
+                    .render(),
+                ),
+            )
+            .await;
+        }
+
         loop {
             if should_quit.load(Ordering::SeqCst) || cancel.is_cancelled() {
                 return;

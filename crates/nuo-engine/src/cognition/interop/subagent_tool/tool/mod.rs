@@ -290,7 +290,8 @@ impl SubagentTool {
     /// [`max_concurrent_children`](nuo_protocol::ExecutionPolicy::max_concurrent_children),
     /// so the number the policy declares and the number actually enforced are
     /// the same number by construction rather than by two agreeing call sites.
-    /// A zero budget installs no gate — [`ExecutionPolicy::can_spawn_subagent`]
+    /// A zero budget installs no gate —
+    /// [`can_spawn_subagent`](nuo_protocol::ExecutionPolicy::can_spawn_subagent)
     /// already rejects every dispatch, and a zero-permit semaphore would be a
     /// second, contradictory answer to the same question.
     pub fn bind_execution_policy(&self, policy: nuo_protocol::ExecutionPolicy) {

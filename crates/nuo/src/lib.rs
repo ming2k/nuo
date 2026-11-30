@@ -15,7 +15,9 @@
     allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, unsafe_code)
 )]
 
+pub mod continuity;
 pub mod transport;
+pub mod update;
 
 #[cfg(feature = "interactive")]
 pub mod shell;

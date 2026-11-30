@@ -33,6 +33,8 @@ pub enum Mode {
     Thread(ThreadAction),
     /// Session server commands and lifecycle operations (`nuo server …`).
     Server(ServerAction),
+    /// `nuo update …` — the self-updating client (ADR-0284).
+    Update(UpdateAction),
     /// `nuo completions <shell>`.
     Completions(Shell),
     /// `--version` / `-V`.
@@ -78,6 +80,14 @@ pub enum ThreadAction {
         workspace: Option<PathBuf>,
     },
 }
+
+/// `nuo update` actions (ADR-0284).
+///
+/// Three phases are named once, in [`nuo::update`]: `Staged` (downloaded and
+/// verified), `Installed` (atomically replaced on disk), `Activated` (the new
+/// image is running). The action type itself lives in the update domain; this
+/// module re-exports it so the CLI table and the command share one definition.
+pub use nuo::update::UpdateAction;
 
 /// `nuo server` actions (start, stop, reload, restart, status, token)
 #[derive(Debug, Clone, PartialEq)]
@@ -307,6 +317,11 @@ const COMMANDS: &[Spec] = &[
         name: "server",
         names: &["server"],
         about: "manage the session server (start, stop, reload, restart, status, token)",
+    },
+    Spec {
+        name: "update",
+        names: &["update", "upgrade"],
+        about: "check for and install a newer nuo release (--check to probe only)",
     },
     Spec {
         name: "completions",
@@ -827,6 +842,49 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                 _ => unreachable!("thread subcommands are closed"),
             }
         }
+        "update" => {
+            let mut check = false;
+            let mut version = None;
+            for arg in &extra {
+                let (name, inline) = split_flag(arg);
+                match name {
+                    "--check" => {
+                        if inline.is_some() {
+                            return Err("--check: does not take a value".into());
+                        }
+                        check = true;
+                    }
+                    "--version" | "-V" => {
+                        return Err(
+                            "--version: `nuo update` takes a target version positionally, e.g. \
+                             `nuo update 0.0.109`"
+                                .into(),
+                        );
+                    }
+                    s if s.starts_with('-') => {
+                        return Err(format!(
+                            "unexpected argument '{s}' found for 'nuo update'"
+                        ));
+                    }
+                    s => {
+                        if version.is_some() {
+                            return Err(format!(
+                                "nuo update accepts a single target version, got '{s}'"
+                            ));
+                        }
+                        version = Some(s.to_string());
+                    }
+                }
+            }
+            if check && version.is_some() {
+                return Err("nuo update: --check and a target version are mutually exclusive".into());
+            }
+            if check {
+                Mode::Update(UpdateAction::Check)
+            } else {
+                Mode::Update(UpdateAction::Install { version })
+            }
+        }
         "completions" => match extra.as_slice() {
             [shell] => match Shell::from_name(shell) {
                 Some(shell) => Mode::Completions(shell),
@@ -905,6 +963,10 @@ fn command_flags(cmd: &str) -> &'static [(&'static str, &'static str)] {
             ("--dry-run", "rm: preview the filter and counts"),
             ("--force", "stop/rm: skip the destructive confirmation"),
         ],
+        "update" => &[
+            ("--check", "report whether a newer release exists, without installing"),
+            ("<version>", "install or roll back to an explicit version (e.g. 0.0.109)"),
+        ],
         _ => &[],
     }
 }
@@ -933,6 +995,9 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
             out.push_str("  -p, --prompt <TEXT>    headless prompt or initial TUI input\n");
             out.push_str("  -i, --interactive      force interactive TUI mode\n");
             out.push_str("  -r, --role <ROLE>      agent role (developer, ops, etc.)\n");
+            out.push_str(
+                "  -n, --new              open a blank thread instead of restoring the desk\n",
+            );
             out.push_str("      --resume           resume the most recent matching thread\n");
             out.push_str(
                 "      --auto-approve     auto-approve permissions without confirmation\n",
@@ -989,6 +1054,21 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
                 out.push_str("\nNUO_HOME points the whole instance (config, data, server files,\n");
                 out.push_str("port default via NUO_PORT) at an isolated root — the dev/test\n");
                 out.push_str("sandbox shape. See `nuo --help` for the config paths.\n");
+            }
+            if spec.name == "update" {
+                out.push_str(
+                    "\nUpgrades run in three decoupled phases (ADR-0284): the release is\n",
+                );
+                out.push_str(
+                    "downloaded and checksum-verified (`Staged`), the binary is replaced\n",
+                );
+                out.push_str("atomically (`Installed`), and only then does a new image start\n");
+                out.push_str("(`Activated`). A busy server is never interrupted: the new version\n");
+                out.push_str("takes over when it is idle, or immediately via `/restart` in the TUI.\n");
+                out.push_str(
+                    "\nA copy owned by Homebrew, Cargo, Nix, or an OS package manager is never\n",
+                );
+                out.push_str("overwritten in place; `nuo update` prints that manager's command instead.\n");
             }
         }
     }
@@ -1165,6 +1245,56 @@ mod surface_tests {
     #[test]
     fn bare_invocation_starts_interactive_tui() {
         assert!(matches!(parse(&[]).unwrap().mode, Mode::Interactive(_)));
+    }
+
+    #[test]
+    fn update_verb_parses_into_its_three_shapes() {
+        // Bare: install the newest release.
+        assert!(matches!(
+            parse(&["update"]).unwrap().mode,
+            Mode::Update(UpdateAction::Install { version: None })
+        ));
+        // `--check` and its `upgrade` alias are the probe-only form.
+        assert!(matches!(
+            parse(&["update", "--check"]).unwrap().mode,
+            Mode::Update(UpdateAction::Check)
+        ));
+        assert!(matches!(
+            parse(&["upgrade", "--check"]).unwrap().mode,
+            Mode::Update(UpdateAction::Check)
+        ));
+        // A positional version is a pin or a rollback.
+        assert!(matches!(
+            parse(&["update", "0.0.109"]).unwrap().mode,
+            Mode::Update(UpdateAction::Install { version: Some(v) }) if v == "0.0.109"
+        ));
+    }
+
+    #[test]
+    fn update_rejects_ambiguous_or_malformed_invocations() {
+        let err = parse(&["update", "--check", "0.0.109"]).unwrap_err();
+        assert!(err.contains("mutually exclusive"), "{err}");
+
+        let err = parse(&["update", "0.0.109", "0.0.110"]).unwrap_err();
+        assert!(err.contains("single target version"), "{err}");
+
+        // `-V` is the global version flag and wins over any subcommand, which is
+        // the same precedence every other verb observes.
+        assert!(matches!(parse(&["update", "-V"]).unwrap().mode, Mode::Version));
+
+        let err = parse(&["update", "--bogus"]).unwrap_err();
+        assert!(err.contains("unexpected argument"), "{err}");
+    }
+
+    #[test]
+    fn update_advertises_its_flags_in_help_and_completion() {
+        let help = help_text(Some("update")).expect("update has help");
+        assert!(help.contains("--check"), "{help}");
+        assert!(help.contains("<version>"), "{help}");
+        assert!(help.contains("Staged"), "{help}");
+
+        let completion = completion_script(Shell::Bash);
+        assert!(completion.contains("update"), "{completion}");
     }
 
     #[test]

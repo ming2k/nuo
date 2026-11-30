@@ -15,6 +15,40 @@ use crate::shell::event_loop::runtime::UiRuntime;
 use nuo_view::model::document::{MessageKind, TranscriptMessage};
 use nuo_view::phase::Phase;
 
+/// Register the client-local verbs the server registry does not own (ADR-0283,
+/// ADR-0284).
+///
+/// `/restart` and `/update` never cross the wire, so they cannot live in the
+/// server's action manifest. They still have to be *discoverable*, and the
+/// completion menu is fed by the server catalog — so the client folds its own
+/// two entries in when the catalog arrives. Both are `Reading`: neither writes a
+/// durable agent fact, which is exactly why intercepting them before dispatch is
+/// safe.
+fn merge_client_local_commands(catalog: &mut nuo_tool::CommandCatalog) {
+    const LOCAL: [(&str, &str); 2] = [
+        (
+            "/restart",
+            "Replace this nuo in place and keep every tab, draft, and scroll position",
+        ),
+        (
+            "/update",
+            "Check for, verify, and install the newest nuo release in the background",
+        ),
+    ];
+    for (name, summary) in LOCAL {
+        if catalog.find(name).is_some() {
+            continue;
+        }
+        catalog.commands.push(nuo_tool::CommandSpec {
+            name: name.to_string(),
+            summary: summary.to_string(),
+            effect: nuo_tool::CommandEffect::Reading,
+            verb_effect: nuo_tool::CommandEffect::Reading,
+            ..nuo_tool::CommandSpec::default()
+        });
+    }
+}
+
 /// Height-cache bookkeeping deferred until the document borrow is dropped.
 enum PostEdit {
     None,
@@ -69,6 +103,7 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
         }
         AppMutation::CommandCatalog(catalog) => {
             app.composer.command_catalog = catalog;
+            merge_client_local_commands(&mut app.composer.command_catalog);
             true
         }
         AppMutation::HarnessUnattended { thread_id, enabled } => {

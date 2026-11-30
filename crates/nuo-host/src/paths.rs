@@ -654,6 +654,48 @@ impl Dirs {
         self.state_dir.join("drafts")
     }
 
+    /// The **bench registry** directory: one `Bench` snapshot per client
+    /// launch entry (`$XDG_STATE_HOME/nuo/benches/<entry>.json`, ADR-0282).
+    ///
+    /// A `Bench` records only which thread tabs were open and which one had
+    /// focus. It is *view* state, not history: transcripts live in the server
+    /// journal and unsent input lives in [`Self::drafts_dir`]. One file per
+    /// entry, never one merged map, for exactly the reasons given on
+    /// `drafts_dir`: independent projects never rewrite each other's file, a
+    /// deletion is an `unlink`, and a truncated file costs one bench rather
+    /// than all of them.
+    pub fn benches_dir(&self) -> PathBuf {
+        self.state_dir.join("benches")
+    }
+
+    /// The **handoff ticket** directory: one-shot private state passed from a
+    /// just-exited client process to its in-place replacement
+    /// (`$XDG_STATE_HOME/nuo/handoffs/`, ADR-0283).
+    ///
+    /// A ticket is consumed (and unlinked) by the successor process on its
+    /// very first startup step, so this directory is empty except in the
+    /// narrow window of an in-place `/restart`. Orphans left by a crash before
+    /// consumption are swept by age on the next startup.
+    pub fn handoffs_dir(&self) -> PathBuf {
+        self.state_dir.join("handoffs")
+    }
+
+    /// The **update check cache** (`$XDG_STATE_HOME/nuo/update-check.json`,
+    /// ADR-0284): the last observed release and the wall clock of that check,
+    /// so the interactive update probe is rate-limited instead of running on
+    /// every launch.
+    pub fn update_check_file(&self) -> PathBuf {
+        self.state_dir.join("update-check.json")
+    }
+
+    /// The **single-flight update lock**
+    /// (`$XDG_STATE_HOME/nuo/update.lock`, ADR-0284 `[INV-UPD-04]`): two
+    /// concurrent `nuo update` invocations must never race on the target
+    /// binary.
+    pub fn update_lock_file(&self) -> PathBuf {
+        self.state_dir.join("update.lock")
+    }
+
     // helpers
 
     /// The **server instance directory**: the one directory holding the

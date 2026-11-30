@@ -204,6 +204,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             surface_store: crate::shell::surfaces::SurfaceStore::new(),
             surfaces: crate::shell::surfaces::SurfaceRouter::new(),
             drafts: crate::shell::draft_store::DraftLedger::in_memory(),
+            bench: crate::shell::bench_session::BenchSession::detached(),
             modal_index: 0,
             connection_detail: None,
             config_scroll: 0,
@@ -316,6 +317,8 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             last_key_press: std::time::Instant::now(),
             link_down: false,
             relink_requested: false,
+            restart_requested: false,
+            update_task: None,
             phase: crate::shell::app::state::ClientLinkPhase::Connected {
                 server_id: "srv-test".to_string(),
             },

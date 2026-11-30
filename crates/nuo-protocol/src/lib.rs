@@ -37,9 +37,10 @@ pub mod discovery;
 pub use discovery::{Discovery, ServerInfo};
 pub mod version;
 pub use version::{
-    ERR_PROTOCOL_MISMATCH, ERR_SERVER_DRAINING, ERR_SERVER_FAILED, ERR_SERVER_NOT_READY,
-    ERR_SESSION_GONE, ERR_SESSION_UNRESUMABLE, ERR_VERSION_MISMATCH, incompatibility_error,
-    protocol_accepts, protocol_mismatch, version_mismatch, versions_compatible,
+    DriftReason, ERR_PROTOCOL_MISMATCH, ERR_SERVER_DRAINING, ERR_SERVER_FAILED,
+    ERR_SERVER_NOT_READY, ERR_SESSION_GONE, ERR_SESSION_UNRESUMABLE, ERR_VERSION_MISMATCH,
+    ServerCompatibility, compatibility, incompatibility_error, protocol_accepts, protocol_mismatch,
+    version_mismatch, versions_compatible,
 };
 pub mod cache;
 pub use cache::{

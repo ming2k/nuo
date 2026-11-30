@@ -218,6 +218,9 @@ pub(super) fn apply_subscribe_refused(
             {
                 app.close_tab(pos);
             }
+            // ADR-0282 `[INV-CONT-05]`: a restored desk heals itself instead of
+            // re-offering a dead tab on the next launch.
+            app.surfaces.bench.retire(std::slice::from_ref(&gone_id));
             if app.session.current_session_id == gone_id {
                 app.session.current_session_id.clear();
             }

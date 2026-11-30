@@ -12,7 +12,7 @@ INV-SEC-15 | sanitize:: | `sanitize::` call sites in nuo-engine (two sinks, both
 INV-SEC-19 | .enforce( | `.enforce(` call sites outside tests (the router's one crossing site) | 1 | 1 | 1
 INV-SEC-30 | .hazard | `.hazard` readers in the presentation crates | 1 | 1 | 1
 INV-SEC-28 | fn path_bound | `fn path_bound` declarations (derived from `accesses`) | 1 | 1 | 1
-INV-SEC-28 | declares_path || | `declares_path ||` engine gate that unions declared access with the override | 1 | 1 | 1
+INV-SEC-28 | declares_path || | `declares_path ||` engine gate that unions declared access with the override | 2 | 2 | 2
 INV-SEC-14 | fn resolve_contained | `fn resolve_contained` — the one path authority | 1 | 1 | 1
 INV-SEC-14 | resolve_contained( | `resolve_contained(` consumers outside the authority (all guards delegate) | 4 | 4 | 4
 INV-SEC-35 | admits_temp_path( | `admits_temp_path(` + `admits_skills_path(` containment policy outside the authority | 0 | 0 | 0

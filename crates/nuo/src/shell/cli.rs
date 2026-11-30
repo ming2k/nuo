@@ -78,6 +78,9 @@ pub struct TuiCliArgs {
     pub headless: bool,
     /// `-t` / `--thread [id]`: attach to existing thread (picker if ID omitted).
     pub thread: Option<Option<String>>,
+    /// `-n` / `--new`: open a blank thread instead of restoring the desk
+    /// (ADR-0282 `[INV-CONT-07]`).
+    pub new_thread: bool,
 }
 
 impl TuiCliArgs {
@@ -99,6 +102,7 @@ impl TuiCliArgs {
             port: None,
             headless: false,
             thread: None,
+            new_thread: false,
         }
     }
 }
@@ -194,6 +198,7 @@ pub fn parse(args: &[String]) -> Result<TuiCliArgs, String> {
     let mut port = None;
     let mut headless = false;
     let mut thread = None;
+    let mut new_thread = false;
     let mut rest = Vec::new();
 
     let mut iter = args.iter().peekable();
@@ -226,6 +231,7 @@ pub fn parse(args: &[String]) -> Result<TuiCliArgs, String> {
                 }
             }
             "--auto-approve" | "--unattended" => unattended = true,
+            "--new" | "-n" => new_thread = true,
             "--role" | "-r" => role = Some(flag_value("-r/--role", inline, &mut iter)?),
             "--resume" => resume = true,
             "--no-confinement" => no_confinement = true,
@@ -281,8 +287,16 @@ pub fn parse(args: &[String]) -> Result<TuiCliArgs, String> {
         port,
         headless,
         thread: thread.clone(),
+        new_thread,
     };
     let ok = |mode| Ok(base(mode));
+
+    if new_thread && thread.is_some() {
+        return Err(
+            "--new and --thread are mutually exclusive: --new opens a blank thread, --thread attaches to one"
+                .into(),
+        );
+    }
 
     if version {
         return ok(TuiMode::Version);

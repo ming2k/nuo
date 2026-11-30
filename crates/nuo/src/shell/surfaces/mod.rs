@@ -400,6 +400,27 @@ impl SurfaceRouter {
         self.tabs.get(self.active_tab)
     }
 
+    /// The thread tabs in order, plus the focused thread id (ADR-0282).
+    ///
+    /// This is the *only* projection a bench stores. Dashboard and settings
+    /// tabs carry no thread id and are therefore invisible here: a desk is a
+    /// list of threads, not of views, so opening the dashboard must never
+    /// rewrite what the user had open.
+    pub fn thread_signature(&self) -> (Vec<String>, Option<String>) {
+        let open: Vec<String> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.thread_id())
+            .map(str::to_string)
+            .collect();
+        let active = self
+            .tabs
+            .get(self.active_tab)
+            .and_then(|tab| tab.thread_id())
+            .map(str::to_string);
+        (open, active)
+    }
+
     /// Currently active tab mutably, if any.
     pub fn active_tab_mut(&mut self) -> Option<&mut ClientTab> {
         self.tabs.get_mut(self.active_tab)

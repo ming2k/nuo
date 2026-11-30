@@ -6,7 +6,68 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/), and
 the project adheres to the federated SemVer model described in
 [ADR-0004](docs/adr/0004-federated-cluster-semver-and-release-topology.md).
 
-## [0.0.108] - 2026-11-30
+## [Unreleased]
+
+### Added
+
+- **A cold start restores the desk it left: an entry-scoped `Bench` of open
+  thread tabs ([ADR-0282](docs/adr/0282-entry-scoped-bench-continuity-and-resume-by-default.md),
+  `[INV-CONT-01]`–`[INV-CONT-07]`).** Bare `nuo` no longer drops the user onto a
+  blank thread after a terminal close, SSH drop, crash, or upgrade. The launch
+  context decides *which* desk (`EntryKey`: `remote:` by endpoint, `role:` for
+  the workspace-free presets, `project:` by normalized project root) and the
+  persisted `Bench` (`$XDG_STATE_HOME/nuo/benches/<entry>.json`, four fields)
+  decides *what* to re-mount. Nomenclature is strict: `Workspace` stays the
+  server's permission boundary and is never a viewport bucket. A second window
+  in the same project opens clean instead of cloning the primary's tabs (an
+  OS-reclaimed advisory lease, `[INV-CONT-04]`), the focused tab subscribes first
+  and the rest hydrate lazily, and a restored tab the server reports gone is
+  retired from the bench. `--new` / `-n` opens a blank thread explicitly.
+  Restoration is **read-only attach**: a server that survived keeps running its
+  round, and a server that restarted leaves the existing `RetryPoint` and draft
+  for an explicit `/retry`.
+- **`nuo update`: a self-updating client in three decoupled phases
+  ([ADR-0284](docs/adr/0284-self-updating-client-three-phase-upgrade-and-package-manager-boundary.md),
+  `[INV-UPD-01]`–`[INV-UPD-07]`).** `nuo update` / `--check` / `nuo update
+  <version>` stage a release asset over `netune` (no `curl`, no shell), verify
+  its SHA-256 against a release manifest (fail-closed, no unsigned path), swap it
+  atomically beside the target, and only then consider activation. A busy server
+  is never interrupted: activation happens only for a provably idle local
+  server, otherwise the new image takes effect on `/restart` or the next launch.
+  A copy owned by Homebrew, Cargo, Nix, WinGet/Scoop, an OS package manager, or
+  a `target/` dev build is refused with that manager's own command instead of
+  being overwritten. One advisory lock serializes concurrent updaters, and a
+  24-hour, opt-outable, off-the-critical-path release check can only *mention*
+  that a release exists.
+- **`/restart` and `/update` in the TUI, and a one-shot `Handoff` ticket
+  ([ADR-0283](docs/adr/0283-protocol-compatibility-window-soft-image-drift-and-in-place-handoff-restart.md),
+  `[INV-HANDOFF-01]`–`[INV-HANDOFF-06]`).** `/restart` flushes the desk and
+  drafts, restores the terminal, then replaces the process image in place on
+  Unix (`exec` — same PID, same tty, same tmux pane) with a private ticket that
+  restores *this* window exactly and replays only its launch-context flags.
+  Activation is always user-triggered; the client never silently restarts while
+  the user is typing or reviewing a permission prompt.
+
+### Changed
+
+- **Same-protocol image drift is a soft signal, not a refusal
+  ([ADR-0283](docs/adr/0283-protocol-compatibility-window-soft-image-drift-and-in-place-handoff-restart.md)).**
+  `versions_compatible -> bool` is replaced by a three-valued
+  `ServerCompatibility` (`Current` / `SoftDrift { RebuiltImage | VersionSkew }` /
+  `ProtocolIncompatible`). A server that speaks this client's wire protocol is
+  connectable even when its executable is one build older, so installing a
+  release no longer refuses every new terminal opened while another one has a
+  round in flight. Idle-gated server replacement now covers version skew as well
+  as a local rebuild, and only a genuine protocol break is fatal. The retired
+  `local_pair_compatible` helper and the `is_dev_drift` predicate are deleted
+  rather than kept as compatibility shims.
+- **The security topology census is re-blessed after the `[INV-SEC-28]` gate
+  reached parity in `early_tool_eligible`.** The census row for the
+  `declares_path ||` union moves 1 → 2: the speculative-start pre-check now
+  applies the same union as `execute_tool`, which is precisely the "one rule,
+  not an opt-in" shape the invariant states. `security-census.txt` is the diff a
+  reviewer should read here.
+
 
 ### Added
 

@@ -76,6 +76,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Mode::Thread(action) => commands::thread::run(action, project_override).await,
+        Mode::Update(action) => commands::update::run(action).await,
         Mode::Server(action) => run_server_action(action, project_override).await,
     }
 }

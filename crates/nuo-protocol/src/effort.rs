@@ -428,8 +428,8 @@ impl ReasoningEffortControl {
     /// `thinking_active` indicates whether thinking is currently on (via
     /// opt-in or an always-on capability) and `configured_effort` holds any
     /// explicit effort. `None` means the route configured none, and the cap is
-    /// compared against [`CAP_BASE_ASSUMPTION`](Self::CAP_BASE_ASSUMPTION)
-    /// rather than against the framework's default depth.
+    /// compared against the private `CAP_BASE_ASSUMPTION` (documented on the
+    /// constant above) rather than against the framework's default depth.
     ///
     /// Returns `(keep_thinking_on, resolved_effort)`. When `Cap` encounters an
     /// inactive route (`!thinking_active`), thinking stays disabled with no

@@ -155,44 +155,100 @@ pub fn protocol_mismatch(info: &Discovery) -> String {
 /// server's executable must still be the image this client would spawn. The
 /// caller computes it from the discovery record and the installed binary; this
 /// crate only combines that verdict with the protocol/version signals.
+///
+/// Retained as the narrow boolean view over [`compatibility`] for the call
+/// sites that only need "may this client talk to this server at all". A
+/// `SoftDrift` server **is** connectable (ADR-0283 `[INV-HANDOFF-01]`), so
+/// this is `true` for both `Current` and `SoftDrift`.
 pub fn versions_compatible(info: &Discovery, server_image_is_current: bool) -> bool {
-    local_pair_compatible(
-        info.protocol,
-        info.version.as_deref(),
-        server_image_is_current,
-    )
+    compatibility(info, server_image_is_current).is_connectable()
 }
 
-/// Pure compatibility decision helper.
+/// Why a connectable server is not running the installed image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriftReason {
+    /// Same product version, different executable content: a local rebuild
+    /// replaced the binary under a live server (ADR-0021 dev loop).
+    RebuiltImage,
+    /// Different product version inside one wire-protocol window: an upgrade
+    /// installed a new binary but the running server has not retired yet.
+    VersionSkew,
+}
+
+/// The three-valued verdict on a discovered server (ADR-0283).
 ///
-/// The protocol number alone is **not** sufficient evidence of compatibility.
-/// ADR-0134 deleted a wire variant without bumping the protocol, so a server
-/// one revision away kept answering the same protocol number and then emitted a
-/// frame the client could not model — which the client, before ADR-0136,
-/// reported as a dead link. A protocol window can always be outrun by an
-/// in-window wire change, so the *image* has to agree too.
+/// Collapsing wire incompatibility and image drift into one boolean is what
+/// made every upgrade an outage: a client that speaks the same frames as a
+/// busy server has no reason to refuse it merely because the server's
+/// executable is one build older. Only a genuine protocol break is fatal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerCompatibility {
+    /// Wire protocol matches and the running image is the installed one.
+    Current,
+    /// Wire protocol matches (frames are fully interoperable) but the running
+    /// server is not the installed image. Connectable; the shell surfaces a
+    /// non-intrusive "update ready" affordance instead of refusing.
+    SoftDrift { reason: DriftReason },
+    /// Wire protocol is outside this client's accepted window; frames cannot be
+    /// exchanged safely.
+    ProtocolIncompatible { server_protocol: Option<u32> },
+}
+
+impl ServerCompatibility {
+    /// Whether a client may attach at all. Both `Current` and `SoftDrift` may.
+    pub fn is_connectable(&self) -> bool {
+        !matches!(self, Self::ProtocolIncompatible { .. })
+    }
+
+    /// The drift detail, when the server is connectable but stale.
+    pub fn drift(&self) -> Option<DriftReason> {
+        match self {
+            Self::SoftDrift { reason } => Some(*reason),
+            _ => None,
+        }
+    }
+}
+
+/// Decide the full three-valued compatibility verdict for a discovered server.
 ///
-/// The previous rule read `!same_version || server_image_is_current`, i.e. any
-/// product-version difference was accepted outright. That is exactly how the
-/// stale process survived: `nuo` on disk was upgraded, the running server was
-/// not, and the client kept attaching to the old one for hours.
-pub fn local_pair_compatible(
-    protocol: Option<u32>,
-    version: Option<&str>,
-    server_image_is_current: bool,
-) -> bool {
-    // A rebuilt or replaced binary is authoritative over every other signal:
-    // whatever it declares, it is no longer the image this client speaks to.
-    if !server_image_is_current {
-        return false;
+/// Precedence is fixed: a wire-protocol break is fatal regardless of image
+/// state, because a matching image cannot make incompatible frames decodable.
+/// Everything else is connectable; image drift is *reported*, never fatal.
+pub fn compatibility(info: &Discovery, server_image_is_current: bool) -> ServerCompatibility {
+    if let Some(protocol) = info.protocol {
+        if !protocol_accepts(protocol) {
+            return ServerCompatibility::ProtocolIncompatible {
+                server_protocol: Some(protocol),
+            };
+        }
+        if !server_image_is_current {
+            return ServerCompatibility::SoftDrift {
+                reason: drift_reason(info.version.as_deref()),
+            };
+        }
+        return ServerCompatibility::Current;
     }
-    if let Some(proto) = protocol {
-        return protocol_accepts(proto);
+
+    // A pre-protocol record offers only its product version. Equality is the
+    // one claim that can be checked, and a replaced image invalidates even
+    // that: the process is not the file this client would spawn.
+    if !server_image_is_current || info.version.as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+        return ServerCompatibility::SoftDrift {
+            reason: drift_reason(info.version.as_deref()),
+        };
     }
-    // A pre-protocol record has nothing but its product version to offer, and
-    // unknown fields are ignored on the wire, so exact equality is the only
-    // claim that can be checked.
-    version.is_some_and(|v| v == env!("CARGO_PKG_VERSION"))
+    ServerCompatibility::Current
+}
+
+/// Classify an image mismatch by product version: equal versions mean a
+/// rebuild replaced the binary; different versions mean an upgrade is pending
+/// retirement of the running server.
+fn drift_reason(server_version: Option<&str>) -> DriftReason {
+    if server_version == Some(env!("CARGO_PKG_VERSION")) {
+        DriftReason::RebuiltImage
+    } else {
+        DriftReason::VersionSkew
+    }
 }
 
 #[cfg(test)]
@@ -220,53 +276,97 @@ mod tests {
         );
     }
 
-    /// ADR-0136: the protocol window alone cannot certify compatibility.
+    /// ADR-0283: three-valued compatibility — protocol breaks are fatal, image
+    /// drift is connectable and merely reported.
     ///
-    /// The two cases this test used to *require* — an in-window protocol paired
-    /// with a mismatched image — are precisely how a stale server survived an
-    /// upgrade while still emitting a variant the client had deleted. A drifted
-    /// image is now incompatible whatever it declares.
+    /// ADR-0136's lesson survives intact: the protocol window alone cannot
+    /// certify that a server emits frames this client can model. The difference
+    /// is that a drifted image is now *reported* (`SoftDrift`) and repaired by
+    /// retirement, not turned into a connection outage.
     #[test]
-    fn test_local_pair_compatible() {
+    fn compatibility_separates_protocol_breaks_from_image_drift() {
         let me = env!("CARGO_PKG_VERSION");
 
-        // A replaced/rebuilding binary is never compatible, however its record
-        // reads. This is the containment for an in-window wire change.
-        assert!(!local_pair_compatible(
-            Some(PROTOCOL_VERSION),
-            Some("0.0.1-much-older"),
-            false,
-        ));
-        assert!(!local_pair_compatible(None, Some(me), false));
+        // A replaced/rebuilding binary with a matching protocol is connectable
+        // and classifies as a rebuild (same product version, different bytes).
+        assert_eq!(
+            compatibility(
+                &record(Some(PROTOCOL_VERSION), Some(me)),
+                false,
+            ),
+            ServerCompatibility::SoftDrift {
+                reason: DriftReason::RebuiltImage
+            }
+        );
+        // Same image, same protocol: current.
+        assert_eq!(
+            compatibility(&record(Some(PROTOCOL_VERSION), Some(me)), true),
+            ServerCompatibility::Current
+        );
+        // Newer/older product behind a matching protocol is an upgrade skew.
+        assert_eq!(
+            compatibility(
+                &record(Some(PROTOCOL_VERSION), Some("0.0.1-much-older")),
+                false,
+            ),
+            ServerCompatibility::SoftDrift {
+                reason: DriftReason::VersionSkew
+            }
+        );
+        // Outside the window is fatal on the number alone, whatever the image.
+        assert_eq!(
+            compatibility(&record(Some(PROTOCOL_VERSION + 1), Some(me)), true),
+            ServerCompatibility::ProtocolIncompatible {
+                server_protocol: Some(PROTOCOL_VERSION + 1)
+            }
+        );
+        assert_eq!(
+            compatibility(&record(Some(0), Some("0.0.1")), true),
+            ServerCompatibility::ProtocolIncompatible {
+                server_protocol: Some(0)
+            }
+        );
+        // A pre-protocol record offers only its product version.
+        assert_eq!(
+            compatibility(&record(None, Some(me)), true),
+            ServerCompatibility::Current
+        );
+        assert_eq!(
+            compatibility(&record(None, Some("0.0.0")), true),
+            ServerCompatibility::SoftDrift {
+                reason: DriftReason::VersionSkew
+            }
+        );
+        assert_eq!(
+            compatibility(&record(None, None), true),
+            ServerCompatibility::SoftDrift {
+                reason: DriftReason::VersionSkew
+            }
+        );
+        // Zero evidence of drift with no product version is not a claim of
+        // "current": absent evidence never becomes a refusal either, so the
+        // pre-protocol pair with a current image and equal version passes.
+        assert!(compatibility(&record(None, Some(me)), true).is_connectable());
+        // Drift never blocks an attach; only a protocol break does.
+        assert!(ServerCompatibility::SoftDrift {
+            reason: DriftReason::RebuiltImage
+        }
+        .is_connectable());
+        assert!(
+            !ServerCompatibility::ProtocolIncompatible {
+                server_protocol: Some(0)
+            }
+            .is_connectable()
+        );
+    }
 
-        // Exact protocol + current image: compatible regardless of the
-        // product version.
-        assert!(local_pair_compatible(
-            Some(PROTOCOL_VERSION),
-            Some("0.0.1-much-older"),
-            true,
-        ));
-        assert!(local_pair_compatible(
-            Some(PROTOCOL_VERSION),
-            Some("99.0.0"),
-            true,
-        ));
-
-        // Outside the window is incompatible on the number alone.
-        assert!(!local_pair_compatible(
-            Some(PROTOCOL_VERSION + 1),
-            Some(me),
-            true,
-        ));
-        assert!(!local_pair_compatible(Some(0), Some("0.0.1"), true));
-        assert!(local_pair_compatible(
-            Some(PROTOCOL_VERSION),
-            Some(me),
-            true,
-        ));
-        assert!(local_pair_compatible(None, Some(me), true));
-        assert!(!local_pair_compatible(None, Some("0.0.0"), true));
-        assert!(!local_pair_compatible(None, None, true));
+    /// A discovery record carrying only the fields this decision reads.
+    fn record(protocol: Option<u32>, version: Option<&str>) -> Discovery {
+        Discovery {
+            protocol,
+            version: version.map(str::to_string),
+            ..Discovery::default()
+        }
     }
 
     #[test]

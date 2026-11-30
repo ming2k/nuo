@@ -178,19 +178,90 @@ async fn wait_for_process_exit(
     !nuo_host::process::process_is_alive(identity)
 }
 
-/// Whether a discovered server is a stale image that should be replaced rather
-/// than reused.
+/// The **three-valued** compatibility verdict for a discovered server
+/// (ADR-0283). `[INV-HANDOFF-01]`: a matching wire protocol is connectable
+/// even when the server's image is stale.
+pub fn compatibility(info: &ServerInfo) -> nuo_protocol::ServerCompatibility {
+    nuo_protocol::compatibility(info, server_image_is_current(info))
+}
+
+/// Whether a discovered server may be attached at all: a wire protocol break is
+/// the only fatal verdict (ADR-0283 `[INV-HANDOFF-01]`).
+pub fn is_connectable(info: &ServerInfo) -> bool {
+    compatibility(info).is_connectable()
+}
+
+/// Whether a connectable server is nonetheless running a stale image and
+/// should be retired when it is provably idle (`[INV-HANDOFF-02]`).
+pub fn needs_retirement(info: &ServerInfo) -> bool {
+    compatibility(info).drift().is_some()
+}
+
+/// Probe whether a server is *provably idle*: no hosted thread is running,
+/// blocked on a human, or recovering (ADR-0021 `[INV-IMG-03]`).
 ///
-/// The `same_version` guard this used to carry made the check unreachable for
-/// exactly the case ADR-0136 was filed for: `nuo` on disk had been upgraded
-/// while the old process kept running, so the versions *differed* and the drift
-/// was therefore never detected — the client attached to a server built from a
-/// binary that no longer exists on disk. A replaced image is drift whatever
-/// version it reports; the protocol window only decides whether the record is
-/// readable at all.
-fn is_dev_drift(info: &ServerInfo) -> bool {
-    let protocol_readable = info.protocol.is_none_or(protocol_accepts);
-    protocol_readable && !server_image_is_current(info)
+/// A failed or timed-out probe is **not** evidence of idleness: any error is
+/// reported as `false`, so an unreachable server is never retired on a guess.
+pub async fn is_idle(info: &ServerInfo) -> bool {
+    let filter = nuo_protocol::ThreadFilter::default();
+    match list_threads(info, filter).await {
+        Ok(threads) => !threads.iter().any(|thread| thread.status.is_active()),
+        Err(_) => false,
+    }
+}
+
+/// Retire an idle drifted server, returning whether a replacement is needed.
+///
+/// `[INV-HANDOFF-02]` fixes the policy in one place:
+///
+/// - `Current` → reuse.
+/// - `SoftDrift` → reuse **when busy** (the user's work is live and the frames
+///   are compatible); retire and respawn only when provably idle.
+/// - `ProtocolIncompatible` → always retire: the frames cannot be exchanged,
+///   so leaving the old server alive would strand every client.
+async fn resolve_existing(info: &ServerInfo, project_root: &Path) -> ExistingServer {
+    match compatibility(info) {
+        nuo_protocol::ServerCompatibility::Current => {
+            ExistingServer::Reuse(Box::new(info.clone()))
+        }
+        nuo_protocol::ServerCompatibility::SoftDrift { reason } => {
+            if is_idle(info).await {
+                tracing::info!(
+                    pid = info.pid,
+                    ?reason,
+                    "ensure_server: retiring idle drifted server"
+                );
+                terminate_existing_server(info).await;
+                ExistingServer::Retired
+            } else {
+                tracing::info!(
+                    pid = info.pid,
+                    ?reason,
+                    "ensure_server: server drift while busy; attaching without interruption"
+                );
+                ExistingServer::Reuse(Box::new(info.clone()))
+            }
+        }
+        nuo_protocol::ServerCompatibility::ProtocolIncompatible { server_protocol } => {
+            tracing::warn!(
+                pid = info.pid,
+                ?server_protocol,
+                "ensure_server: retiring protocol-incompatible server"
+            );
+            let _ = project_root; // reserved for future scoped draining
+            terminate_existing_server(info).await;
+            ExistingServer::Retired
+        }
+    }
+}
+
+/// The outcome of reconciling a discovered server against this client.
+#[derive(Debug)]
+enum ExistingServer {
+    /// The discovered server is usable as-is.
+    Reuse(Box<ServerInfo>),
+    /// The discovered server was retired and must be replaced.
+    Retired,
 }
 
 pub async fn reload(info: &ServerInfo) -> Result<(), String> {
@@ -462,7 +533,7 @@ where
     loop {
         tokio::time::sleep(poll_interval).await;
         if let Some(info) = probe_server().await {
-            if versions_compatible(&info) && !is_dev_drift(&info) {
+            if compatibility(&info) == nuo_protocol::ServerCompatibility::Current {
                 return Ok(info);
             }
             if spawned_pid.is_some_and(|pid| info.pid == pid) {
@@ -480,8 +551,7 @@ where
         }
         if let Ok(Some(status)) = child.try_wait() {
             if let Some(info) = probe_server().await
-                && versions_compatible(&info)
-                && !is_dev_drift(&info)
+                && compatibility(&info) == nuo_protocol::ServerCompatibility::Current
             {
                 return Ok(info);
             }
@@ -533,11 +603,11 @@ pub async fn ensure_server_explicit(
     project_root: &Path,
     explicit_port: Option<u16>,
 ) -> Result<ServerInfo, String> {
-    if let Some(info) = discover(project_root).await
-        && versions_compatible(&info)
-        && !is_dev_drift(&info)
-    {
-        return Ok(info);
+    if let Some(info) = discover(project_root).await {
+        match resolve_existing(&info, project_root).await {
+            ExistingServer::Reuse(info) => return Ok(*info),
+            ExistingServer::Retired => {}
+        }
     }
 
     let spawn_lock_path = discovery::global_spawn_lock_path();
@@ -553,8 +623,7 @@ pub async fn ensure_server_explicit(
             while tokio::time::Instant::now() < wait_deadline {
                 tokio::time::sleep(SERVER_START_POLL).await;
                 if let Some(info) = discover(project_root).await
-                    && versions_compatible(&info)
-                    && !is_dev_drift(&info)
+                    && is_connectable(&info)
                 {
                     return Ok(info);
                 }
@@ -568,14 +637,10 @@ pub async fn ensure_server_explicit(
     };
 
     if let Some(info) = discover(project_root).await {
-        if versions_compatible(&info) && !is_dev_drift(&info) {
-            return Ok(info);
+        match resolve_existing(&info, project_root).await {
+            ExistingServer::Reuse(info) => return Ok(*info),
+            ExistingServer::Retired => {}
         }
-        tracing::info!(
-            pid = info.pid,
-            "ensure_server: replacing existing server on version drift or rebuild"
-        );
-        terminate_existing_server(&info).await;
     }
 
     terminate_lock_holders().await;

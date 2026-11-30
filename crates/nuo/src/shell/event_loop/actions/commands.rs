@@ -294,6 +294,24 @@ pub(crate) async fn handle_send_slash(
     // command later succeeds on the server as an act, `SettleCommandResult` uses its
     // fallback mechanism to materialize the row upon completion.
     let (cmd_name, cmd_args) = split_command_word(&cmd);
+
+    // ADR-0283: `/restart` and `/update` are client-local control verbs. They
+    // never reach the server: one replaces this window's image, the other
+    // installs a release. Intercepting them here keeps them out of the
+    // transcript's optimistic-row machinery, which describes server acts.
+    if cmd_name == "restart" {
+        app.record_input_history(cmd.clone(), Vec::new(), Vec::new());
+        app.surfaces.bench.sync(app.surfaces.surfaces.thread_signature());
+        app.link.restart_requested = true;
+        app.link.should_quit.store(true, Ordering::SeqCst);
+        return ActionFlow::Handled;
+    }
+    if cmd_name == "update" {
+        app.record_input_history(cmd.clone(), Vec::new(), Vec::new());
+        crate::shell::update_task::start_update(app);
+        return ActionFlow::Handled;
+    }
+
     let is_known = app
         .composer
         .command_catalog
