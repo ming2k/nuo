@@ -572,16 +572,15 @@ pub async fn run_attached(
         && !fresh;
     // `nuo attach` with no id asks for the picker; that is an explicit target,
     // never a desk restore.
-    let wants_picker = matches!(initial_overlay, crate::shell::StartupOverlay::SessionsPicker);
+    let wants_picker = matches!(
+        initial_overlay,
+        crate::shell::StartupOverlay::SessionsPicker
+    );
 
     // ADR-0282: a window that is *not* an explicit attach, an explicit picker,
     // or an explicit new thread is a cold start, and a cold start restores the
     // desk it left.
-    let restore = if dashboard_only_launch
-        || wants_picker
-        || session_id.is_some()
-        || fresh
-    {
+    let restore = if dashboard_only_launch || wants_picker || session_id.is_some() || fresh {
         RestorePlan::none()
     } else {
         plan_restore(remote.as_deref(), role.as_deref(), project_scope.as_deref())
@@ -602,7 +601,9 @@ pub async fn run_attached(
                 // The restored desk names a thread: subscribe it first, and let
                 // the declarative reconciliation hydrate the rest
                 // (`[INV-CONT-05]`).
-                Some(id) => nuo_protocol::ThreadTarget::Attach { id: Some(id.to_string()) },
+                Some(id) => nuo_protocol::ThreadTarget::Attach {
+                    id: Some(id.to_string()),
+                },
                 // No desk: a blank thread, exactly as `nuo --new` would.
                 None => nuo_protocol::ThreadTarget::New {
                     options: (!init_options.is_default()).then_some(init_options.clone()),
@@ -691,15 +692,16 @@ fn restart_in_place(
     use crate::continuity::{EntryKey, handoff};
 
     let entry = entry
-        .or_else(|| std::env::current_dir().ok().map(|dir| {
-            EntryKey::derive(crate::continuity::LaunchContext::Project(&dir))
-        }))
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|dir| EntryKey::derive(crate::continuity::LaunchContext::Project(&dir)))
+        })
         .ok_or("cannot restart in place: this window has no entry key")?;
 
-    let ticket = handoff::Handoff::new(&entry, open_threads, active_thread)
-        .with_launch_args(handoff::launch_context_args(
-            &std::env::args().skip(1).collect::<Vec<String>>(),
-        ));
+    let ticket = handoff::Handoff::new(&entry, open_threads, active_thread).with_launch_args(
+        handoff::launch_context_args(&std::env::args().skip(1).collect::<Vec<String>>()),
+    );
     let path = handoff::write(&nuo_host::paths::get().handoffs_dir(), &ticket)?;
     let program = std::env::current_exe()?;
 
@@ -783,11 +785,7 @@ mod tests {
         // The focused thread must not also be pre-mounted: the initial subscribe
         // is what carries its readiness handshake, and a duplicate tab would be
         // reconciled twice (`[INV-CONT-05]`).
-        let open = vec![
-            "th_1".to_string(),
-            "th_2".to_string(),
-            "th_3".to_string(),
-        ];
+        let open = vec!["th_1".to_string(), "th_2".to_string(), "th_3".to_string()];
         assert_eq!(
             split_extra_tabs(&open, Some("th_2")),
             vec!["th_1".to_string(), "th_3".to_string()]

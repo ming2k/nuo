@@ -80,8 +80,8 @@ impl ReleaseManifest {
     /// release-pipeline bug, and installing from it would be a silent
     /// supply-chain downgrade.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let manifest: Self =
-            serde_json::from_slice(bytes).map_err(|error| format!("invalid release manifest: {error}"))?;
+        let manifest: Self = serde_json::from_slice(bytes)
+            .map_err(|error| format!("invalid release manifest: {error}"))?;
         manifest.validate()?;
         Ok(manifest)
     }
@@ -166,7 +166,8 @@ mod tests {
 
     #[test]
     fn a_well_formed_manifest_parses_and_answers_per_target() {
-        let manifest = ReleaseManifest::parse(manifest_json("v0.0.109", &digest()).as_bytes()).unwrap();
+        let manifest =
+            ReleaseManifest::parse(manifest_json("v0.0.109", &digest()).as_bytes()).unwrap();
         assert_eq!(manifest.version_trimmed(), "0.0.109");
         assert!(manifest.artifact_for("x86_64-unknown-linux-gnu").is_some());
         assert!(manifest.artifact_for("aarch64-apple-darwin").is_none());
@@ -184,8 +185,11 @@ mod tests {
         assert!(ReleaseManifest::parse(br#"{"version":"1.0.0","artifacts":{}}"#).is_err());
         assert!(
             ReleaseManifest::parse(
-                format!(r#"{{"version":"  ","artifacts":{{"t":{{"url":"https://x","sha256":"{}"}}}}}}"#, digest())
-                    .as_bytes()
+                format!(
+                    r#"{{"version":"  ","artifacts":{{"t":{{"url":"https://x","sha256":"{}"}}}}}}"#,
+                    digest()
+                )
+                .as_bytes()
             )
             .is_err()
         );

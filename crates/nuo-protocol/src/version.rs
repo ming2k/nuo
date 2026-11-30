@@ -290,10 +290,7 @@ mod tests {
         // A replaced/rebuilding binary with a matching protocol is connectable
         // and classifies as a rebuild (same product version, different bytes).
         assert_eq!(
-            compatibility(
-                &record(Some(PROTOCOL_VERSION), Some(me)),
-                false,
-            ),
+            compatibility(&record(Some(PROTOCOL_VERSION), Some(me)), false),
             ServerCompatibility::SoftDrift {
                 reason: DriftReason::RebuiltImage
             }
@@ -348,10 +345,12 @@ mod tests {
         // pre-protocol pair with a current image and equal version passes.
         assert!(compatibility(&record(None, Some(me)), true).is_connectable());
         // Drift never blocks an attach; only a protocol break does.
-        assert!(ServerCompatibility::SoftDrift {
-            reason: DriftReason::RebuiltImage
-        }
-        .is_connectable());
+        assert!(
+            ServerCompatibility::SoftDrift {
+                reason: DriftReason::RebuiltImage
+            }
+            .is_connectable()
+        );
         assert!(
             !ServerCompatibility::ProtocolIncompatible {
                 server_protocol: Some(0)

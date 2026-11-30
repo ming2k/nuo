@@ -69,11 +69,7 @@ fn default_schema() -> u32 {
 
 impl Handoff {
     /// Build a ticket for one window.
-    pub fn new(
-        entry: &EntryKey,
-        open_threads: Vec<String>,
-        active_thread: Option<String>,
-    ) -> Self {
+    pub fn new(entry: &EntryKey, open_threads: Vec<String>, active_thread: Option<String>) -> Self {
         Self {
             schema: HANDOFF_SCHEMA,
             entry_key: entry.encode(),
@@ -111,11 +107,7 @@ impl Handoff {
 pub fn write(dir: &Path, handoff: &Handoff) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
-    let name = format!(
-        "handoff-{}-{:08x}.json",
-        std::process::id(),
-        random_u32()
-    );
+    let name = format!("handoff-{}-{:08x}.json", std::process::id(), random_u32());
     let path = dir.join(name);
     nuo_host::fsutil::atomic_write_json(&path, handoff)?;
     Ok(path)
@@ -212,9 +204,7 @@ pub fn launch_context_args(argv: &[String]) -> Vec<String> {
             index += 1;
             continue;
         }
-        if *takes_value
-            && let Some(value) = argv.get(index + 1)
-        {
+        if *takes_value && let Some(value) = argv.get(index + 1) {
             kept.push(value.clone());
             index += 2;
             continue;
@@ -329,7 +319,8 @@ mod tests {
         // A ticket aged past the orphan window must go.
         let stale = dir.path().join("handoff-1-deadbeef.json");
         std::fs::write(&stale, b"{}").unwrap();
-        let old = std::time::SystemTime::now() - (MAX_ORPHAN_AGE + std::time::Duration::from_secs(60));
+        let old =
+            std::time::SystemTime::now() - (MAX_ORPHAN_AGE + std::time::Duration::from_secs(60));
         let file = std::fs::File::options().write(true).open(&stale).unwrap();
         file.set_modified(old).unwrap();
         drop(file);

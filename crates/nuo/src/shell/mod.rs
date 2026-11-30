@@ -26,6 +26,7 @@ extern crate nuo_server;
 
 pub mod action_routes;
 pub mod app;
+pub mod bench_session;
 pub mod browser;
 pub mod chrome;
 pub mod cli;
@@ -36,12 +37,10 @@ pub mod completion;
 pub mod composer;
 pub mod composer_extension;
 pub mod composer_grid;
-pub mod bench_session;
 pub mod composer_hints;
 pub mod config;
 pub mod copy;
 pub mod draft_store;
-pub mod update_task;
 pub mod event_loop;
 pub mod focus;
 pub mod headless;
@@ -63,6 +62,7 @@ pub mod terminal;
 pub mod transcript;
 pub mod trust_review;
 pub mod ui;
+pub mod update_task;
 
 pub use app::{App, CaretOwner, ProviderDeleteChoice, SelectionEdge};
 pub use completion::CompletionKind;
@@ -1145,8 +1145,7 @@ pub(crate) async fn run_supervised_tui(
     // release check. It never installs anything; it can only mention that a
     // release exists, and only on a later launch (the task writes the cache
     // this call reads).
-    if let Some(record) =
-        crate::update::check::spawn(&nuo_host::paths::get().update_check_file())
+    if let Some(record) = crate::update::check::spawn(&nuo_host::paths::get().update_check_file())
         && record.update_available()
     {
         app.record_client_notice(crate::shell::app::notice_catalog::ClientNotice::LocalAck {

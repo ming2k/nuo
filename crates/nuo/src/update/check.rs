@@ -36,10 +36,7 @@ pub struct CheckRecord {
 impl CheckRecord {
     /// Whether `latest` is newer than `current`.
     pub fn update_available(&self) -> bool {
-        match (
-            semver_like(&self.latest),
-            semver_like(&self.current),
-        ) {
+        match (semver_like(&self.latest), semver_like(&self.current)) {
             (Some(latest), Some(current)) => latest > current,
             _ => self.latest.trim() != self.current.trim(),
         }

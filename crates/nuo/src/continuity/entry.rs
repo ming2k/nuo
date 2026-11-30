@@ -132,7 +132,9 @@ mod tests {
 
     #[test]
     fn project_keys_collapse_subdirectories_onto_the_project_root() {
-        let root = std::env::temp_dir().join("nuo-entry-key-tests").join("repo");
+        let root = std::env::temp_dir()
+            .join("nuo-entry-key-tests")
+            .join("repo");
         let nested = root.join("crates").join("nuo").join("src");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
@@ -181,9 +183,7 @@ mod tests {
             EntryKey::Remote {
                 bucket: "0123456789abcdef".into(),
             },
-            EntryKey::Role {
-                role: "ops".into(),
-            },
+            EntryKey::Role { role: "ops".into() },
             EntryKey::Project {
                 bucket: "fedcba9876543210".into(),
             },

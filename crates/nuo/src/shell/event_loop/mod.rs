@@ -544,7 +544,9 @@ pub(crate) async fn run_app_loop(
         // ADR-0282: one comparison per frame catches every path that can change
         // the desk — user tab actions, server-driven mounts, and retirement of
         // a restored tab — without instrumenting each mutation site.
-        app.surfaces.bench.sync(app.surfaces.surfaces.thread_signature());
+        app.surfaces
+            .bench
+            .sync(app.surfaces.surfaces.thread_signature());
         crate::shell::update_task::poll_update(app);
 
         let (open_sessions, open_tree) = consume_navigation_signals(app, &runtime);

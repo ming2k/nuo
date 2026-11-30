@@ -301,7 +301,9 @@ pub(crate) async fn handle_send_slash(
     // transcript's optimistic-row machinery, which describes server acts.
     if cmd_name == "restart" {
         app.record_input_history(cmd.clone(), Vec::new(), Vec::new());
-        app.surfaces.bench.sync(app.surfaces.surfaces.thread_signature());
+        app.surfaces
+            .bench
+            .sync(app.surfaces.surfaces.thread_signature());
         app.link.restart_requested = true;
         app.link.should_quit.store(true, Ordering::SeqCst);
         return ActionFlow::Handled;

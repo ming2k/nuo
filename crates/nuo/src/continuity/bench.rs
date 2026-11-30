@@ -292,7 +292,9 @@ mod tests {
         assert_eq!(bench.active_thread, None);
 
         // The tab list is bounded.
-        let many: Vec<String> = (0..MAX_OPEN_THREADS + 20).map(|i| format!("t{i}")).collect();
+        let many: Vec<String> = (0..MAX_OPEN_THREADS + 20)
+            .map(|i| format!("t{i}"))
+            .collect();
         bench.set_tabs(many, None);
         assert_eq!(bench.open_threads.len(), MAX_OPEN_THREADS);
     }
@@ -301,7 +303,11 @@ mod tests {
     fn a_bench_round_trips_through_disk() {
         let (_dir, store) = store();
         store
-            .record(&entry(), vec!["th_1".into(), "th_2".into()], Some("th_2".into()))
+            .record(
+                &entry(),
+                vec!["th_1".into(), "th_2".into()],
+                Some("th_2".into()),
+            )
             .unwrap();
         let loaded = store.load(&entry()).expect("bench should load");
         assert_eq!(loaded.open_threads, vec!["th_1", "th_2"]);

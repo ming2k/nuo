@@ -123,7 +123,10 @@ pub fn classify_install(exe_path: &Path) -> InstallOwner {
     let canonical = std::fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf());
     // Case-folded: Windows vendor trees spell their own names (`WinGet`,
     // `Scoop`), and a path segment match must not depend on that spelling.
-    let display = canonical.to_string_lossy().replace('\\', "/").to_lowercase();
+    let display = canonical
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_lowercase();
 
     if display.contains("/nix/store/") {
         return InstallOwner::Nix;
@@ -243,10 +246,7 @@ pub fn stage(target: &Path, version: &str, bytes: &[u8]) -> Result<Staged, Strin
 
     if let Err(error) = std::fs::write(&staged, bytes) {
         let _ = std::fs::remove_file(&staged);
-        return Err(format!(
-            "could not write {}: {error}",
-            staged.display()
-        ));
+        return Err(format!("could not write {}: {error}", staged.display()));
     }
     if let Err(error) = set_executable(&staged) {
         let _ = std::fs::remove_file(&staged);
@@ -449,7 +449,9 @@ mod tests {
             InstallOwner::Cargo
         );
         assert_eq!(
-            classify_install(Path::new("C:/Users/u/AppData/Local/Microsoft/WinGet/Packages/nuo.exe")),
+            classify_install(Path::new(
+                "C:/Users/u/AppData/Local/Microsoft/WinGet/Packages/nuo.exe"
+            )),
             InstallOwner::WindowsPackageManager
         );
         assert_eq!(

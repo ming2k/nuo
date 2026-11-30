@@ -747,8 +747,7 @@ pub struct LinkState {
     ///
     /// The receiver is polled once per frame so the outcome lands in the notice
     /// log; `None` means no update is running.
-    pub update_task:
-        Option<tokio::sync::oneshot::Receiver<Result<String, String>>>,
+    pub update_task: Option<tokio::sync::oneshot::Receiver<Result<String, String>>>,
     /// Client transport connection phase projected above `ServerPhase` and
     /// `ThreadPhase` (ADR-0260 `[INV-SRVPHASE-05]`).
     pub phase: ClientLinkPhase,

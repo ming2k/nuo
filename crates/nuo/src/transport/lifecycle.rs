@@ -221,9 +221,7 @@ pub async fn is_idle(info: &ServerInfo) -> bool {
 ///   so leaving the old server alive would strand every client.
 async fn resolve_existing(info: &ServerInfo, project_root: &Path) -> ExistingServer {
     match compatibility(info) {
-        nuo_protocol::ServerCompatibility::Current => {
-            ExistingServer::Reuse(Box::new(info.clone()))
-        }
+        nuo_protocol::ServerCompatibility::Current => ExistingServer::Reuse(Box::new(info.clone())),
         nuo_protocol::ServerCompatibility::SoftDrift { reason } => {
             if is_idle(info).await {
                 tracing::info!(

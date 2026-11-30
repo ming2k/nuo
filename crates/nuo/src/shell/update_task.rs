@@ -34,7 +34,9 @@ pub fn start_update(app: &mut App) {
     tokio::spawn(async move {
         let result = crate::update::run_without_activation(None)
             .await
-            .map(|()| "The new nuo release is installed. Press `/restart` to switch to it.".to_string())
+            .map(|()| {
+                "The new nuo release is installed. Press `/restart` to switch to it.".to_string()
+            })
             .map_err(|error| error.to_string());
         let _ = tx.send(result);
     });

@@ -229,10 +229,7 @@ fn report(phase: Phase, version: &str, image: &std::path::Path) {
             eprintln!("nuo: staged {version} (checksum verified, target untouched)");
         }
         Phase::Installed => {
-            eprintln!(
-                "nuo: installed {version} -> {}",
-                image.display()
-            );
+            eprintln!("nuo: installed {version} -> {}", image.display());
         }
         Phase::Activated => {
             eprintln!("nuo: activated; the next launch runs the new image");
@@ -275,7 +272,10 @@ async fn fetch_manifest(url: &str) -> Result<ReleaseManifest, String> {
 async fn fetch_artifact(artifact: &ReleaseArtifact) -> Result<Vec<u8>, String> {
     let bytes = get(&artifact.url, ARTIFACT_TIMEOUT, MAX_ARTIFACT_BYTES).await?;
     if bytes.is_empty() {
-        return Err(format!("downloaded an empty artifact from {}", artifact.url));
+        return Err(format!(
+            "downloaded an empty artifact from {}",
+            artifact.url
+        ));
     }
     Ok(bytes)
 }
@@ -390,9 +390,13 @@ mod tests {
             .with_body(vec![b'x'; 4096])
             .create_async()
             .await;
-        let error = get(&format!("{}/big", server.url()), Duration::from_secs(10), 1024)
-            .await
-            .unwrap_err();
+        let error = get(
+            &format!("{}/big", server.url()),
+            Duration::from_secs(10),
+            1024,
+        )
+        .await
+        .unwrap_err();
         assert!(error.contains("byte limit"), "got: {error}");
     }
 
@@ -422,7 +426,10 @@ mod tests {
 
     #[test]
     fn a_refusal_always_names_the_owning_manager_and_its_command() {
-        let message = refusal_message(InstallOwner::Homebrew, std::path::Path::new("/opt/homebrew/bin/nuo"));
+        let message = refusal_message(
+            InstallOwner::Homebrew,
+            std::path::Path::new("/opt/homebrew/bin/nuo"),
+        );
         assert!(message.contains("Homebrew"));
         assert!(message.contains("brew upgrade nuo"));
         assert!(message.contains("/opt/homebrew/bin/nuo"));

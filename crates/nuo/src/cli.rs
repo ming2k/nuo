@@ -862,9 +862,7 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                         );
                     }
                     s if s.starts_with('-') => {
-                        return Err(format!(
-                            "unexpected argument '{s}' found for 'nuo update'"
-                        ));
+                        return Err(format!("unexpected argument '{s}' found for 'nuo update'"));
                     }
                     s => {
                         if version.is_some() {
@@ -877,7 +875,9 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                 }
             }
             if check && version.is_some() {
-                return Err("nuo update: --check and a target version are mutually exclusive".into());
+                return Err(
+                    "nuo update: --check and a target version are mutually exclusive".into(),
+                );
             }
             if check {
                 Mode::Update(UpdateAction::Check)
@@ -964,8 +964,14 @@ fn command_flags(cmd: &str) -> &'static [(&'static str, &'static str)] {
             ("--force", "stop/rm: skip the destructive confirmation"),
         ],
         "update" => &[
-            ("--check", "report whether a newer release exists, without installing"),
-            ("<version>", "install or roll back to an explicit version (e.g. 0.0.109)"),
+            (
+                "--check",
+                "report whether a newer release exists, without installing",
+            ),
+            (
+                "<version>",
+                "install or roll back to an explicit version (e.g. 0.0.109)",
+            ),
         ],
         _ => &[],
     }
@@ -1063,12 +1069,18 @@ pub fn help_text(topic: Option<&str>) -> Option<String> {
                     "downloaded and checksum-verified (`Staged`), the binary is replaced\n",
                 );
                 out.push_str("atomically (`Installed`), and only then does a new image start\n");
-                out.push_str("(`Activated`). A busy server is never interrupted: the new version\n");
-                out.push_str("takes over when it is idle, or immediately via `/restart` in the TUI.\n");
+                out.push_str(
+                    "(`Activated`). A busy server is never interrupted: the new version\n",
+                );
+                out.push_str(
+                    "takes over when it is idle, or immediately via `/restart` in the TUI.\n",
+                );
                 out.push_str(
                     "\nA copy owned by Homebrew, Cargo, Nix, or an OS package manager is never\n",
                 );
-                out.push_str("overwritten in place; `nuo update` prints that manager's command instead.\n");
+                out.push_str(
+                    "overwritten in place; `nuo update` prints that manager's command instead.\n",
+                );
             }
         }
     }
@@ -1280,7 +1292,10 @@ mod surface_tests {
 
         // `-V` is the global version flag and wins over any subcommand, which is
         // the same precedence every other verb observes.
-        assert!(matches!(parse(&["update", "-V"]).unwrap().mode, Mode::Version));
+        assert!(matches!(
+            parse(&["update", "-V"]).unwrap().mode,
+            Mode::Version
+        ));
 
         let err = parse(&["update", "--bogus"]).unwrap_err();
         assert!(err.contains("unexpected argument"), "{err}");
