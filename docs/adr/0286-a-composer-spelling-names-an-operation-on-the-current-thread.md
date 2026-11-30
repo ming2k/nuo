@@ -19,6 +19,10 @@ negative_knowledge: true
   (the alias axis joins the "one owner" rule);
   [ADR-0041](0041-thread-command-purity-viewport-workspace-separation-and-tab-management-topology.md)
   `[INV-CMD-01]` (thread purity is now a *subject* test, not a list of exemptions)
+- **Amended by:** [ADR-0287](0287-the-composer-serves-the-threads-scope-ladder.md) §1, §5 — the subject
+  test becomes a scope ladder (thread ⊆ session ⊆ project), and nine client-chrome spellings leave the
+  roster this ADR left behind (`/dashboard`, `/settings`, `/close`, `/notices`, `/port`, `/help`,
+  `/usage`, `/quotas`, `/connections`).
 - **Related:** [ADR-0140](0140-command-effect-classes-readings-are-receipts-not-records.md),
   [ADR-0149](0149-command-error-routing-transcript-purity-and-toast-notification.md)
   (`[INV-CMD-12]` supplies the refusal's recovery rule),
