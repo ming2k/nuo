@@ -220,4 +220,4 @@ boundary.
 - [ADR-0281](../adr/0281-local-sibling-repositories-are-co-developed-in-a-linked-worktree.md): the binding decision and its rejected alternatives.
 - [Release & Versioning](release-and-versioning.md): dependency clusters, tag playbooks, and the pre-release checklist.
 - [Testing](testing.md): the layered tiers and the governance base this guide relies on.
-- [Build & Run](build-and-run.md): running the binary and the manual testing workflows.
+- [Local Development](local-dev.md): the source-checkout loop, the debug sandbox, rebuild/reload, and the unit tier.

@@ -1,0 +1,111 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  diff  1/2 files (1 reviewed)
+
+ Modified crates/nuo-ui-primitives/src/theme/presets.rs  +3 -3
+@@ -1,4 +1,4 @@
+ pub const COLOR_SCHEMES: [ColorSchemePreset; 7] = [
+-    ColorSchemePreset::static_preset("zen", "Zen", "Quiet charcoal with sage accents", false),
+-];
+-pub(crate) const RUNNING_HUE: Color = Color::Rgb(56, 222, 235);
++    ColorSchemePreset::static_preset("zen", "Zen", "Low-chroma charcoal with muted sage", false),
++];
++// Palette-native running_fg: Zen #9A9FD1 (WCAG 7.88:1, 37% sat)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k scroll   n/p next/prev file   r toggle reviewed   Esc/q back
+
+styles (cells):
+     1  fg:#161A17 bg:#0E0F0F
+     1  fg:#1E1D18 bg:#111312 bold
+     1  fg:#2F3A30 bg:#0E0F0F
+     1  fg:#313B38 bg:#26302C bold
+     1  fg:#453D2A bg:#111312 bold
+     1  fg:#485948 bg:#0E0F0F
+     1  fg:#545C5A bg:#26302C bold
+    65  fg:#5E635E bg:#0E0F0F
+     1  fg:#607961 bg:#0E0F0F
+     1  fg:#6D5C3C bg:#111312 bold
+    10  fg:#759475 bg:#0E0F0F
+     1  fg:#767D7D bg:#26302C bold
+     3  fg:#777D75 bg:#090A0A
+     2  fg:#777D75 bg:#090A0A bold
+     2  fg:#777D75 bg:#0E0F0F
+    13  fg:#777D75 bg:#111312
+     4  fg:#8EA191 bg:#171818 bold
+     1  fg:#947B4E bg:#111312 bold
+     1  fg:#989E9F bg:#26302C bold
+     1  fg:#9BA0D1 bg:#26302C bold
+     1  fg:#9CA1D0 bg:#26302C bold
+     5  fg:#9EA69B bg:#090A0A
+     1  fg:#A3A8CA bg:#26302C bold
+    52  fg:#A6B2A3 bg:#111312
+   166  fg:#A6B2A3 bg:#121F16
+   162  fg:#A6B2A3 bg:#201414
+     1  fg:#AEB3C2 bg:#26302C bold
+     1  fg:#B4B9BC bg:#26302C bold
+    10  fg:#B5955D bg:#111312 bold
+     5  fg:#B5BABC bg:#26302C bold
+    15  fg:#B9C0B5 bg:#111312
+     4  fg:#BE6F68 bg:#090A0A bold
+     2  fg:#BEC2B5 bg:#26302C bold
+    62  fg:#D5D5CD bg:#0E0F0F bold
+    22  fg:#D5D5CD bg:#171818
+   200  fg:reset bg:#070808
+    27  fg:reset bg:#090A0A
+    73  fg:reset bg:#0E0F0F
+  1733  fg:reset bg:#111312
+   134  fg:reset bg:#121F16
+    74  fg:reset bg:#171818
+   138  fg:reset bg:#201414
+
+backgrounds:
+A=bg:#070808  B=bg:#090A0A  C=bg:#0E0F0F  D=bg:#111312  E=bg:#121F16  F=bg:#171818  G=bg:#201414  H=bg:#26302C
+0: A100
+1: B2 H16 D16 C16 D11 B39
+2: F100
+3: A100
+4: C100
+5: D100
+6: D100
+7: G100
+8: G100
+9: G100
+10: E100
+11: E100
+12: E100
+13: D100
+14: D100
+15: D100
+16: D100
+17: D100
+18: D100
+19: D100
+20: D100
+21: D100
+22: D100
+23: D100
+24: D100
+25: D100
+26: D100
+27: D100
+28: D100
+29: C100

@@ -1,0 +1,123 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  DEVELOPER  Refactor color tokens                                                  ~/projects/nuo
+
+  › roun                                                                                     14:52
+           Context Plan
+
+    Audi   Request
+           Instructions      680 tokens (0.3% of window)
+           Fixed prefix      680 tokens  3 blocks
+  › turn   Model window      200000 tokens                                                   14:52
+           Instruction ceiling  8000 tokens
+    Upda   Request total     not measured yet — send a message to measure this plan
+
+  + Edit   Sources  emission order
+  + Run      Frozen 680 tokens  2 active
+  + Run     ▸ agent.identity            identity            directive   412  ▊▊▊▊
+  + Sear      policy.precedence         precedence          directive   268  ▊▊
+             Workspace 1842 tokens  1 active
+  › turn      project.authority         project_authority   directive  1842  ▊▊▊▊▊▊▊▊▊▊      14:52
+              skill.catalog             skill_capability    reference       —
+  + Run            no skill catalog in this workspace
+  + Edit   Cacheable prefix
+           Drift  suffix moved  project.authority  vs previous request
+           Context epoch 3 — project context matches the frozen copy
+  ● runn                                                                                    errupt
+           ↑↓ select  Enter show body  Esc close
+
+styles (cells):
+     2  fg:#1F2023 bg:#9EA3AA bold
+     3  fg:#1F2023 bg:#AAA9A6
+    21  fg:#1F2023 bg:#AAA9A6 bold
+     4  fg:#1F2023 bg:#B2B1AE
+     4  fg:#1F2023 bg:#B2B1AE bold
+     4  fg:#202832 bg:#ACAFB0
+    18  fg:#27436D bg:#B2B1AE bold
+     9  fg:#284877 bg:#AAA9A6 bold
+    10  fg:#285B39 bg:#B8B8B5
+    76  fg:#2B2D30 bg:#FFFFFC
+    27  fg:#2B2D30 bg:#FFFFFC bold
+     5  fg:#2C2535 bg:#9EA3AA bold
+     1  fg:#2D2637 bg:#9EA3AA bold
+     5  fg:#345688 bg:#FFFFFC bold
+     1  fg:#372A46 bg:#9EA3AA bold
+    12  fg:#3764A5 bg:#FFFFFC
+   105  fg:#3764A5 bg:#FFFFFC bold
+     5  fg:#383A3C bg:#B1B0AE
+     6  fg:#383A3C bg:#B2B1AE
+    65  fg:#387E4F bg:#FFFFFC
+     1  fg:#433F4C bg:#9EA3AA bold
+     1  fg:#456D52 bg:#B8B8B5
+     1  fg:#47305D bg:#9EA3AA bold
+     5  fg:#4B4D4F bg:#FFFFFC bold
+     3  fg:#4C4F52 bg:#B1B0AE
+     2  fg:#4C4F52 bg:#B1B0AE bold
+    15  fg:#4C4F52 bg:#B2B1AE
+    12  fg:#4C4F52 bg:#B2B1AE bold
+    13  fg:#4C4F52 bg:#B6B5B3
+     2  fg:#4C4F52 bg:#B8B8B5
+    27  fg:#4E5154 bg:#FFFFFC
+     1  fg:#53356E bg:#9EA3AA bold
+     1  fg:#543570 bg:#9EA3AA bold
+     6  fg:#553672 bg:#B2B1AE bold
+     1  fg:#5E5D68 bg:#9EA3AA bold
+    11  fg:#5E6063 bg:#AAA9A6
+     6  fg:#5E6063 bg:#B2B1AE bold
+     1  fg:#688470 bg:#B8B8B5
+   248  fg:#6A6E72 bg:#FFFFFC
+     2  fg:#6C5581 bg:#B2B1AE
+     6  fg:#714C16 bg:#B2B1AE bold
+    10  fg:#714C16 bg:#B6B5B3 bold
+     1  fg:#797B84 bg:#9EA3AA bold
+     4  fg:#7F2D2A bg:#B1B0AE bold
+     6  fg:#7F2D2A bg:#B2B1AE bold
+     1  fg:#7F6036 bg:#B6B5B3 bold
+   245  fg:#838689 bg:#FFFFFC
+     1  fg:#8A9A8E bg:#B8B8B5
+     1  fg:#8F7A5B bg:#B6B5B3 bold
+     1  fg:#9499A1 bg:#9EA3AA bold
+     1  fg:#A09481 bg:#B6B5B3 bold
+     1  fg:#ACB0AB bg:#B8B8B5
+     1  fg:#B0ADA7 bg:#B6B5B3 bold
+    56  fg:reset bg:#AAA9A6
+    32  fg:reset bg:#ACAFB0
+    27  fg:reset bg:#B1B0AE
+   663  fg:reset bg:#B2B1AE
+  1201  fg:reset bg:#FFFFFC
+
+backgrounds:
+A=bg:#9EA3AA  B=bg:#AAA9A6  C=bg:#ACAFB0  D=bg:#B1B0AE  E=bg:#B2B1AE  F=bg:#B6B5B3  G=bg:#B8B8B5  H=bg:#FFFFFC
+0: D2 A16 F16 G16 F11 D39
+1: B100
+2: E100
+3: E8 H84 E8
+4: E8 H84 E8
+5: E2 C6 H84 C6 E2
+6: E2 C6 H84 C6 E2
+7: E2 C6 H84 C6 E2
+8: E8 H84 E8
+9: E8 H84 E8
+10: E8 H84 E8
+11: E8 H84 E8
+12: E8 H84 E8
+13: E8 H84 E8
+14: E8 H84 E8
+15: E8 H84 E8
+16: E8 H84 E8
+17: E8 H84 E8
+18: E8 H84 E8
+19: E8 H84 E8
+20: E8 H84 E8
+21: E8 H84 E8
+22: E8 H84 E8
+23: E8 H84 E8
+24: E8 H84 E8
+25: E8 H84 E8
+26: E8 H84 E8
+27: E100
+28: E100
+29: E100

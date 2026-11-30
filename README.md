@@ -85,8 +85,9 @@ cargo build --release -p nuo
 ## Documentation
 
 - **[Getting Started](docs/tutorials/getting-started.md)**: build the workspace and run your first agent turn.
-- **[How-To Guides](docs/how-to/index.md)**: connect a provider, manage threads, and inspect usage.
+- **[How-To Guides](docs/how-to/index.md)**: build and run the binary, connect a provider, manage threads, and inspect usage.
 - **[Architecture Overview](docs/explanation/architecture-overview.md)**: entity tiers, crate topology, and design rationale.
 - **[Reference](docs/reference/lifecycle-and-action-semantics.md)**: lifecycle and action semantics.
 - **[Terminal UI Reference](docs/reference/tui/index.md)**: viewport layout, visual language, modals, and input pipeline.
+- **[Local Development](docs/dev/local-dev.md)**: run from source, the debug sandbox, rebuild/reload, and the unit tier.
 - **[Subsystem Architecture](docs/dev/subsystems.md)**: workspace topology, crate boundaries, and architectural invariants.

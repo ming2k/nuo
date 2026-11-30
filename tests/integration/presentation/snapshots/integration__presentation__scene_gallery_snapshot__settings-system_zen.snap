@@ -1,0 +1,84 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  settings
+
+  Appearance               Config File       ~/.config/nuo/config.toml
+
+  Components               Credentials       ~/.config/nuo/credentials.toml
+
+  Web Search               Workspace         /data/projects/nuo
+
+  Web Reader               TUI Engine        In-House Grid-Diff Engine (ADR-0038)
+
+  System & Info            Version           0.0.108
+
+styles (cells):
+     1  fg:#171819 bg:#0E0F0F
+     1  fg:#1E1D18 bg:#111312 bold
+     1  fg:#2C3832 bg:#26302C bold
+     1  fg:#323537 bg:#0E0F0F
+     1  fg:#3F5043 bg:#26302C bold
+     1  fg:#453D2A bg:#111312 bold
+     1  fg:#4D5154 bg:#0E0F0F
+     1  fg:#526855 bg:#26302C bold
+     1  fg:#658066 bg:#26302C bold
+     1  fg:#686D72 bg:#0E0F0F
+     1  fg:#6D5C3C bg:#111312 bold
+    10  fg:#759475 bg:#26302C bold
+    93  fg:#777D75 bg:#090A0A
+     2  fg:#777D75 bg:#090A0A bold
+    42  fg:#777D75 bg:#0E0F0F
+    13  fg:#777D75 bg:#111312
+     5  fg:#7F858B bg:#0E0F0F
+     1  fg:#80868D bg:#0E0F0F
+     1  fg:#868C9E bg:#0E0F0F
+     8  fg:#8EA191 bg:#171818 bold
+     1  fg:#9196B9 bg:#0E0F0F
+     1  fg:#947B4E bg:#111312 bold
+     1  fg:#989ECD bg:#0E0F0F
+     1  fg:#999ECF bg:#0E0F0F
+     5  fg:#9EA69B bg:#090A0A
+    10  fg:#B5955D bg:#111312 bold
+     4  fg:#BE6F68 bg:#090A0A bold
+     2  fg:#BEC2B5 bg:#26302C bold
+   116  fg:#D5D5CD bg:#090A0A bold
+    13  fg:#D5D5CD bg:#0E0F0F bold
+  2005  fg:reset bg:#090A0A
+   563  fg:reset bg:#0E0F0F
+    92  fg:reset bg:#171818
+
+backgrounds:
+A=bg:#090A0A  B=bg:#0E0F0F  C=bg:#111312  D=bg:#171818  E=bg:#26302C
+0: A2 B16 C16 E16 C11 A39
+1: D100
+2: B22 A78
+3: B22 A78
+4: B22 A78
+5: B22 A78
+6: B22 A78
+7: B22 A78
+8: B22 A78
+9: B22 A78
+10: B22 A78
+11: B22 A78
+12: B22 A78
+13: B22 A78
+14: B22 A78
+15: B22 A78
+16: B22 A78
+17: B22 A78
+18: B22 A78
+19: B22 A78
+20: B22 A78
+21: B22 A78
+22: B22 A78
+23: B22 A78
+24: B22 A78
+25: B22 A78
+26: B22 A78
+27: B22 A78
+28: B22 A78
+29: B22 A78

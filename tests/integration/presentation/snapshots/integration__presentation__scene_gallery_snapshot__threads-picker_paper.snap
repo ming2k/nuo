@@ -1,0 +1,79 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+
+
+
+
+            Threads
+
+            Palette-native in-flight colors [⠼ RUNNING] [▼ ⑂ 1] [current]            now
+            └─ ⑂ Nord elevated contrast check [⠼ RUNNING]                            now
+            Schema migration 0009                                                    now
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+            ↑↓ navigate  Enter open  Tab expand  Esc close  N new  I info  D delete
+
+styles (cells):
+    21  fg:#2B2D30 bg:#FFFFFC
+     5  fg:#345688 bg:#FFFFFC bold
+    18  fg:#3764A5 bg:#3764A5
+     7  fg:#3764A5 bg:#FFFFFC bold
+    10  fg:#4B4D4F bg:#FFFFFC bold
+    55  fg:#4E5154 bg:#FFFFFC
+    34  fg:#6A6E72 bg:#FFFFFC
+    12  fg:#764B9E bg:#3764A5 bold
+    12  fg:#764B9E bg:#FFFFFC bold
+     5  fg:#838689 bg:#FFFFFC
+     1  fg:#8C6022 bg:#FFFFFC bold
+    34  fg:White bg:#3764A5
+    12  fg:reset bg:#3764A5
+  1114  fg:reset bg:#F7F6F2
+  1660  fg:reset bg:#FFFFFC
+
+backgrounds:
+A=bg:#3764A5  B=bg:#F7F6F2  C=bg:#FFFFFC
+0: B100
+1: B100
+2: B100
+3: B9 C82 B9
+4: B9 C82 B9
+5: B9 C82 B9
+6: B9 C3 A76 C3 B9
+7: B9 C82 B9
+8: B9 C82 B9
+9: B9 C82 B9
+10: B9 C82 B9
+11: B9 C82 B9
+12: B9 C82 B9
+13: B9 C82 B9
+14: B9 C82 B9
+15: B9 C82 B9
+16: B9 C82 B9
+17: B9 C82 B9
+18: B9 C82 B9
+19: B9 C82 B9
+20: B9 C82 B9
+21: B9 C82 B9
+22: B9 C82 B9
+23: B9 C82 B9
+24: B9 C82 B9
+25: B9 C82 B9
+26: B100
+27: B100
+28: B100
+29: B100
