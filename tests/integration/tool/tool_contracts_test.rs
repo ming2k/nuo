@@ -67,14 +67,20 @@ impl Tool for EchoArgs {
 async fn raw_arguments_are_prepared_before_the_tool_runs() {
     let tool = EchoArgs;
     let output = tool
+        .execute_json(&ToolContext::default(), r#"{"text":"hi","count":"2"}"#)
+        .await
+        .expect("numeric string coercion must succeed");
+    assert_eq!(output.to_text(), "hi x2");
+    assert!(matches!(output, ToolOutput::Structured { .. }));
+
+    let unknown = tool
         .execute_json(
             &ToolContext::default(),
             r#"{"text":"hi","count":"2","extra":true}"#,
         )
         .await
-        .expect("coercion and closed-object pruning must succeed");
-    assert_eq!(output.to_text(), "hi x2");
-    assert!(matches!(output, ToolOutput::Structured { .. }));
+        .expect_err("unknown fields must be rejected under additionalProperties: false");
+    assert!(unknown.to_string().contains("extra"), "{unknown}");
 }
 
 #[tokio::test]

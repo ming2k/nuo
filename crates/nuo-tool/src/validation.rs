@@ -35,6 +35,14 @@ const MAX_NODES: usize = 10_000;
 const MAX_ISSUES: usize = 5;
 /// Maximum bytes of received arguments echoed back in an error.
 const MAX_ECHO_BYTES: usize = 1024;
+/// Maximum bytes of a single string field before field-level truncation kicks in
+/// when the whole echo exceeds [`MAX_ECHO_BYTES`]. Keeping individual long
+/// strings bounded ensures later object keys (such as a misspelled parameter
+/// name after a large `old_string`) remain visible in `Received:`.
+const MAX_ECHO_STRING_BYTES: usize = 160;
+/// Maximum number of allowed property names appended to an
+/// `additionalProperties` validation hint.
+const MAX_ALLOWED_HINTS: usize = 20;
 
 /// The result of preparing one tool call.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,7 +157,7 @@ impl CompiledSchema {
             .validator
             .iter_errors(value)
             .take(MAX_ISSUES)
-            .map(|error| format_issue(&error))
+            .map(|error| format_issue(&self.schema, &error))
             .collect();
         if errors.is_empty() {
             return Ok(());
@@ -192,7 +200,7 @@ pub fn validate_tool_output(schema: &Value, value: &Value) -> Result<(), String>
         })
 }
 
-fn format_issue(error: &jsonschema::ValidationError<'_>) -> String {
+fn format_issue(root_schema: &Value, error: &jsonschema::ValidationError<'_>) -> String {
     let path = error.instance_path().to_string();
     let location = if path.is_empty() {
         "/".to_string()
@@ -200,6 +208,13 @@ fn format_issue(error: &jsonschema::ValidationError<'_>) -> String {
         path
     };
     let mut detail = error.to_string();
+    if matches!(
+        error.kind(),
+        jsonschema::error::ValidationErrorKind::AdditionalProperties { .. }
+    ) && let Some(allowed) = allowed_properties_hint(root_schema, error.schema_path())
+    {
+        detail.push_str(&allowed);
+    }
     if detail.len() > 300 {
         let mut end = 300;
         while !detail.is_char_boundary(end) {
@@ -211,8 +226,36 @@ fn format_issue(error: &jsonschema::ValidationError<'_>) -> String {
     format!("at `{location}`: {detail}")
 }
 
+/// Resolve the parent object schema referenced by an `additionalProperties`
+/// error's schema path and format its declared property names as a compact hint.
+fn allowed_properties_hint(
+    root_schema: &Value,
+    schema_path: &jsonschema::paths::Location,
+) -> Option<String> {
+    let pointer = schema_path.as_str();
+    let parent_pointer = pointer.strip_suffix("/additionalProperties")?;
+    let parent_schema = if parent_pointer.is_empty() {
+        root_schema
+    } else {
+        root_schema.pointer(parent_pointer)?
+    };
+    let parent_schema = effective_schema(root_schema, parent_schema, 0);
+    let props = parent_schema.get("properties")?.as_object()?;
+    if props.is_empty() || props.len() > MAX_ALLOWED_HINTS {
+        return None;
+    }
+    let names: Vec<&str> = props.keys().map(String::as_str).collect();
+    Some(format!(" (allowed: {})", names.join(", ")))
+}
+
 fn compact_json(value: &Value) -> String {
-    let mut text = serde_json::to_string(value).unwrap_or_else(|_| "<unserializable>".to_string());
+    let text = serde_json::to_string(value).unwrap_or_else(|_| "<unserializable>".to_string());
+    if text.len() <= MAX_ECHO_BYTES {
+        return text;
+    }
+    let summarized = truncate_long_strings(value, 0);
+    let mut text =
+        serde_json::to_string(&summarized).unwrap_or_else(|_| "<unserializable>".to_string());
     if text.len() > MAX_ECHO_BYTES {
         let mut end = MAX_ECHO_BYTES;
         while !text.is_char_boundary(end) {
@@ -222,6 +265,37 @@ fn compact_json(value: &Value) -> String {
         text.push_str("… (truncated)");
     }
     text
+}
+
+fn truncate_long_strings(value: &Value, depth: usize) -> Value {
+    if depth > MAX_DEPTH {
+        return value.clone();
+    }
+    match value {
+        Value::String(text) if text.len() > MAX_ECHO_STRING_BYTES => {
+            let mut end = MAX_ECHO_STRING_BYTES;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            Value::String(format!(
+                "{}… (truncated, {} bytes)",
+                &text[..end],
+                text.len()
+            ))
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), truncate_long_strings(v, depth + 1)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| truncate_long_strings(item, depth + 1))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
 }
 
 fn schema_expects_object(schema: &Value) -> bool {
@@ -278,12 +352,34 @@ fn primary_type(schema: &Value) -> Option<&str> {
     }
 }
 
-fn allows_null(schema: &Value) -> bool {
-    match schema.get("type") {
-        Some(Value::String(kind)) => kind == "null",
-        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "null"),
-        _ => false,
+fn allows_null(root: &Value, schema: &Value, depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
     }
+    let schema = effective_schema(root, schema, depth);
+    match schema.get("type") {
+        Some(Value::String(kind)) if kind == "null" => return true,
+        Some(Value::Array(kinds)) if kinds.iter().any(|kind| kind == "null") => return true,
+        _ => {}
+    }
+    if matches!(schema.get("const"), Some(Value::Null)) {
+        return true;
+    }
+    if let Some(variants) = schema.get("enum").and_then(Value::as_array)
+        && variants.iter().any(Value::is_null)
+    {
+        return true;
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(branches) = schema.get(keyword).and_then(Value::as_array)
+            && branches
+                .iter()
+                .any(|branch| allows_null(root, branch, depth + 1))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -392,11 +488,6 @@ fn coerce_object(
         .map(|items| items.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
 
-    // Optional `null` placeholders are providers' way of saying "unset".
-    if !required.is_empty() || schema.get("properties").is_some() {
-        object.retain(|key, item| !(item.is_null() && !required.contains(&key.as_str())));
-    }
-
     let properties = schema.get("properties").and_then(Value::as_object);
     if let Some(properties) = properties {
         for (key, property_schema) in properties {
@@ -405,13 +496,15 @@ fn coerce_object(
                 continue;
             };
             if item.is_null() {
-                if required.contains(&key.as_str()) && !allows_null(property_schema) {
-                    continue; // let the validator produce the precise error
+                if required.contains(&key.as_str()) {
+                    continue; // let the validator produce the precise error (or accept if nullable)
                 }
-                if !required.contains(&key.as_str()) {
+                // Optional `null` placeholders are providers' way of saying "unset".
+                if !allows_null(root, property_schema, depth + 1) {
                     object.remove(key);
-                    continue;
+                    repairs.push(format!("{property_path}: removed optional null"));
                 }
+                continue;
             }
             coerce(
                 root,
@@ -425,40 +518,29 @@ fn coerce_object(
         }
     }
 
-    match schema.get("additionalProperties") {
-        Some(Value::Bool(false)) => {
-            let known: Vec<String> = properties
-                .map(|properties| properties.keys().cloned().collect())
-                .unwrap_or_default();
-            let before = object.len();
-            object.retain(|key, _| known.iter().any(|known| known == key));
-            if object.len() != before {
-                repairs.push(format!(
-                    "{path}: removed {} unknown field(s)",
-                    before - object.len()
-                ));
+    // Never strip unknown keys when `additionalProperties` is `false`: doing so
+    // silently drops misspelled optional flags and erases wrong parameter names
+    // (e.g. `new_str` instead of `new_string`) from the validation error and
+    // `Received:` echo. Leave them intact so `self.validate` rejects them with
+    // an actionable error.
+    if let Some(additional @ Value::Object(_)) = schema.get("additionalProperties") {
+        let known: Vec<String> = properties
+            .map(|properties| properties.keys().cloned().collect())
+            .unwrap_or_default();
+        for (key, item) in object.iter_mut() {
+            if known.iter().any(|known| known == key) {
+                continue;
             }
+            coerce(
+                root,
+                additional,
+                item,
+                &format!("{path}/{key}"),
+                depth + 1,
+                nodes,
+                repairs,
+            )?;
         }
-        Some(additional @ Value::Object(_)) => {
-            let known: Vec<String> = properties
-                .map(|properties| properties.keys().cloned().collect())
-                .unwrap_or_default();
-            for (key, item) in object.iter_mut() {
-                if known.iter().any(|known| known == key) {
-                    continue;
-                }
-                coerce(
-                    root,
-                    additional,
-                    item,
-                    &format!("{path}/{key}"),
-                    depth + 1,
-                    nodes,
-                    repairs,
-                )?;
-            }
-        }
-        _ => {}
     }
     Ok(())
 }
@@ -623,14 +705,31 @@ mod tests {
     }
 
     #[test]
-    fn optional_null_is_removed_but_required_null_is_not() {
+    fn optional_null_is_removed_but_required_and_nullable_null_are_preserved() {
         let schema = json!({
             "type": "object",
             "required": ["path"],
-            "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}
+            "properties": {
+                "path": {"type": "string"},
+                "limit": {"type": "integer"},
+                "tag": {"type": ["string", "null"]},
+                "note": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "ref_nullable": {"$ref": "#/$defs/nullable_str"}
+            },
+            "$defs": {
+                "nullable_str": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            }
         });
-        let prepared = prepare(schema, r#"{"path":"a.rs","limit":null}"#).unwrap();
+        let prepared = prepare(
+            schema,
+            r#"{"path":"a.rs","limit":null,"tag":null,"note":null,"ref_nullable":null}"#,
+        )
+        .unwrap();
         assert!(prepared.value.get("limit").is_none());
+        assert_eq!(prepared.repairs.len(), 1);
+        assert_eq!(prepared.value.get("tag"), Some(&Value::Null));
+        assert_eq!(prepared.value.get("note"), Some(&Value::Null));
+        assert_eq!(prepared.value.get("ref_nullable"), Some(&Value::Null));
         assert!(prepare(
             json!({"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}}),
             r#"{"path":null}"#
@@ -639,14 +738,78 @@ mod tests {
     }
 
     #[test]
-    fn additional_properties_false_drops_unknown_keys() {
+    fn additional_properties_false_rejects_unknown_keys_and_echoes_them() {
         let schema = json!({
             "type": "object",
             "properties": {"path": {"type": "string"}},
             "additionalProperties": false
         });
-        let prepared = prepare(schema, r#"{"path":"a","extra":1}"#).unwrap();
-        assert_eq!(prepared.value, json!({"path":"a"}));
+        let error = prepare(schema, r#"{"path":"a","extra":1}"#).unwrap_err();
+        assert!(error.contains("extra"), "{error}");
+        assert!(error.contains("(allowed: path)"), "{error}");
+        assert!(error.contains(r#""extra":1"#), "{error}");
+    }
+
+    #[test]
+    fn wrong_required_field_name_preserves_received_key_and_reports_both() {
+        let schema = json!({
+            "type": "object",
+            "required": ["path", "old_string", "new_string"],
+            "properties": {
+                "path": {"type": "string"},
+                "old_string": {"type": "string"},
+                "new_string": {"type": "string"}
+            },
+            "additionalProperties": false
+        });
+        let error = prepare(
+            schema,
+            r#"{"path":"a.rs","old_string":"old","new_str":"new"}"#,
+        )
+        .unwrap_err();
+        assert!(error.contains("new_string"), "{error}");
+        assert!(error.contains("new_str"), "{error}");
+        assert!(error.contains("(allowed: "), "{error}");
+        assert!(error.contains(r#""new_str":"new""#), "{error}");
+    }
+
+    #[test]
+    fn long_field_does_not_crowd_out_later_keys_in_received_echo() {
+        let schema = json!({
+            "type": "object",
+            "required": ["path", "old_string", "new_string"],
+            "properties": {
+                "path": {"type": "string"},
+                "old_string": {"type": "string"},
+                "new_string": {"type": "string"}
+            },
+            "additionalProperties": false
+        });
+        let raw = json!({
+            "path": "apps/api/src/storage/variant.rs",
+            "old_string": "x".repeat(2048),
+            "replacement": "new body"
+        })
+        .to_string();
+        let error = prepare(schema, &raw).unwrap_err();
+        assert!(error.contains("replacement"), "{error}");
+        assert!(error.contains(r#""replacement":"new body""#), "{error}");
+        assert!(
+            error.contains(r#""path":"apps/api/src/storage/variant.rs""#),
+            "{error}"
+        );
+        assert!(error.contains("truncated, 2048 bytes"), "{error}");
+    }
+
+    #[test]
+    fn unknown_null_key_is_rejected_under_closed_schema() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "additionalProperties": false
+        });
+        let error = prepare(schema, r#"{"path":"a","typo":null}"#).unwrap_err();
+        assert!(error.contains("typo"), "{error}");
     }
 
     #[test]

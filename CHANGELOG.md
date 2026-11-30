@@ -162,6 +162,26 @@ the project adheres to the federated SemVer model described in
   `dropping_an_unsettled_park_withdraws_the_request` /
   `dropping_a_settled_park_changes_nothing` pair for the ownership rule.
 
+- **A closed tool schema rejected a good call by rewriting its arguments
+  first.** Two defects in argument preparation, both of which destroyed the
+  information the model needed to correct itself:
+  - `additionalProperties: false` no longer prunes unknown keys. Pruning dropped
+    a misspelled optional flag silently and erased the wrong name (`new_str`
+    instead of `new_string`) from both the validation error and the `Received:`
+    echo, so a call ran without the argument the model believed it had passed.
+    Unknown keys are left intact and rejected with an actionable error, and the
+    message names up to `MAX_ALLOWED_HINTS` accepted properties.
+  - A `null` survives preparation whenever the schema admits it — a `type` array
+    containing `"null"`, `const: null`, an `enum` with a null variant, an
+    `anyOf`/`oneOf` branch, or a referenced definition reached through `$ref`
+    (`allows_null` now resolves references and is depth-bounded). Only an
+    optional property whose schema cannot accept `null` is dropped as an omitted
+    argument; a *required* nullable field no longer loses its value. A wrong
+    required-field name reports both the received key and the expected one, and
+    a single string in the echo is truncated to `MAX_ECHO_STRING_BYTES` so a
+    long `old_string` cannot crowd the later keys (the misspelled parameter
+    that matters) out of `Received:`.
+
 - **`COMMON_LADDER` / `COMMON` were two byte-identical "single sources of truth"
   ([ADR-0279](docs/adr/0279-reasoning-depth-default-is-a-framework-rule-not-a-baseline-literal.md)).**
   `nuo_protocol::effort::COMMON_LADDER` and
