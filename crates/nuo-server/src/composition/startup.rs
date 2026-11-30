@@ -262,14 +262,6 @@ define_builtin_commands! {
         effect: { bare: Mutation, verb: Mutation },
         category: Tools,
     },
-    Mcp = "/mcp" : {
-        summary: "Manage MCP servers (status, reconnect)",
-        usage: ["/mcp"],
-        examples: [("/mcp", "Inspect and manage MCP servers")],
-        intent_keywords: ["mcp", "server", "protocol", "context", "reconnect", "mcp-server"],
-        effect: { bare: Mutation, verb: Mutation },
-        category: Tools,
-    },
     Compact = "/compact" : {
         summary: "Compact older rounds into durable context memory",
         usage: ["/compact"],
@@ -456,26 +448,6 @@ define_builtin_commands! {
             ("logs", "Show recent stdout/stderr output of a background job", Reading),
         ],
     },
-    Skills = "/skills" : {
-        summary: "Browse available skills and view trust status",
-        usage: ["/skills", "/skills list", "/skills status"],
-        examples: [("/skills", "List available skills"), ("/skills status", "Show skills health and trust state")],
-        intent_keywords: ["skills", "skill", "capabilities", "extensions"],
-        effect: { bare: Reading, verb: Reading },
-        category: Tools,
-        subcommands: [
-            ("list", "List discovered project and user skills", Reading),
-            ("status", "Show skills health and trust state", Reading),
-        ],
-    },
-    Init = "/init" : {
-        summary: "Scaffold a project-local .nuo/ config tree",
-        usage: ["/init [path]"],
-        examples: [("/init", "Initialize .nuo in current directory")],
-        intent_keywords: ["init", "scaffold", "bootstrap", "create-config"],
-        effect: { bare: Mutation, verb: Mutation },
-        category: Project,
-    },
     Trust = "/trust" : {
         summary: "Trust, refuse, or inspect project-authored asset domains",
         usage: ["/trust", "/trust [all|instructions|ex-workspace|mcp|skills|hooks|status|revoke|deny]"],
@@ -535,10 +507,10 @@ define_builtin_commands! {
 impl BuiltinCmd {
     /// Backward-compatible aliases for renamed commands. Unlike the legacy
     /// behaviour, aliases are **first-class completion candidates** (see
-    /// `CommandAlias` in `nuo-protocol`): typing `/set` offers a `setup`
-    /// row that stays `/setup` when selected — the alias is only resolved to
-    /// its target at dispatch time. They remain absent from
-    /// [`BuiltinCmd::ALL`] so `/help` keeps listing canonical names only.
+    /// `CommandAlias` in `nuo-protocol`): typing `/yolo` offers an
+    /// `auto-approve` row that commits `/auto-approve` — the alias is only
+    /// resolved to its target at dispatch time. They remain absent from
+    /// [`BuiltinCmd::ALL`], which lists canonical names only.
     fn from_alias(input: &str) -> Option<Self> {
         match input {
             // `/unattended`, `/auto`, `/delegate`, `/autopilot`, `/yolo` are aliases for `/auto-approve`.
@@ -547,12 +519,6 @@ impl BuiltinCmd {
             }
             // `/unconfine`, `/unconfined`, `/jail`, `/escape` are aliases for `/confinement`.
             "/unconfine" | "/unconfined" | "/jail" | "/escape" => Some(BuiltinCmd::Confinement),
-            // `/setup` was documented and completed for as long as the TUI kept
-            // its own catalog copy, but never resolved here — so it completed,
-            // then dead-ended. The catalog has one owner now, and this is the
-            // owner that decides admission, so the alias is declared where it
-            // takes effect.
-            "/setup" => Some(BuiltinCmd::Init),
             _ => None,
         }
     }
@@ -765,7 +731,6 @@ pub fn command_catalog(custom: &[(String, String)]) -> nuo_tool::CommandCatalog 
             ("/unconfined", "/confinement"),
             ("/jail", "/confinement"),
             ("/escape", "/confinement"),
-            ("/setup", "/init"),
         ]
         .into_iter()
         .map(|(name, target)| nuo_tool::CommandAlias {

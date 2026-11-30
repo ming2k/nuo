@@ -223,9 +223,14 @@ fn command_effects_are_declared_not_inferred() {
     );
     let verbs_with_effects =
         startup.matches(", Mutation),").count() + startup.matches(", Reading),").count();
-    assert!(
-        verbs_with_effects >= 21,
-        "every declared verb must carry its own effect (found {verbs_with_effects})"
+    let declared_verbs: usize = nuo_server::composition::startup::BuiltinCmd::SPECS
+        .iter()
+        .map(|spec| spec.subcommands.len())
+        .sum();
+    assert_eq!(
+        verbs_with_effects, declared_verbs,
+        "every declared verb must carry its own effect (source: {verbs_with_effects}, \
+         declared: {declared_verbs})"
     );
 
     // The resolver is one function over the vocabulary, not a per-command match.

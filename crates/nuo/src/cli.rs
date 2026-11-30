@@ -3,6 +3,8 @@
 //! - **Pure resource-verb topology**: Server operations are unified under
 //!   `nuo server <start|stop|reload|restart|status|token>`. Threads are
 //!   managed under `nuo thread <ls|rm>`. Configurations under `nuo config`.
+//!   Workspace scaffolding is `nuo init [dir]` — a file-creating operation
+//!   belongs to the CLI, not to a conversation (ADR-0289).
 //! - **Zero scene leakage**: Internal TUI scenes (`dashboard`, `settings`,
 //!   `attach`) belong strictly inside the interactive experience, never exposed
 //!   as redundant top-level CLI commands.
@@ -35,6 +37,12 @@ pub enum Mode {
     Server(ServerAction),
     /// `nuo update …` — the self-updating client (ADR-0284).
     Update(UpdateAction),
+    /// `nuo init [dir]` — scaffold the project-local `.nuo/` tree.
+    ///
+    /// A workspace mutation, so it lives here rather than in the composer's slash
+    /// vocabulary: the composer serves the thread, its session and its project's runtime
+    /// posture, and creating on-disk config is none of those (ADR-0289).
+    Init { dir: Option<String> },
     /// `nuo completions <shell>`.
     Completions(Shell),
     /// `--version` / `-V`.
@@ -322,6 +330,11 @@ const COMMANDS: &[Spec] = &[
         name: "update",
         names: &["update", "upgrade"],
         about: "check for and install a newer nuo release (--check to probe only)",
+    },
+    Spec {
+        name: "init",
+        names: &["init"],
+        about: "scaffold the project-local .nuo/ tree (skills, instructions)",
     },
     Spec {
         name: "completions",
@@ -885,6 +898,13 @@ pub fn parse(args: &[String]) -> Result<CliArgs, String> {
                 Mode::Update(UpdateAction::Install { version })
             }
         }
+        "init" => match extra.as_slice() {
+            [] => Mode::Init { dir: None },
+            [dir] => Mode::Init {
+                dir: Some(dir.clone()),
+            },
+            [bad, ..] => return unexpected(bad),
+        },
         "completions" => match extra.as_slice() {
             [shell] => match Shell::from_name(shell) {
                 Some(shell) => Mode::Completions(shell),
@@ -1257,6 +1277,19 @@ mod surface_tests {
     #[test]
     fn bare_invocation_starts_interactive_tui() {
         assert!(matches!(parse(&[]).unwrap().mode, Mode::Interactive(_)));
+    }
+
+    /// ADR-0289: scaffolding `.nuo/` is a CLI verb, not a composer spelling.
+    #[test]
+    fn init_verb_takes_an_optional_directory() {
+        assert_eq!(parse(&["init"]).unwrap().mode, Mode::Init { dir: None });
+        assert_eq!(
+            parse(&["init", "/tmp/project"]).unwrap().mode,
+            Mode::Init {
+                dir: Some("/tmp/project".to_string())
+            }
+        );
+        assert!(parse(&["init", "a", "b"]).is_err());
     }
 
     #[test]

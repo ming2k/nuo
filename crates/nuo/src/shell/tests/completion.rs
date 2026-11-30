@@ -1767,6 +1767,9 @@ fn client_chrome_spellings_are_neither_completed_nor_routed() {
         "/usage",
         "/quotas",
         "/connections",
+        "/skills",
+        "/mcp",
+        "/init",
     ] {
         app.composer.input = retired.to_string();
         app.composer.cursor_position = app.composer.input.len();
@@ -1795,7 +1798,6 @@ fn advertised_aliases_complete_and_commit_their_canonical_target() {
         ("/unat", "/unattended", "/auto-approve"),
         ("/aut", "/auto", "/auto-approve"),
         ("/jai", "/jail", "/confinement"),
-        ("/set", "/setup", "/init"),
     ] {
         app.composer.input = typed.to_string();
         app.composer.cursor_position = app.composer.input.len();

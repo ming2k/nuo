@@ -18,7 +18,6 @@ fn documented_aliases_all_resolve() {
         ("/unconfined", "/confinement"),
         ("/jail", "/confinement"),
         ("/escape", "/confinement"),
-        ("/setup", "/init"),
     ] {
         let resolved = BuiltinCmd::from_slash(alias)
             .unwrap_or_else(|| panic!("documented alias {alias} is not admitted"));

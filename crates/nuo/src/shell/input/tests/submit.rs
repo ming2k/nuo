@@ -74,8 +74,6 @@ fn enter_with_slash_command_dispatches_recognized_commands() {
         ("/models", InputAction::OpenModels),
         ("/permissions", InputAction::OpenPermissions),
         ("/tools", InputAction::OpenTools),
-        ("/mcp", InputAction::OpenMcp),
-        ("/skills", InputAction::OpenSkills),
         ("/stats", InputAction::OpenThreadStats),
         ("/trace", InputAction::OpenSessionTrace),
         ("/context", InputAction::OpenContextPlan),

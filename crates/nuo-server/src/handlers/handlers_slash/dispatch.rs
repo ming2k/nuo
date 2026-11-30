@@ -75,12 +75,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             // as a SlashCommand by a client that can host it.
             surface(env, name, args, "Tool management is a client surface — open it in the app that owns the modal (the TUI: `/tools`).").await
         }
-        Some(BuiltinCmd::Mcp) => {
-            // `/mcp` opens the MCP manager modal locally (intercepted as
-            // `InputAction::OpenMcp`); its pane reads the live session-context
-            // snapshot the harness keeps current via the shared `McpRuntime`.
-            surface(env, name, args, "MCP management is a client surface — open it in the app that owns the modal (the TUI: `/mcp`).").await
-        }
         Some(BuiltinCmd::Permissions) => {
             commands::permissions(env, name, args, &parts).await;
             Routed::Handler
@@ -145,16 +139,8 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             commands::jobs(env, name, args, &parts).await;
             Routed::Handler
         }
-        Some(BuiltinCmd::Init) => {
-            commands::init(env, name, args, &parts).await;
-            Routed::Handler
-        }
         Some(BuiltinCmd::Trust) | Some(BuiltinCmd::Untrust) => {
             commands::trust(env, name, args, &parts).await;
-            Routed::Handler
-        }
-        Some(BuiltinCmd::Skills) => {
-            commands::skills(env, name, args, &parts).await;
             Routed::Handler
         }
         Some(BuiltinCmd::Export) => {

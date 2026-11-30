@@ -20,7 +20,7 @@ pub(crate) use automation::apply_auto_approve;
 pub(crate) use automation::{auto_approve, confinement, jobs};
 pub(crate) use misc::{context, language, stats, trace, user_command};
 pub(crate) use provider::{compact, retry};
-pub(crate) use security::{permissions, skills};
+pub(crate) use security::permissions;
 pub(crate) use thread::{fork, role, search, threads, tree};
 
 /// The `/threads <id>` matcher, re-exported for its own unit test: the ambiguity rule is the
@@ -28,4 +28,4 @@ pub(crate) use thread::{fork, role, search, threads, tree};
 /// materialises the thread index a `build_sessions_overview` call reads.
 #[cfg(test)]
 pub(crate) use thread::resolve_target_from_ids;
-pub(crate) use workspace::{diff, export, init, trust, undo};
+pub(crate) use workspace::{diff, export, trust, undo};

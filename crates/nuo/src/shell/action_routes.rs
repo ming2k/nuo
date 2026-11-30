@@ -181,12 +181,6 @@ fn to_trace(_text: String) -> InputAction {
 fn to_context_plan(_text: String) -> InputAction {
     InputAction::OpenContextPlan
 }
-fn to_mcp(_text: String) -> InputAction {
-    InputAction::OpenMcp
-}
-fn to_skills(_text: String) -> InputAction {
-    InputAction::OpenSkills
-}
 
 /// A row the client owns because it is workspace navigation or a client surface, not a thread
 /// action.
@@ -269,16 +263,6 @@ pub static ROUTES: &[Route] = &[
         to_trace,
         "a reading projected into a client overlay",
     ),
-    client(
-        &["/mcp"],
-        to_mcp,
-        "the server owns the registry, the client owns the surface",
-    ),
-    client(
-        &["/skills"],
-        to_skills,
-        "the server owns the catalog, the client owns the surface",
-    ),
     // ── A reading whose argument changes the question ─────────────────────────────
     Route {
         spellings: &["/context"],
@@ -356,6 +340,23 @@ pub static ROUTES: &[Route] = &[
         &["/connections"],
         "provider credentials are host-wide, not this thread's: open Connections from \
          Ctrl-Shift-p (or the model picker's add-connection row)",
+    ),
+    // ── Project plumbing: a browser with a palette twin, and a CLI verb ───────────
+    //
+    // ADR-0289: the ladder's top rung is the *session*. `/skills` and `/mcp` are
+    // browsers whose palette rows open the same dialogs, and `/init` writes files — which is
+    // what `nuo init` is for, not a sentence about a thread.
+    retired(
+        &["/skills"],
+        "the skill catalog and its trust state are a palette surface: Ctrl-Shift-p -> Skills",
+    ),
+    retired(
+        &["/mcp"],
+        "MCP servers are a palette surface: Ctrl-Shift-p -> MCP",
+    ),
+    retired(
+        &["/init", "/setup"],
+        "scaffolding .nuo/ writes files, so it is a shell verb: run `nuo init [dir]`",
     ),
     retired(
         &["/clear", "/reset"],

@@ -1221,8 +1221,6 @@ fn text_modal_commands_resolve_and_consume_composer() {
         ("/models", InputAction::OpenModels),
         ("/permissions", InputAction::OpenPermissions),
         ("/tools", InputAction::OpenTools),
-        ("/mcp", InputAction::OpenMcp),
-        ("/skills", InputAction::OpenSkills),
         ("/stats", InputAction::OpenThreadStats),
         ("/trace", InputAction::OpenSessionTrace),
         ("/context", InputAction::OpenContextPlan),

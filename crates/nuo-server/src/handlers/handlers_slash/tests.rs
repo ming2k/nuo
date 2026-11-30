@@ -770,7 +770,6 @@ mod command_effect_tests {
             "/stats",
             "/trace",
             "/jobs",
-            "/skills",
             "/export",
         ] {
             assert_eq!(
@@ -846,8 +845,6 @@ mod command_effect_tests {
             ("jobs", "logs job_1"),
             ("diff", ""),
             ("search", "parser bug"),
-            ("skills", "list"),
-            ("skills", "status"),
             ("trust", "status"),
             ("permissions", ""),
             ("role", ""),

@@ -3,7 +3,6 @@
 use super::super::record::{record_command, record_error};
 use super::super::security_ops::{TrustRoute, reload_trusted_assets, trust_route};
 use crate::handlers::handlers_slash::SlashEnv;
-use crate::product::project::init_nuo_config;
 use crate::runtime::thread_driver::send_harness_state_for_session;
 use nuo_protocol::{AgentResponse, CommandResult, LoopStatus, TrustDomain};
 
@@ -241,49 +240,6 @@ fn display_path(path: Option<&str>, workspace_root: Option<&std::path::Path>) ->
         return relative.to_string_lossy().into_owned();
     }
     path.to_string()
-}
-
-pub(crate) async fn init(env: SlashEnv<'_>, name: &str, args: &str, parts: &[&str]) {
-    let SlashEnv {
-        resp_tx, session, ..
-    } = env;
-    let target = parts.get(1).copied().unwrap_or(".");
-    match init_nuo_config(std::path::Path::new(target)) {
-        Ok(created) if created.is_empty() => {
-            record_command(
-                session,
-                resp_tx,
-                name,
-                args,
-                CommandResult::Text(format!(
-                    "nuo is already configured in '{}'. Nothing to do.",
-                    target
-                )),
-            )
-            .await;
-        }
-        Ok(created) => {
-            record_command(
-                session,
-                resp_tx,
-                name,
-                args,
-                CommandResult::Text(format!(
-                    "Initialized nuo configuration in '{}'.\nCreated:\n{}",
-                    target,
-                    created
-                        .iter()
-                        .map(|path| format!("- {}", path))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                )),
-            )
-            .await;
-        }
-        Err(error) => {
-            record_error(session, resp_tx, name, args, error).await;
-        }
-    }
 }
 
 pub(crate) async fn trust(env: SlashEnv<'_>, name: &str, args: &str, parts: &[&str]) {

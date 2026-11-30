@@ -25,7 +25,6 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | :--- | :--- | :--- |
 | `/models` | Switch the active model (context preserved) | act |
 | `/tools` | Manage session tools (enable/disable) | act |
-| `/mcp` | Manage MCP servers (status, reconnect) | act |
 | `/compact` | Compact older rounds into durable context memory | act |
 | `/language` | Declare the language the agent answers in (`/language zh-CN`, `/language off`); rendered as the `agent.language` block in every request | reading (bare) / act (tag) |
 | `/permissions` | Show or clear always-allowed tool rules | reading |
@@ -43,8 +42,6 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | `/context rebase` | Adopt the current workspace files (`AGENTS.md`, `.nuo/instructions/**`, topology) as the thread's next frozen context epoch; the prompt changes at the next request, never silently mid-thread | act |
 | `/trace` | Inspect session execution trace and latency waterfall | reading |
 | `/jobs` | Inspect and manage background processes and sub-subagents | reading (bare) / act (`kill`) |
-| `/skills` | Browse available skills and view trust status | reading |
-| `/init` | Scaffold a project-local `.nuo/` config tree | act |
 | `/trust` | Trust project-authored asset domains | act (`status` is a reading) |
 | `/trust deny` | Refuse the current content of a domain (recorded; not asked again until it changes) | act |
 | `/untrust` | Revoke every project asset grant | act |
@@ -85,7 +82,6 @@ the canonical command, so the transcript only ever records the canonical form.
 | :--- | :--- |
 | `/unattended`, `/auto`, `/delegate`, `/autopilot`, `/yolo` | `/auto-approve` |
 | `/unconfine`, `/unconfined`, `/jail`, `/escape` | `/confinement` |
-| `/setup` | `/init` |
 
 The table is declared once, in `crates/nuo-server/src/composition/startup.rs` (`BuiltinCmd::from_alias`),
 and the completion catalog is generated from that same declaration — so an alias cannot be
@@ -134,16 +130,19 @@ the gesture that replaced them instead of asking "did you mean …?".
 | `/usage` | cross-session token usage | palette → Usage Statistics. The thread's own accounting is `/stats` |
 | `/quota`, `/quotas` | the provider quota dashboard | palette → Provider Quotas |
 | `/connections` | provider endpoints and credentials | palette → Connections, or `a` in the model picker |
+| `/skills` | the skill catalog and its trust state | palette → Skills |
+| `/mcp` | MCP servers (status, reconnect) | palette → MCP |
+| `/init`, `/setup` | scaffold `.nuo/` from inside a session | `nuo init [dir]` in a shell |
 
 Why they are not commands: **a composer spelling must name an operation inside this thread's
-scope ladder — the thread, its session, or its project** (`[INV-CMD-14]`, ADR-0286/ADR-0287).
+scope ladder — the thread and its session** (`[INV-CMD-14]`, ADR-0286/0287/0289).
 Remove the current thread from the sentence and the command must stop making sense. `/compact`,
 `/fork`, `/undo`, `/role` take *this* thread — its history, model, role, permissions — as their
-argument; `/tools`, `/permissions`, `/auto-approve` shape this session; `/skills`, `/mcp`,
-`/trust`, `/init` shape this thread's project. Above that line sits the client itself: the tab
-(`/dashboard`, `/settings`, `/close`), the client's own log and keymap (`/notices`, `/help`), the
-host (`/port`), and the account (`/usage`, `/quotas`, `/connections`). Those are chords and
-palette rows, not spellings.
+argument and `/tools`, `/permissions`, `/auto-approve` shape this session. Above that line sits
+everything that is not the conversation — the project (a palette browser for skills and MCP;
+`nuo init` for scaffolding), the client itself (the tab strip `/dashboard` `/settings` `/close`,
+its own log and keymap `/notices` `/help`), the host (`/port`), and the account (`/usage`
+`/quotas` `/connections`). Those are chords, palette rows and CLI verbs, not spellings.
 
 The two earlier families were removed for the same reason at a finer grain. `/new` had no
 subject (there was no current thread in the operation; it minted one) and `/exit`'s payload was

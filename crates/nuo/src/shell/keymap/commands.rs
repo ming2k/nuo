@@ -406,7 +406,9 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/mcp"),
+        // No slash spelling: a browser over the project's MCP servers is a palette surface
+        // (ADR-0289).
+        slash: None,
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -419,7 +421,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/skills"),
+        // No slash spelling: the skill catalog is a palette surface (ADR-0289).
+        slash: None,
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
