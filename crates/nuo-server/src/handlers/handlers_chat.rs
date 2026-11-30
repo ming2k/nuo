@@ -37,7 +37,7 @@ pub(crate) async fn refuse_if_no_provider(
     let _ = tx.send(round_response(
         session_id,
         RoundEvent::Error(
-            "No provider configured. Add one with /connections before sending a message."
+            "No provider configured. Add a provider connection before sending a message."
                 .to_string(),
         ),
     ));

@@ -69,9 +69,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             // records the provider ack through its own path, and reports back.
             surface(env, name, args, "The model picker is a client surface — open it in the app that owns the modal (the TUI: `/models`).").await
         }
-        Some(BuiltinCmd::Connections) => {
-            surface(env, name, args, "Connection management is a client surface — open it in the app that owns the modal (the TUI: `/connections`).").await
-        }
         Some(BuiltinCmd::Tools) => {
             // `/tools` opens the tools manager modal locally (intercepted in
             // input.rs as `InputAction::OpenTools`) and is never forwarded here
@@ -136,14 +133,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             commands::trace(env, name, args, &parts).await;
             Routed::Handler
         }
-        Some(BuiltinCmd::Usage) => {
-            commands::usage(env, name, args, &parts).await;
-            Routed::Handler
-        }
-        Some(BuiltinCmd::Quotas) => {
-            commands::quota(env, name, args, &parts).await;
-            Routed::Handler
-        }
         Some(BuiltinCmd::Compact) => {
             commands::compact(env, name, args, &parts).await;
             Routed::Handler
@@ -174,10 +163,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
         }
         Some(BuiltinCmd::Retry) => {
             commands::retry(env, name, args, &parts).await;
-            Routed::Handler
-        }
-        Some(BuiltinCmd::Help) => {
-            commands::help(env, name, args, &parts).await;
             Routed::Handler
         }
         None => {

@@ -254,14 +254,6 @@ define_builtin_commands! {
         effect: { bare: Mutation, verb: Mutation },
         category: Model,
     },
-    Connections = "/connections" : {
-        summary: "Manage LLM provider connections",
-        usage: ["/connections"],
-        examples: [("/connections", "Open provider connection manager")],
-        intent_keywords: ["connection", "provider", "api-key", "auth", "endpoint", "credentials", "token", "login"],
-        effect: { bare: Mutation, verb: Mutation },
-        category: Model,
-    },
     Tools = "/tools" : {
         summary: "Manage session tools (enable/disable)",
         usage: ["/tools"],
@@ -448,22 +440,6 @@ define_builtin_commands! {
         effect: { bare: Reading, verb: Reading },
         category: Session,
     },
-    Usage = "/usage" : {
-        summary: "Cross-session token usage statistics overlay",
-        usage: ["/usage"],
-        examples: [("/usage", "Open the usage statistics overlay")],
-        intent_keywords: ["usage", "stats", "statistics", "tokens", "tokens-per-day", "daily", "consumption", "spend"],
-        effect: { bare: Reading, verb: Reading },
-        category: System,
-    },
-    Quotas = "/quotas" : {
-        summary: "Provider quota pool and allowance dashboard",
-        usage: ["/quotas", "/quotas <provider>"],
-        examples: [("/quotas", "Open provider quota dashboard"), ("/quotas google-antigravity", "Inspect Google Antigravity quotas")],
-        intent_keywords: ["quota", "quotas", "allowance", "capacity", "antigravity", "limits", "balance"],
-        effect: { bare: Reading, verb: Reading },
-        category: System,
-    },
     Jobs = "/jobs" : {
         summary: "Inspect and manage background processes and sub-subagents",
         usage: ["/jobs", "/jobs kill <id>", "/jobs logs <id>"],
@@ -553,14 +529,6 @@ define_builtin_commands! {
         intent_keywords: ["retry", "again", "resend", "redo", "re-run"],
         effect: { bare: Mutation, verb: Mutation },
         category: Session,
-    },
-    Help = "/help" : {
-        summary: "Show available commands and keybindings",
-        usage: ["/help [topic]"],
-        examples: [("/help", "Open help guide"), ("/help threads", "Show help for /threads")],
-        intent_keywords: ["help", "man", "docs", "guide", "info", "usage", "?", "shortcuts", "keybindings"],
-        effect: { bare: Reading, verb: Reading },
-        category: System,
     },
 }
 

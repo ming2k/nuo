@@ -1219,7 +1219,6 @@ fn text_modal_commands_resolve_and_consume_composer() {
     for (cmd, expected) in [
         ("/threads", InputAction::OpenSessions),
         ("/models", InputAction::OpenModels),
-        ("/connections", InputAction::OpenConnections),
         ("/permissions", InputAction::OpenPermissions),
         ("/tools", InputAction::OpenTools),
         ("/mcp", InputAction::OpenMcp),

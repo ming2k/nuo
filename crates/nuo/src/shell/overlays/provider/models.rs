@@ -813,21 +813,13 @@ pub(crate) fn models_empty_body(theme: &Theme) -> Vec<Line<'static>> {
         )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("Add a connection via ", Style::default().fg(theme.muted())),
-            Span::styled(
-                "/connections",
-                Style::default()
-                    .fg(theme.info())
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" (or press ", Style::default().fg(theme.muted())),
+            Span::styled("Add a connection with ", Style::default().fg(theme.muted())),
             Span::styled(
                 "a",
                 Style::default()
                     .fg(theme.info())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(")", Style::default().fg(theme.muted())),
         ]),
         Line::from(Span::styled(
             "Configured models will appear here",

@@ -5,7 +5,7 @@
 //! remains is server-side provider usage/quota reporting plus the
 //! provider-bound `/compact` and `/retry` acts.
 
-use super::super::record::{record_ack, record_command, record_error, record_invocation};
+use super::super::record::{record_command, record_error, record_invocation};
 use crate::composition::agent_setup::active_context_window;
 use crate::handlers::handlers_chat::refuse_if_no_provider;
 use crate::handlers::handlers_slash::SlashEnv;
@@ -14,40 +14,6 @@ use nuo_engine::orchestration::{
     ContextProjectionSettings, RoundInput, round_response, send_compaction,
 };
 use nuo_protocol::CommandResult;
-
-pub(crate) async fn usage(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
-    let SlashEnv {
-        session, resp_tx, ..
-    } = env;
-    // Handled in TUI: `/usage` opens the usage-statistics overlay
-    // locally (intercepted in input.rs as `InputAction::OpenUsage`)
-    // and issues `AgentRequest::QueryUsageStats`; it never arrives
-    // here as a SlashCommand. Reaching this arm means a non-TUI
-    // client (Web app) typed it — answer inline with a pointer so
-    // the command is never silently dropped.
-    record_ack(
-        session,
-        resp_tx,
-        name,
-        args,
-        "Usage statistics are shown by the TUI overlay — open the terminal app and run /usage there.",
-    )
-    .await;
-}
-
-pub(crate) async fn quota(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
-    let SlashEnv {
-        session, resp_tx, ..
-    } = env;
-    record_ack(
-        session,
-        resp_tx,
-        name,
-        args,
-        "Provider quotas are shown by CLI or TUI — run `nuo quota [provider]` in your terminal.",
-    )
-    .await;
-}
 
 pub(crate) async fn compact(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
     let SlashEnv {

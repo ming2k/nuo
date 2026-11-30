@@ -276,12 +276,10 @@ fn an_unclaimed_spelling_is_forwarded_verbatim() {
 #[test]
 fn a_claimed_spelling_resolves_with_arguments_and_aliases() {
     for (draft, expected) in [
-        ("/dashboard", "NavigateDashboard"),
         ("/models gpt-4o", "OpenModels"),
-        ("/quota", "OpenQuotas"),
-        ("/quotas", "OpenQuotas"),
+        ("/tools all", "OpenTools"),
         ("/threads", "OpenSessions"),
-        ("/config", "NavigateSettings"),
+        ("/stats", "OpenThreadStats"),
     ] {
         let resolved = resolve(draft);
         assert_eq!(

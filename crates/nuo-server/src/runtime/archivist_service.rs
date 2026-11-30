@@ -132,7 +132,7 @@ impl ArchivistService {
         }
         if nuo_engine::NoProvider::is(self.agent.provider.as_ref()) {
             return ArchivistAnswer {
-                text: "No provider configured. Add one with /connections first.".to_string(),
+                text: "No provider configured. Add a provider connection first.".to_string(),
                 status: ArchivistTurnStatus::Refused,
             };
         }

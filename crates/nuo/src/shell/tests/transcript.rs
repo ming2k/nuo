@@ -1167,7 +1167,7 @@ mod command_reply_filing {
 
         // A reading is not staged.
         assert_eq!(
-            catalog.effect_for("/usage", None),
+            catalog.effect_for("/stats", None),
             CommandEffect::Reading,
             "a known reading stages no row"
         );

@@ -18,8 +18,8 @@ mod workspace;
 #[cfg(test)]
 pub(crate) use automation::apply_auto_approve;
 pub(crate) use automation::{auto_approve, confinement, jobs};
-pub(crate) use misc::{context, help, language, stats, trace, user_command};
-pub(crate) use provider::{compact, quota, retry, usage};
+pub(crate) use misc::{context, language, stats, trace, user_command};
+pub(crate) use provider::{compact, retry};
 pub(crate) use security::{permissions, skills};
 pub(crate) use thread::{fork, role, search, threads, tree};
 

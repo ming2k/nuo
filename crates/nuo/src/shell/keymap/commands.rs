@@ -156,11 +156,13 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Session,
         bindings: &[Key::ALT_O],
-        slash: Some("/notices"),
+        // No slash spelling: the notice log is the client's own disclosure history, not
+        // this thread's (ADR-0287). `Alt-o` is the surface.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Review every notice, warning and error the client has surfaced (Alt-o / /notices)",
+        description: "Review every notice, warning and error the client has surfaced (Alt-o)",
     },
     // Session & Composer Controls
     CommandSpec {
@@ -343,11 +345,14 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::OpenConnections,
         label: "Connections",
-        hint: "/connections",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/connections"),
+        // No slash spelling: provider credentials are host-wide, not this thread's
+        // (ADR-0287). The palette row and the model picker's add-connection action are the
+        // surfaces.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -356,7 +361,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::OpenActiveConnectionDetail,
         label: "Active Connection Detail",
-        hint: "/connections",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -373,7 +378,9 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/port"),
+        // No slash spelling: host networking is not a thread operation, and ADR-0045
+        // [INV-CMD-02] keeps it out of the slash vocabulary entirely.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -434,11 +441,13 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::OpenUsage,
         label: "Usage Statistics",
-        hint: "/usage",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/usage"),
+        // No slash spelling: usage is account-wide; the thread's own accounting is /stats
+        // (ADR-0287).
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -447,11 +456,13 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::OpenQuotas,
         label: "Provider Quotas",
-        hint: "/quotas",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/quotas"),
+        // No slash spelling: provider quotas belong to the account, not the thread
+        // (ADR-0287).
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,

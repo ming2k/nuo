@@ -769,12 +769,9 @@ mod command_effect_tests {
             "/diff",
             "/stats",
             "/trace",
-            "/usage",
-            "/quotas",
             "/jobs",
             "/skills",
             "/export",
-            "/help",
         ] {
             assert_eq!(
                 effect_for(&[name]),
@@ -843,11 +840,8 @@ mod command_effect_tests {
     #[tokio::test]
     async fn readings_leave_the_ledger_empty() {
         let cases: &[(&str, &str)] = &[
-            ("help", ""),
-            ("usage", ""),
             ("stats", ""),
             ("trace", ""),
-            ("quotas", ""),
             ("jobs", ""),
             ("jobs", "logs job_1"),
             ("diff", ""),
@@ -1018,7 +1012,7 @@ mod command_effect_tests {
     /// condition rather than a handler's.
     #[tokio::test]
     async fn a_rejection_is_never_durable() {
-        for (name, args) in [("models", "nope"), ("help", "nope")] {
+        for (name, args) in [("models", "nope"), ("usage", "nope")] {
             let dir = tempfile::tempdir().unwrap();
             let session = store(&dir);
             let (tx, mut rx) = mpsc::unbounded_channel();

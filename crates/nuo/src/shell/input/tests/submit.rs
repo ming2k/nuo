@@ -72,12 +72,8 @@ fn enter_with_slash_command_dispatches_recognized_commands() {
     for (cmd, expected) in [
         ("/threads", InputAction::OpenSessions),
         ("/models", InputAction::OpenModels),
-        ("/connections", InputAction::OpenConnections),
         ("/permissions", InputAction::OpenPermissions),
         ("/tools", InputAction::OpenTools),
-        ("/usage", InputAction::OpenUsage),
-        ("/quota", InputAction::OpenQuotas),
-        ("/quotas", InputAction::OpenQuotas),
         ("/mcp", InputAction::OpenMcp),
         ("/skills", InputAction::OpenSkills),
         ("/stats", InputAction::OpenThreadStats),
@@ -104,17 +100,32 @@ fn a_context_plan_variant_with_arguments_still_reaches_the_server() {
 }
 
 #[test]
-fn enter_with_workspace_view_commands_routes_directly_to_workspace_actions() {
-    for (cmd, expected) in [
-        ("/dashboard", InputAction::NavigateDashboard),
-        ("/dashboard with args", InputAction::NavigateDashboard),
-        ("/settings", InputAction::NavigateSettings),
-        ("/config", InputAction::NavigateSettings),
-        ("/close", InputAction::CloseTab),
+fn enter_with_client_chrome_commands_is_a_refusal() {
+    // ADR-0287: the composer serves this thread, its session and its project. A
+    // spelling that names the viewport, the client's own log or keymap, the host's
+    // networking, or account telemetry is refused with the chord that owns it.
+    for cmd in [
+        "/dashboard",
+        "/settings",
+        "/config",
+        "/close",
+        "/notices",
+        "/logs",
+        "/port",
+        "/ports",
+        "/share",
+        "/help",
+        "/usage",
+        "/quota",
+        "/quotas",
+        "/connections",
     ] {
         let mut input = cmd.to_string();
         let action = enter(&mut input, false);
-        assert_eq!(action, expected, "failed for {cmd}");
+        assert!(
+            matches!(action, InputAction::RetiredSlash { .. }),
+            "{cmd} must be refused, got {action:?}"
+        );
         assert_eq!(input, "");
     }
 }

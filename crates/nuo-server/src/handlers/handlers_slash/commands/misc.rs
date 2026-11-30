@@ -2,7 +2,6 @@
 
 use super::super::record::{record_ack, record_command, record_error};
 use super::super::session_ops::fork_retired_aside;
-use crate::composition::startup::BuiltinCmd;
 use crate::handlers::handlers_slash::SlashEnv;
 use crate::handlers::slash_handler::SlashContext;
 use nuo_persistence::thread::ThreadSession;
@@ -263,40 +262,6 @@ pub(crate) async fn trace(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&
         name,
         args,
         "Session execution trace is shown by the TUI overlay — run /trace in the terminal app.",
-    )
-    .await;
-}
-
-pub(crate) async fn help(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
-    let SlashEnv {
-        resp_tx,
-        session,
-        extra_commands,
-        ..
-    } = env;
-    let extra_help = if extra_commands.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n\nExtension commands:\n{}",
-            extra_commands
-                .list()
-                .into_iter()
-                .map(|(name, desc)| format!("/{name} — {desc}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
-    let mut lines = vec!["Slash commands:".to_string()];
-    for (name, desc) in BuiltinCmd::ALL {
-        lines.push(format!("{name:<13} — {desc}"));
-    }
-    record_command(
-        session,
-        resp_tx,
-        name,
-        args,
-        CommandResult::Text(format!("{}\n{extra_help}", lines.join("\n\n"))),
     )
     .await;
 }

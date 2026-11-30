@@ -151,15 +151,6 @@ impl Route {
 }
 
 /// Build a route whose action ignores the draft.
-fn to_dashboard(_text: String) -> InputAction {
-    InputAction::NavigateDashboard
-}
-fn to_settings(_text: String) -> InputAction {
-    InputAction::NavigateSettings
-}
-fn to_close_tab(_text: String) -> InputAction {
-    InputAction::CloseTab
-}
 /// `/threads` — the picker, or the thread the argument names.
 ///
 /// The argument form is the reason this row carries [`ArgsPolicy::Any`]: bare `/threads`
@@ -175,20 +166,11 @@ fn to_threads(text: String) -> InputAction {
 fn to_models(_text: String) -> InputAction {
     InputAction::OpenModels
 }
-fn to_connections(_text: String) -> InputAction {
-    InputAction::OpenConnections
-}
 fn to_permissions(_text: String) -> InputAction {
     InputAction::OpenPermissions
 }
 fn to_tools(_text: String) -> InputAction {
     InputAction::OpenTools
-}
-fn to_usage(_text: String) -> InputAction {
-    InputAction::OpenUsage
-}
-fn to_quotas(_text: String) -> InputAction {
-    InputAction::OpenQuotas
 }
 fn to_stats(_text: String) -> InputAction {
     InputAction::OpenThreadStats
@@ -204,15 +186,6 @@ fn to_mcp(_text: String) -> InputAction {
 }
 fn to_skills(_text: String) -> InputAction {
     InputAction::OpenSkills
-}
-fn to_notices(_text: String) -> InputAction {
-    InputAction::OpenNotices
-}
-fn to_port_palette(_text: String) -> InputAction {
-    InputAction::OpenPortPalette
-}
-fn to_help(_text: String) -> InputAction {
-    InputAction::OpenHelp
 }
 
 /// A row the client owns because it is workspace navigation or a client surface, not a thread
@@ -261,21 +234,6 @@ pub static ROUTES: &[Route] = &[
     // and the spelling exists only so old muscle memory is answered instead of punished
     // (`[INV-ROUTER-01]`). A workspace view is not thread-scoped, so the server must not know
     // the spelling — which is why none of these appears in `define_builtin_commands!`.
-    client(
-        &["/dashboard"],
-        to_dashboard,
-        "workspace view, not thread-scoped: ADR-0041 [INV-CMD-01]",
-    ),
-    client(
-        &["/settings", "/config"],
-        to_settings,
-        "workspace view, not thread-scoped: ADR-0041 [INV-CMD-01]",
-    ),
-    client(
-        &["/close"],
-        to_close_tab,
-        "viewport action: closing a tab is a detach, not a thread operation (ADR-0038)",
-    ),
     // ── Client surfaces over server-held state (ADR-0252 `Authority::Surface`) ──────
     //
     // The server owns the state, the client owns the surface. The spelling is admitted by the
@@ -292,11 +250,6 @@ pub static ROUTES: &[Route] = &[
         "the server owns the state, the client owns the picker surface",
     ),
     client(
-        &["/connections"],
-        to_connections,
-        "the server owns the state, the client owns the surface",
-    ),
-    client(
         &["/permissions"],
         to_permissions,
         "the server owns the rules, the client owns the manager surface",
@@ -305,16 +258,6 @@ pub static ROUTES: &[Route] = &[
         &["/tools"],
         to_tools,
         "the server owns the registry, the client owns the surface",
-    ),
-    client(
-        &["/usage"],
-        to_usage,
-        "a reading projected into a client overlay (ADR-0140)",
-    ),
-    client(
-        &["/quota", "/quotas"],
-        to_quotas,
-        "a reading projected into a client overlay",
     ),
     client(
         &["/stats"],
@@ -335,21 +278,6 @@ pub static ROUTES: &[Route] = &[
         &["/skills"],
         to_skills,
         "the server owns the catalog, the client owns the surface",
-    ),
-    client(
-        &["/notices", "/logs"],
-        to_notices,
-        "the notice log is client-resident by construction (ADR-0121)",
-    ),
-    client(
-        &["/port", "/ports", "/share"],
-        to_port_palette,
-        "endpoint inspection is a client palette over a control-plane query",
-    ),
-    client(
-        &["/help"],
-        to_help,
-        "the keymap is client state; the server cannot describe it (ADR-0131)",
     ),
     // ── A reading whose argument changes the question ─────────────────────────────
     Route {
@@ -383,6 +311,51 @@ pub static ROUTES: &[Route] = &[
     retired(
         &["/resume", "/session", "/sessions"],
         "browse and resume with /threads, or press Alt-s to open the picker",
+    ),
+    // ── Client chrome: the tab, the client's own surfaces, the host ────────────────
+    //
+    // ADR-0287 draws the line at the *scope ladder*: a spelling may serve this thread, its
+    // session, or its project — and nothing else. These name the viewport (another tab kind),
+    // the client's own log and keymap, the host's networking, or the account's telemetry, so
+    // they are refused with the chord or palette row that owns them.
+    retired(
+        &["/dashboard"],
+        "the dashboard is another tab, not this thread: press Alt-0 (or Ctrl-Shift-p -> Go to)",
+    ),
+    retired(
+        &["/settings", "/config"],
+        "settings are a workspace tab: press Alt-, (or Ctrl-Shift-p -> Settings)",
+    ),
+    retired(
+        &["/close"],
+        "closing a tab is a viewport gesture: press Alt-w",
+    ),
+    retired(
+        &["/notices", "/logs"],
+        "the notice log is the client's, not the thread's: press Alt-o",
+    ),
+    retired(
+        &["/port", "/ports", "/share"],
+        "host networking is not a thread operation (ADR-0045 [INV-CMD-02]): open the port palette \
+         from Ctrl-Shift-p",
+    ),
+    retired(
+        &["/help"],
+        "the keymap and the command index live in the help card: press F1 (or Alt-h)",
+    ),
+    retired(
+        &["/usage"],
+        "usage is account-wide, not this thread's: open it from Ctrl-Shift-p. The thread's own \
+         accounting is /stats",
+    ),
+    retired(
+        &["/quota", "/quotas"],
+        "provider quotas belong to the account: open the dashboard from Ctrl-Shift-p",
+    ),
+    retired(
+        &["/connections"],
+        "provider credentials are host-wide, not this thread's: open Connections from \
+         Ctrl-Shift-p (or the model picker's add-connection row)",
     ),
     retired(
         &["/clear", "/reset"],

@@ -39,7 +39,7 @@ fn mistyped_commands_resolve_to_the_intended_builtin() {
     assert_eq!(suggest_command("/permi"), Some("/permissions"));
     // Already-valid names and prose never get redirected: this is a
     // diagnostic for names the dispatcher has *already* rejected.
-    assert_eq!(suggest_command("/help"), Some("/help"));
+    assert_eq!(suggest_command("/compact"), Some("/compact"));
 }
 
 #[test]
