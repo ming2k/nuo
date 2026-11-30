@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "nuo"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "fastrand",
@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-acp"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "hex",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-engine"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-host"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "arboard",
  "base64",
@@ -2127,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-inference-wire"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "serde",
  "serde_json",
@@ -2136,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-model-routing"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "futures",
  "glob",
@@ -2155,7 +2155,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-persistence"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "crc32c",
  "futures",
@@ -2176,7 +2176,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-protocol"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2228,7 +2228,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-anthropic"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "futures",
@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-catalog"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "netune",
  "nuo-inference-wire",
@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-chatgpt-plan"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-codebuddy"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "futures",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-commandcode-goat"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-inference-wire",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-copilot"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "inventory",
@@ -2316,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-deepseek"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-inference-wire",
@@ -2328,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-glm-cn"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-inference-wire",
@@ -2338,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-google-antigravity"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "futures",
@@ -2359,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-kimi"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-protocol",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-openai"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "futures",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-opencode-go"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "jiff",
@@ -2403,7 +2403,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-opencode-zen"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-inference-wire",
@@ -2413,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-opendesign-go"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-inference-wire",
@@ -2423,7 +2423,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-openrouter"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-protocol",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-qianwen"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "inventory",
  "nuo-inference-wire",
@@ -2444,7 +2444,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-qoder"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "aes",
  "async-trait",
@@ -2472,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-provider-xai"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "inventory",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-security"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "nuo-protocol",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-server"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2551,7 +2551,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-test-support"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "libc",
  "nuo-protocol",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tests"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tool"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "hex",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tool-ast"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "ignore",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tool-derive"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2668,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tool-exec"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "libc",
@@ -2681,7 +2681,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tool-fs"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "base64",
@@ -2697,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-tool-web"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2716,7 +2716,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-ui-primitives"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "graticule-canvas",
  "jiff",
@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "nuo-view"
-version = "0.0.108"
+version = "0.0.109"
 dependencies = [
  "graticule-canvas",
  "jiff",
