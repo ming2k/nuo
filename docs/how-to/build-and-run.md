@@ -90,7 +90,8 @@ Inside the interface:
 - `/help` lists built-in commands and keybindings.
 - `/models` switches the active model, preserving the thread's context.
 - `/connections` manages credentials and provider lanes.
-- `/exit` leaves and restores the terminal.
+- `Ctrl-c` leaves and restores the terminal (twice inside a thread; `Ctrl-Shift-p` → Quit does the same). Ending the thread as well is `Ctrl-Shift-p` → Kill Thread.
+- `/new` is not a command: a fresh thread is `Alt-t` (ADR-0286).
 
 There is no separate step for starting a server: the client discovers a local instance, or spawns one and attaches ([ADR-0029](../adr/0029-client-lifecycle-bound-daemon-foreground-headless-and-interface-takeover.md)). Thread surfaces are covered in [Manage Threads and Sessions](manage-threads.md).
 
