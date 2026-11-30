@@ -1,6 +1,6 @@
 //! Remaining commands: overlays, extension/unknown dispatch, help, and exit.
 
-use super::super::record::{record_ack, record_command, record_error, record_invocation};
+use super::super::record::{record_ack, record_command, record_error};
 use super::super::session_ops::fork_retired_aside;
 use crate::composition::startup::BuiltinCmd;
 use crate::handlers::handlers_slash::SlashEnv;
@@ -299,14 +299,6 @@ pub(crate) async fn help(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&s
         CommandResult::Text(format!("{}\n{extra_help}", lines.join("\n\n"))),
     )
     .await;
-}
-
-pub(crate) async fn exit(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
-    let SlashEnv {
-        resp_tx, session, ..
-    } = env;
-    record_invocation(session, name, args).await;
-    let _ = resp_tx.send(AgentResponse::Exit);
 }
 
 pub(crate) async fn user_command(

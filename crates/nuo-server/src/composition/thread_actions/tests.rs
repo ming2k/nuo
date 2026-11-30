@@ -101,23 +101,26 @@ fn only_an_act_is_a_row() {
     }
 }
 
-/// [INV-VERB-03]: the slash spelling resolves through the manifest.
+/// `[INV-CMD-14]` (ADR-0286): no `thread.*` composition is spellable from the
+/// composer.
 ///
-/// ADR-0119 §2b's single-owner rule, checked on the shipped table: `/new` is answered by
-/// the declaration, so the client's hand-written intercept match has something correct to
-/// become.
+/// Thread lifecycle is a *gesture* (`Alt-t`, the palette, the help portal) plus,
+/// for ending, a chord. A spelling here would have to answer "which thread is the
+/// subject?" — and for `start_fresh` the answer is "none: it does not exist yet",
+/// while for the retired `end_foreground` it was "the client, not the thread".
+/// A command that cannot name its subject is not a command.
 #[test]
-fn slash_spellings_resolve_through_the_manifest() {
-    assert_eq!(
-        NAMESPACE.composition_for_slash("/new").map(|c| c.id),
-        Some(ActionId("thread.start_fresh"))
-    );
-    assert_eq!(
-        NAMESPACE.composition_for_slash("/exit").map(|c| c.id),
-        Some(ActionId("thread.end_foreground"))
-    );
-    // A primitive is never directly spellable: invoking half a composition is how the
-    // five divergent "create a thread" implementations happened.
+fn no_thread_composition_is_spellable_from_the_composer() {
+    for composition in COMPOSITIONS {
+        assert_eq!(
+            composition.slash, None,
+            "[INV-CMD-14] (ADR-0286): `{}` declares a composer spelling; thread lifecycle is \
+             triggered by a chord or a palette entry, never by typing its name",
+            composition.id
+        );
+        // A primitive is never directly spellable either: invoking half a composition is
+        // how the five divergent "create a thread" implementations happened.
+    }
     for primitive in PRIMITIVES {
         assert!(
             NAMESPACE.composition_for_slash(primitive.id.0).is_none(),
@@ -175,19 +178,23 @@ fn start_fresh_declares_invalidations_without_spurious_precondition() {
     }
 }
 
-/// [INV-VERB-04]: every slash-bearing composition in `thread.*` agrees with
-/// `define_builtin_commands!` on spelling and effect class.
+/// `[INV-VERB-04]`: a composition that declares a slash must agree with
+/// `define_builtin_commands!` on spelling and class — and today the thread
+/// namespace declares none, which is itself the assertion (ADR-0286).
 ///
-/// This ties the manifest to the live server builtin table so `thread_actions` cannot
-/// drift into an unwired static copy.
+/// The loop stays because the rule outlives this namespace: `queue.*`,
+/// `workspace.*` and `provider.*` may still publish spellable compositions, and
+/// when they do, this is where a silent manifest/builtin disagreement is caught.
 #[test]
 fn slash_compositions_agree_with_builtin_commands() {
     use crate::composition::startup::BuiltinCmd;
 
+    let mut spellable = 0usize;
     for composition in COMPOSITIONS {
         let Some(slash) = composition.slash else {
             continue;
         };
+        spellable += 1;
         let spec = BuiltinCmd::find_spec(slash).unwrap_or_else(|| {
             panic!(
                 "[INV-VERB-04] (ADR-0252): composition `{}` declares slash `{slash}`, \
@@ -206,4 +213,9 @@ fn slash_compositions_agree_with_builtin_commands() {
             composition.id
         );
     }
+    assert_eq!(
+        spellable, 0,
+        "[INV-CMD-14] (ADR-0286): `thread.*` publishes lifecycle compositions, none of which \
+         may be reachable by a slash spelling"
+    );
 }

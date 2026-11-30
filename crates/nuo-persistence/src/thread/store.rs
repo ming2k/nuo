@@ -580,7 +580,7 @@ impl ThreadSession {
         // A stale cache made `model_window` return the *previous* session's
         // window after a switch, and the resume path (`restore_session_runtime`)
         // then `replace_messages`-ed it over the newly opened session — wiping
-        // the resumed transcript (the `/sessions <id>` restore rendered an
+        // the resumed transcript (the `/threads <id>` restore rendered an
         // empty view).
         state.invalidate_projection_cache();
         state.defer_persist = false;

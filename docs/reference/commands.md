@@ -29,13 +29,12 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | `/mcp` | Manage MCP servers (status, reconnect) | act |
 | `/compact` | Compact older rounds into durable context memory | act |
 | `/language` | Declare the language the agent answers in (`/language zh-CN`, `/language off`); rendered as the `agent.language` block in every request | reading (bare) / act (tag) |
-| `/new` | Start a fresh thread tab (or reset in-place if current thread is empty), preserving history; `/new <prompt>` forwards the prompt to the fresh thread | session control |
 | `/permissions` | Show or clear always-allowed tool rules | reading |
 | `/auto-approve` | Toggle auto-approve mode (skip interactive permission prompts) | act |
 | `/confinement` | Toggle workspace filesystem confinement (confine file tools to workspace) | act |
 | `/role` | Switch agent role in place (identity and capability; pass `--new` to start a fresh thread) | reading (bare) / act (role id) |
 | `/search` | Semantic search over session history | reading |
-| `/threads` | Browse or resume past threads — a lineage forest, newest thread first: branches nest under their trunk at any depth, each labelled with the address it forked at (`⑂r2.1`) | reading (bare) / act (`/threads <id>`) |
+| `/threads` | Browse or resume past threads — a lineage forest, newest thread first: branches nest under their trunk at any depth, each labelled with the address it forked at (`⑂r2.1`). `/threads <id>` resumes that thread (an id prefix must be unambiguous) | reading (bare) / session control (`/threads <id>`) |
 | `/fork` | Fork thread into a child thread at head, at round (`/fork 2`), or after a turn (`/fork 2.1`); the address is persisted and shown in `/threads`, the dashboard dock, and `nuo thread ls` (ADR-0058, ADR-0120) | act |
 | `/tree` | Visual DAG thread tree and branch navigation | reading |
 | `/diff` | View what this thread changed in the workspace, grouped by whether the change can be undone | reading |
@@ -55,7 +54,6 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | `/export` | Export thread to clipboard as Markdown | reading |
 | `/retry` | Retry last failed model request | act |
 | `/help` | Show available commands and keybindings | reading |
-| `/exit` | Exit the program | reading |
 
 ---
 
@@ -89,7 +87,6 @@ the canonical command, so the transcript only ever records the canonical form.
 
 | Alias | Canonical |
 | :--- | :--- |
-| `/resume`, `/session`, `/sessions` | `/threads` |
 | `/unattended`, `/auto`, `/delegate`, `/autopilot`, `/yolo` | `/auto-approve` |
 | `/unconfine`, `/unconfined`, `/jail`, `/escape` | `/confinement` |
 | `/setup` | `/init` |
@@ -117,6 +114,33 @@ Unknown command: /modles. Did you mean /models? (Prefix the input with a space t
 - To send text that merely *starts* with `/`, prefix it with a space: ` /etc/hosts` is prose
   and goes to the model. The marker space is consumed, not sent: the model receives
   `/etc/hosts`. Two or more leading spaces are ordinary indentation and are sent verbatim.
+
+---
+
+## Retired spellings
+
+Four spellings named things a command cannot do, and were removed (ADR-0286). They are not
+typos: they are **known names with no command behind them**, so the client refuses them with
+the gesture that replaced them instead of asking "did you mean …?".
+
+| Retired | Meaning it used to have | Use instead |
+| :--- | :--- | :--- |
+| `/new`, `/thread` | start a fresh thread (and, with arguments, forward them as its opening prompt) | `Alt-t` — or `Ctrl-Shift-p` → New Tab. An empty thread is recycled in place, so the tab count does not grow |
+| `/exit` | quit the client | `Ctrl-c` (twice, inside a thread) — or `Ctrl-Shift-p` → Quit. To *end the thread* as well, use `Ctrl-Shift-p` → Kill Thread |
+| `/resume`, `/session`, `/sessions` | aliases of `/threads` | `/threads`, or `Alt-s` for the picker |
+| `/clear`, `/reset` | wipe the transcript in place (already retired in favour of a fresh thread) | `Alt-t`, which keeps this thread on disk |
+
+Why they are not commands: **a composer spelling must name an operation whose subject is the
+current thread** (`[INV-CMD-14]`). Remove the current thread from the sentence and the command
+must stop making sense. `/compact`, `/fork`, `/undo`, `/role` all take *this* thread — its
+history, model, role, permissions — as their argument. `/new` had no subject (there was no
+current thread in the operation; it minted one), `/exit`'s payload was an instruction to the
+front end, and the `/resume` family was an alias set split across two layers: the client
+answered `/threads` and `/sessions` locally while `/resume` and `/session` travelled to the
+server, so one action had two mechanisms depending on which layer saw the draft first.
+
+The refusal is non-destructive: nothing is dispatched, nothing reaches the model, and the
+draft — arguments included — is handed straight back to the composer.
 
 ---
 

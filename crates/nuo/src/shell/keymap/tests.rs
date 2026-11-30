@@ -348,3 +348,67 @@ fn find_by_slash_resolves_all_slash_triggers() {
     assert!(find_by_slash("/close").is_none());
     assert!(find_by_slash("/commands").is_none());
 }
+
+/// `[INV-CMD-14]` (ADR-0286): a palette hint may only advertise a spelling that *is* a
+/// command.
+///
+/// `CommandSpec::slash` is presentation — the palette's "you can also type this" keyword and
+/// the help card's index. That is exactly why it drifted: nobody dispatches through it, so a
+/// hint for `/kill`, `/send` or the retired `/session` looked harmless while teaching a
+/// vocabulary the dispatcher would reject. This gate makes the hint a projection of the live
+/// vocabulary (routes + server builtins) instead of a fourth copy of it.
+#[test]
+fn every_palette_slash_hint_names_a_real_command() {
+    use crate::shell::action_routes::route_for;
+    use nuo_server::composition::startup::BuiltinCmd;
+
+    for spec in COMMAND_REGISTRY {
+        let Some(hint) = spec.slash else {
+            continue;
+        };
+        // A subcommand hint (`/permissions clear`) is decided by its command word: the verb is
+        // the dispatcher's own business, and the row exists so the popup can teach it.
+        let word = hint.split_whitespace().next().unwrap_or(hint);
+        let claimed = route_for(word, word).is_some();
+        let admitted = BuiltinCmd::from_slash(word).is_some();
+        assert!(
+            claimed || admitted,
+            "{:?} advertises `{hint}`, but `{word}` is neither a client route nor a command the \
+             dispatcher admits — a hint that cannot be typed is worse than no hint",
+            spec.id
+        );
+        assert!(
+            !matches!(
+                route_for(word, word).map(|r| &r.source),
+                Some(crate::shell::action_routes::RouteSource::Retired { .. })
+            ),
+            "{:?} advertises `{hint}`, which is a *retired* spelling",
+            spec.id
+        );
+    }
+}
+
+/// The threads picker has a chord, and it is the one the retirement guidance names.
+///
+/// ADR-0286 deleted `/resume`, `/session` and `/sessions`; the refusal text points at `Alt-s`,
+/// so the chord and the guidance must agree or the steer is a dead end.
+#[test]
+fn the_threads_picker_chord_is_bound_and_steers_the_retired_spellings() {
+    assert_eq!(
+        resolve_global_key(Key::ALT_S),
+        Some(CommandId::OpenSessions),
+        "Alt-s must open the threads picker"
+    );
+    let spec = find_command(CommandId::OpenSessions).expect("the picker is a registered command");
+    assert_eq!(spec.bindings, &[Key::ALT_S]);
+    let guidance = crate::shell::action_routes::route_for("/resume", "/resume")
+        .and_then(|route| match route.source {
+            crate::shell::action_routes::RouteSource::Retired { guidance } => Some(guidance),
+            _ => None,
+        })
+        .expect("/resume is retired");
+    assert!(
+        guidance.contains("Alt-S") || guidance.contains("Alt-s"),
+        "the refusal must name the chord that opens the picker: {guidance:?}"
+    );
+}

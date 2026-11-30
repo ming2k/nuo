@@ -1313,7 +1313,6 @@ mod command_reply_filing {
     async fn unknown_slash_command_never_stages_and_surfaces_error_headline() {
         let mut app = new_app_for_relay_tests();
         app.composer.command_catalog = nuo_server::composition::startup::command_catalog(&[]);
-        let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
         let session = crate::shell::HookStartSource::Remote {
             session_id: "test-session".to_string(),
         };
@@ -1321,7 +1320,6 @@ mod command_reply_filing {
         // Dispatch a mistyped slash command
         crate::shell::event_loop::actions::commands::handle_send_slash(
             &mut app,
-            &runtime,
             &session,
             "/modles".to_string(),
         )

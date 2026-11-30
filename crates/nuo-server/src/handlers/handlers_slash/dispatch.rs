@@ -105,7 +105,7 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             Routed::Handler
         }
         Some(BuiltinCmd::Threads) => {
-            commands::sessions(env, name, args, &parts).await;
+            commands::threads(env, name, args, &parts).await;
             Routed::Handler
         }
         Some(BuiltinCmd::Fork) => {
@@ -168,10 +168,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             commands::skills(env, name, args, &parts).await;
             Routed::Handler
         }
-        Some(BuiltinCmd::New) => {
-            commands::new_session(env, name, args, &parts).await;
-            Routed::Handler
-        }
         Some(BuiltinCmd::Export) => {
             commands::export(env, name, args, &parts).await;
             Routed::Handler
@@ -182,10 +178,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
         }
         Some(BuiltinCmd::Help) => {
             commands::help(env, name, args, &parts).await;
-            Routed::Handler
-        }
-        Some(BuiltinCmd::Exit) => {
-            commands::exit(env, name, args, &parts).await;
             Routed::Handler
         }
         None => {

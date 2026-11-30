@@ -8,6 +8,16 @@ use crate::shell::app::state::ClientLinkPhase;
 
 /// Apply a server-attested subscription acknowledgement, mounting the tab and
 /// reconciling parked drafts when the first thread joins a session-free boot.
+/// Whether `id` is still a disposable empty thread, judged by the same rule that made it
+/// disposable at trigger time (ADR-0253 §5).
+fn still_recyclable(app: &App, id: &str) -> bool {
+    let dialogue_empty = app
+        .threads
+        .get(id)
+        .is_some_and(|inst| inst.is_dialogue_empty());
+    dialogue_empty && !app.surfaces.drafts.has_stored(id)
+}
+
 pub(super) fn apply_thread_subscribed(
     app: &mut App,
     thread_id: String,
@@ -19,6 +29,43 @@ pub(super) fn apply_thread_subscribed(
     app.session.initial_subscribe_in_flight = false;
     app.session.subscribed_threads.insert(thread_id.clone());
     app.threads.register(thread_id.clone(), 1, phase.clone());
+
+    // ADR-0253 §5 / ADR-0286 §4: a "start fresh" trigger fired from an empty thread parks
+    // that thread's id here. The replacement now exists, so the empty one can be discarded
+    // and its tab handed to the new thread — the operator sees one tab change, not two tabs
+    // and a corpse on the dashboard.
+    // Re-check the parked thread: it was empty when the trigger fired, but a keystroke (or a
+    // queued prompt) can land in the window between the subscribe and this frame. Deleting a
+    // thread that has since acquired dialogue would destroy history, so the recycle is only
+    // taken when the predicate still holds — otherwise the empty thread simply stays resident
+    // and the fresh one gets its own tab.
+    let recycled = app
+        .session
+        .replace_empty_thread
+        .take()
+        .filter(|old| old != &thread_id)
+        .filter(|old| still_recyclable(app, old));
+    let replaced = recycled.is_some();
+    if let Some(old) = recycled {
+        // The thread is being discarded, so its parked draft goes with it (ADR-0247): a
+        // draft file under a deleted id can only ever be restored into a thread that no
+        // longer exists.
+        app.forget_thread_draft(&old);
+        app.send_intent(nuo_protocol::AgentRequest::DeleteThread { id: old.clone() });
+        app.close_thread_workspace(&old);
+        let tab = crate::shell::surfaces::ClientTab::thread(&thread_id, None::<String>);
+        if let Some(pos) = app
+            .surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .position(|t| t.thread_id() == Some(old.as_str()))
+        {
+            app.replace_tab(pos, tab);
+            app.surfaces.surfaces.select_tab(pos);
+        }
+    }
+
     let has_tab = app
         .surfaces
         .surfaces
@@ -31,7 +78,8 @@ pub(super) fn apply_thread_subscribed(
         app.activate_thread_workspace(&thread_id);
         app.threads.session_phase = phase;
         app.session.thread_phase_since = std::time::Instant::now();
-    } else if app.session.current_session_id == thread_id {
+    } else if app.session.current_session_id == thread_id || replaced {
+        app.activate_thread_workspace(&thread_id);
         app.threads.session_phase = phase;
         app.session.thread_phase_since = std::time::Instant::now();
     }

@@ -51,12 +51,12 @@ fn provider_retry_state_formats_the_retry_ordinal_and_countdown() {
 #[test]
 fn completions_trigger_word_pins_suggestion_on_top() {
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
-    app.composer.input = "/clear".to_string();
+    app.composer.input = "/btw".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     let completions = app.completions();
     assert_eq!(app.completion_kind(), CompletionKind::Slash);
     let first = completions.first().expect("a suggestion row is present");
-    assert_eq!(first.label, "/new");
+    assert_eq!(first.label, "/fork");
     assert!(
         !first.description.is_empty(),
         "the suggestion must explain why the user is being steered"
@@ -64,30 +64,29 @@ fn completions_trigger_word_pins_suggestion_on_top() {
     // Accepting rewrites the whole input to the target command.
     assert_eq!(first.replace_start, 0);
     assert_eq!(first.replace_end, app.composer.input.len());
-    // No built-in starts with `/clear`, so the suggestion is the only row.
+    // No built-in starts with `/btw`, so the suggestion is the only row.
     assert_eq!(completions.len(), 1);
 }
 
 #[test]
-fn completions_trigger_word_suggestion_precedes_prefix_matches() {
-    // A trigger that also prefixes a real command must still pin its
-    // suggestion first. `/re` is a shared prefix, not a trigger: normal
-    // prefix completion with no suggestion. `/reset` is the full trigger.
+fn completions_trigger_word_needs_the_whole_word() {
+    // A trigger word is matched exactly: a partial one is prose-in-progress, and the full one
+    // pins its suggestion on top of whatever prefix matches the vocabulary offers.
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
-    app.composer.input = "/re".to_string();
+    app.composer.input = "/si".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     assert!(
-        !app.completions().iter().any(|c| c.label == "/new"),
+        !app.completions().iter().any(|c| c.label == "/fork"),
         "a partial trigger is prose-in-progress, not a suggestion"
     );
 
-    app.composer.input = "/reset".to_string();
+    app.composer.input = "/side".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     let completions = app.completions();
     assert_eq!(
         completions.first().map(|c| c.label.as_str()),
-        Some("/new"),
-        "the suggestion pins on top even if a real command shares the prefix"
+        Some("/fork"),
+        "the suggestion pins on top"
     );
 }
 
@@ -208,7 +207,7 @@ fn completions_classifies_slash_input_as_slash_kind() {
     app.composer.cursor_position = app.composer.input.chars().count();
     let completions = app.completions();
     assert_eq!(app.completion_kind(), CompletionKind::Slash);
-    assert!(completions.iter().any(|c| c.label == "/resume"));
+    assert!(completions.iter().any(|c| c.label == "/retry"));
     // Slash candidates replace the whole input.
     for c in &completions {
         assert_eq!(c.replace_start, 0);

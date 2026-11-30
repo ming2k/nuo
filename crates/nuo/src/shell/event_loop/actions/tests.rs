@@ -1067,10 +1067,19 @@ mod tab_lifecycle_tests {
                 .should_quit
                 .load(std::sync::atomic::Ordering::SeqCst)
         );
-        match rx.try_recv().ok().and_then(|o| o.into_request()) {
-            Some(nuo_protocol::AgentRequest::SlashCommand(command)) => assert_eq!(command, "/new"),
-            other => panic!("expected `/new` for an empty thread, got {other:?}"),
-        }
+        // ADR-0286 §4: the recycle is the client's, so an empty thread takes the same
+        // resident subscription as a non-empty one and parks its id for replacement.
+        assert_eq!(app.session.replace_empty_thread.as_deref(), Some(sid));
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(crate::shell::client::ClientOutbound::Subscribe {
+                    target: nuo_protocol::ThreadTarget::New { .. },
+                    ..
+                })
+            ),
+            "the affordance recycles over the resident subscription, not a server reset"
+        );
     }
 
     /// ADR-0235 `[INV-TAB-16]`: hover resolves through the committed scene, and

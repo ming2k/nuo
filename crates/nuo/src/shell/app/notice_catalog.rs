@@ -156,6 +156,18 @@ pub enum ClientNotice {
     /// with no transcript row, no draft, and no receipt — the worst possible
     /// outcome, and the exact one a full-replace queue snapshot used to cause.
     SteerContentLost,
+    /// A slash spelling the vocabulary retired was submitted (`[INV-CMD-14]`,
+    /// ADR-0286): the spelling no longer names an operation on the current
+    /// thread, so nothing was dispatched and the draft is still the user's.
+    ///
+    /// This is deliberately **not** the unknown-command error. "Unknown
+    /// command: /new" would be a lie — the name is known, it was removed — and
+    /// a did-you-mean suggestion would steer the operator at a command that
+    /// does not exist. The notice names the gesture that replaced it instead.
+    RetiredSlash {
+        spelling: String,
+        guidance: &'static str,
+    },
     /// A slash-command reply that is a **reading** (ADR-0140): the answer to a
     /// question about the world at the moment it was asked.
     ///
@@ -204,6 +216,12 @@ impl ClientNotice {
                     invocation.clone()
                 },
                 detail: Some(body.clone()),
+            },
+            Self::RetiredSlash { spelling, guidance } => RenderedNotice {
+                severity: NoticeSeverity::Info,
+                topic: ClientTopic::Command.label(),
+                title: format!("{spelling} is retired — {guidance}"),
+                detail: None,
             },
             Self::LinkSendFailed => RenderedNotice {
                 severity: NoticeSeverity::Error,
@@ -564,6 +582,10 @@ mod tests {
             ClientNotice::SteerCancelRaced,
             ClientNotice::SteerMissedRoundRestored,
             ClientNotice::SteerContentLost,
+            ClientNotice::RetiredSlash {
+                spelling: "/new".to_string(),
+                guidance: "press Alt-t",
+            },
         ];
 
         for entry in &entries {
@@ -632,6 +654,10 @@ mod tests {
         }
 
         for entry in [
+            ClientNotice::RetiredSlash {
+                spelling: "/new".into(),
+                guidance: "press Alt-t",
+            },
             ClientNotice::QueuedWhilePreparing,
             ClientNotice::LocalAck {
                 topic: ClientTopic::Command,

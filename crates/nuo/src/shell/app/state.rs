@@ -38,8 +38,25 @@ pub struct SessionState {
     pub initial_init_options: nuo_protocol::ThreadInitOptions,
     /// Caller project scope remembered across reconnects and picker fallbacks.
     pub project_scope: Option<std::path::PathBuf>,
-    /// When switching threads, holds the short id of the target thread being loaded.
+    /// The short id of the thread a live switch is loading, painted as "resuming thread …".
+    ///
+    /// Written by the one resume path (`actions::sessions::switch_to_thread`, which serves
+    /// both the threads picker and `/threads <id>`); cleared by the phase hook when the
+    /// target reaches `Ready`, by the attach-failure path, and on a drain. ADR-0286 deleted
+    /// the composer spelling that used to be its only writer, which would have left this a
+    /// paint branch nothing could reach.
     pub switching_session: Option<String>,
+    /// The empty foreground thread a "start fresh" trigger is about to replace.
+    ///
+    /// ADR-0253 §5 says an empty thread is *recycled*, not left behind, and ADR-0286 §4
+    /// moved that rule out of the server: `thread.start_fresh` no longer has a slash spelling
+    /// and the server no longer offers a bare "reset in place" (its one survivor is
+    /// `/role <id> --new`, where the fresh thread is a consequence of re-staffing), so the
+    /// client owns both halves. It
+    /// cannot delete the empty thread before the replacement exists — a subscribe that the
+    /// server refuses would then leave the operator with no thread at all — so the id is
+    /// parked here and consumed by `apply_thread_subscribed`.
+    pub replace_empty_thread: Option<String>,
     /// Sessions whose last interactive round is currently running.
     pub running_sessions: std::collections::HashSet<String>,
     /// Unseen terminal outcomes (`Succeeded` / `Failed`) recorded when a thread

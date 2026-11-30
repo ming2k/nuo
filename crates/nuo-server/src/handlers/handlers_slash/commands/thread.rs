@@ -4,13 +4,13 @@ use super::super::record::{
     record_ack, record_command, record_command_with_duration, record_error,
 };
 use super::super::session_ops::{
-    fork_current_session, restore_session_runtime, start_fresh_session,
-    start_fresh_session_with_role, supersede_for_session_switch, switch_role_in_place,
+    fork_current_session, restore_session_runtime, start_fresh_session_with_role,
+    supersede_for_session_switch, switch_role_in_place,
 };
-use super::super::session_route::{SessionRoute, session_route};
 use crate::handlers::handlers_slash::SlashEnv;
 use crate::runtime::thread_driver::send_harness_state_for_session;
 use crate::transport::thread_view::{build_sessions_overview, short_session_id};
+use nuo_persistence::thread::ThreadSession;
 use nuo_protocol::{AgentResponse, CommandResult, LoopStatus};
 
 pub(crate) async fn role(mut env: SlashEnv<'_>, name: &str, args: &str, parts: &[&str]) {
@@ -168,7 +168,41 @@ pub(crate) async fn search(
     }
 }
 
-pub(crate) async fn sessions(mut env: SlashEnv<'_>, name: &str, args: &str, parts: &[&str]) {
+/// `/threads` — list, or resume the thread whose id prefix matches.
+///
+/// `[INV-CMD-14]` (ADR-0286): this is the **only** threads spelling the
+/// dispatcher admits. `/sessions`, `/session` and `/resume` were aliases of this
+/// command, and the client routed `/sessions` locally while the other two came
+/// over the wire — one action with two mechanisms, decided by which layer saw
+/// the draft first. The alias family is gone; the argument slot is this
+/// command's own.
+pub(crate) async fn threads(env: SlashEnv<'_>, name: &str, args: &str, parts: &[&str]) {
+    match parts.get(1).copied() {
+        // `/threads <id>` — the same flow the picker's Enter key drives. The
+        // retired "resume the most recent thread" guess is gone: without an id
+        // this is a listing, never a switch.
+        Some(id) => open_thread(env, name, args, id).await,
+        // Bare `/threads`: open the picker.
+        None => {
+            let overview_fut = build_sessions_overview(env.session);
+            let record_fut = record_command(
+                env.session,
+                env.resp_tx,
+                name,
+                args,
+                CommandResult::Text(String::new()),
+            );
+            let (overview, ()) = tokio::join!(overview_fut, record_fut);
+            let _ = env.resp_tx.send(AgentResponse::ThreadsOverview(overview));
+            let _ = env.resp_tx.send(AgentResponse::OpenThreadsPanel);
+        }
+    }
+}
+
+/// Switch the hosted session to the thread `target` names (an id or an id
+/// prefix), publishing the whole replaced document so a resume looks like a
+/// resume in every client.
+async fn open_thread(mut env: SlashEnv<'_>, name: &str, args: &str, target: &str) {
     let SlashEnv {
         agent,
         resp_tx,
@@ -178,162 +212,122 @@ pub(crate) async fn sessions(mut env: SlashEnv<'_>, name: &str, args: &str, part
         ref mut provider_usage,
         ..
     } = env;
-    // `/sessions` opens the picker; `/sessions <id>` opens that
-    // session directly. The retired `/resume` and `/session`
-    // spellings resolve here through the alias table, so their legacy
-    // grammar is translated first:
-    //   `/resume [id]`             → picker, or open <id>
-    //   `/session`                  → picker
-    //   `/session open|resume <id>`  → open <id> (picker without one)
-    //   `/session list`             → picker
-    //   `/session new`              → fresh session (same as `/new`)
-    //   `/session fork`             → fork (same as `/fork`)
-    //   `/session status`           → retired; error with guidance
-    let route = match session_route(name, parts) {
-        Ok(route) => route,
-        Err(message) => {
-            record_error(session, resp_tx, name, args, message).await;
-            return;
-        }
+    let Some(id) = resolve_thread_target(session, target).await else {
+        record_error(
+            session,
+            resp_tx,
+            name,
+            args,
+            format!("No thread matches `{target}`."),
+        )
+        .await;
+        return;
     };
-    match route {
-        SessionRoute::New => {
-            // Rebuild a SlashEnv whose mutable usage cell points at
-            // the same place, without partially moving `env` while
-            // fields are still read for the rest of the match.
-            let provider_usage = &mut *env.provider_usage;
-            let mut fresh_env = SlashEnv {
-                session: env.session,
-                config: env.config,
-                agent: env.agent,
-                lifecycle: env.lifecycle,
-                resp_tx: env.resp_tx,
-                provider_for_task: env.provider_for_task,
+    let current_id = session.id().await;
+    if current_id == id {
+        let status = if lifecycle.is_running().await {
+            LoopStatus::Running
+        } else {
+            LoopStatus::Idle
+        };
+        send_harness_state_for_session(resp_tx, &current_id, agent, session, status).await;
+        return;
+    }
+    supersede_for_session_switch(lifecycle, agent, resp_tx).await;
+    match session.open(&id).await {
+        Ok(()) => {
+            // Full restore of the session-scoped runtime the bootstrap skipped
+            // in Picker mode: todos, disabled tools, round counter, and
+            // ThreadStart hooks. Opening a prior session is a resume.
+            restore_session_runtime(
+                session,
+                agent,
+                resp_tx,
+                nuo_protocol::HookStartSource::Resume,
+            )
+            .await;
+            let transcript = crate::transport::serve::sync_buffer::project_transcript_for_wire(
+                session.full_transcript().await,
+            );
+            let _ = resp_tx.send(AgentResponse::ConversationReplaced {
+                // `[INV-TAB-13]`: the id being left addresses the tab.
+                previous_id: current_id.clone(),
+                thread_id: session.id().await,
+                messages: transcript,
+                commands: session.commands().await,
+                round_interrupts: session.round_interrupts().await,
+            });
+            // The live provider tracks the opened session's own provider pin
+            // (or the global default).
+            crate::handlers::handlers_provider::reapply_session_selection(
+                env.config,
+                agent,
+                provider_for_task,
+                session,
+                resp_tx,
                 provider_usage,
-                mcp_runtime: env.mcp_runtime,
-                workspace_security: env.workspace_security,
-                shared_additional_roots: env.shared_additional_roots,
-                shared_confinement: env.shared_confinement,
-                skills_registry: env.skills_registry,
-                req_tx_for_commands: env.req_tx_for_commands,
-                startup: env.startup,
-                ui: env.ui,
-                extra_commands: env.extra_commands,
-                websearch_shared: env.websearch_shared,
-                background_jobs: env.background_jobs,
-            };
-            start_fresh_session(&mut fresh_env, name, args).await;
-        }
-        SessionRoute::Fork => {
-            fork_current_session(session, resp_tx, name, args).await;
-        }
-        SessionRoute::Status => {
-            record_error(
+            )
+            .await;
+            record_command(
                 session,
                 resp_tx,
                 name,
                 args,
-                "/session status is retired. Session id, counts, and timestamps now live \
-                 in the /sessions info view (press i in the picker).",
+                CommandResult::Text(format!(
+                    "Opened thread {}.",
+                    short_session_id(&session.id().await)
+                )),
+            )
+            .await;
+            send_harness_state_for_session(
+                resp_tx,
+                &session.id().await,
+                agent,
+                session,
+                LoopStatus::Idle,
             )
             .await;
         }
-        SessionRoute::Open(target_id) => match target_id {
-            // `/sessions <id>` (and the legacy `/resume <id>`,
-            // `/session open <id>`, `/session list`) — the same flow
-            // the picker's Enter key drives. Without an id, the
-            // picker (the old "resume most recent" guess is gone).
-            Some(id) => {
-                let current_id = session.id().await;
-                if current_id == id {
-                    let status = if lifecycle.is_running().await {
-                        LoopStatus::Running
-                    } else {
-                        LoopStatus::Idle
-                    };
-                    send_harness_state_for_session(resp_tx, &current_id, agent, session, status)
-                        .await;
-                    return;
-                }
-                supersede_for_session_switch(lifecycle, agent, resp_tx).await;
-                match session.open(id).await {
-                    Ok(()) => {
-                        // Full restore of the session-scoped runtime the
-                        // bootstrap skipped in Picker mode: todos,
-                        // disabled tools, round counter, and ThreadStart
-                        // hooks. Opening a prior session is a resume.
-                        restore_session_runtime(
-                            session,
-                            agent,
-                            resp_tx,
-                            nuo_protocol::HookStartSource::Resume,
-                        )
-                        .await;
-                        let transcript =
-                            crate::transport::serve::sync_buffer::project_transcript_for_wire(
-                                session.full_transcript().await,
-                            );
-                        let _ = resp_tx.send(AgentResponse::ConversationReplaced {
-                            // `[INV-TAB-13]`: the id being left addresses the tab.
-                            previous_id: current_id.clone(),
-                            thread_id: session.id().await,
-                            messages: transcript,
-                            commands: session.commands().await,
-                            round_interrupts: session.round_interrupts().await,
-                        });
-                        // The live provider tracks the opened session's
-                        // own provider pin (or the global default).
-                        crate::handlers::handlers_provider::reapply_session_selection(
-                            env.config,
-                            agent,
-                            provider_for_task,
-                            session,
-                            resp_tx,
-                            provider_usage,
-                        )
-                        .await;
-                        record_command(
-                            session,
-                            resp_tx,
-                            name,
-                            args,
-                            CommandResult::Text(format!(
-                                "Opened session {}.",
-                                short_session_id(&session.id().await)
-                            )),
-                        )
-                        .await;
-                        send_harness_state_for_session(
-                            resp_tx,
-                            &session.id().await,
-                            agent,
-                            session,
-                            LoopStatus::Idle,
-                        )
-                        .await;
-                    }
-                    Err(error) => {
-                        record_error(session, resp_tx, name, args, error).await;
-                    }
-                }
-            }
-            None => {
-                // No id (bare `/sessions`, `/session list`, or a
-                // legacy open/resume without one): open the picker.
-                let overview_fut = build_sessions_overview(session);
-                let record_fut = record_command(
-                    session,
-                    resp_tx,
-                    name,
-                    args,
-                    CommandResult::Text(String::new()),
-                );
-                let (overview, ()) = tokio::join!(overview_fut, record_fut);
-                let _ = resp_tx.send(AgentResponse::ThreadsOverview(overview));
-                let _ = resp_tx.send(AgentResponse::OpenThreadsPanel);
-            }
-        },
+        Err(error) => {
+            record_error(session, resp_tx, name, args, error).await;
+        }
     }
+}
+
+/// Resolve a thread id or unambiguous id prefix to a stored thread id.
+///
+/// An exact id always wins. A prefix that matches more than one thread is
+/// ambiguous and resolves to nothing: silently picking the first match would
+/// resume a thread the operator cannot see, which is the same class of defect as
+/// dropping the argument entirely.
+pub(crate) async fn resolve_thread_target(session: &ThreadSession, target: &str) -> Option<String> {
+    let ids = build_sessions_overview(session)
+        .await
+        .into_iter()
+        .map(|row| row.id);
+    resolve_target_from_ids(ids, target)
+}
+
+/// Match `target` against a set of thread ids: exact first, then an unambiguous prefix.
+///
+/// An exact id wins outright — it is the only reading that cannot be a coincidence, even when
+/// it happens to be a prefix of a *different* thread's id. A prefix matching more than one
+/// thread resolves to nothing: silently picking the first would resume a thread the operator
+/// cannot see, which is the same class of defect as dropping the argument.
+pub(crate) fn resolve_target_from_ids(
+    ids: impl Iterator<Item = String>,
+    target: &str,
+) -> Option<String> {
+    let ids: Vec<String> = ids.collect();
+    if let Some(exact) = ids.iter().find(|id| id.as_str() == target) {
+        return Some(exact.clone());
+    }
+    let mut prefixes = ids.into_iter().filter(|id| id.starts_with(target));
+    let first = prefixes.next()?;
+    if prefixes.next().is_some() {
+        return None;
+    }
+    Some(first)
 }
 
 pub(crate) async fn fork(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
@@ -365,12 +359,4 @@ pub(crate) async fn tree(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&s
         ),
     )
     .await;
-}
-
-pub(crate) async fn new_session(mut env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&str]) {
-    // `/new` never wipes anything in place: it starts a fresh session
-    // and leaves the current one on disk (resumable via `/sessions`
-    // or `/session open`). The retired `/clear` resolves here through
-    // the alias table, so old muscle memory gets the safe semantics.
-    start_fresh_session(&mut env, name, args).await;
 }

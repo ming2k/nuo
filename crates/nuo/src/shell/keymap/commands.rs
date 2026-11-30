@@ -37,7 +37,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Global,
         bindings: &[Key::BACKTAB],
-        slash: Some("/focus"),
+        // No slash spelling: focus is a chord, not a command.
+        slash: None,
         availability: avail_thread,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Safe,
@@ -50,7 +51,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Session,
         bindings: &[],
-        slash: Some("/interrupt"),
+        // No slash spelling: interrupting is a chord (Esc Esc), not a command.
+        slash: None,
         availability: avail_running,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Cautious,
@@ -63,7 +65,10 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Global,
         scope: Scope::Global,
         bindings: &[Key::CTRL_C],
-        slash: Some("/exit"),
+        // No slash spelling: quitting is a client gesture, and `[INV-CMD-14]` (ADR-0286)
+        // retired `/exit` because its payload was an instruction to this front end, not an
+        // operation on the thread.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -89,11 +94,13 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Global,
         scope: Scope::Global,
         bindings: &[Key::ALT_T],
-        slash: Some("/new"),
+        // No slash spelling: creating a thread has no subject, so it was never a command
+        // ([INV-CMD-14], ADR-0286). The chord was always the real trigger.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Open a new thread in a new tab (Alt-t / /new)",
+        description: "Open a new thread in a new tab (Alt-t)",
     },
     CommandSpec {
         id: CommandId::KillThread,
@@ -102,7 +109,9 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Session,
         bindings: &[],
-        slash: Some("/kill"),
+        // No slash spelling: ending a thread is a palette entry that sends
+        // `AgentRequest::EndThread`; `/kill` never existed as a command.
+        slash: None,
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Dangerous,
@@ -161,7 +170,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Composer,
         bindings: &[Key::ENTER],
-        slash: Some("/send"),
+        // No slash spelling: sending is Enter.
+        slash: None,
         availability: avail_idle_composer,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Safe,
@@ -187,7 +197,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Composer,
         bindings: &[],
-        slash: Some("/steer"),
+        // No slash spelling: steering is Enter in steer mode.
+        slash: None,
         availability: avail_running,
         disclosure: DisclosurePriority::L0Footer,
         danger: DangerLevel::Cautious,
@@ -213,7 +224,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Session,
         scope: Scope::Composer,
         bindings: &[Key::CTRL_R],
-        slash: Some("/history"),
+        // No slash spelling: history recall is Ctrl-R.
+        slash: None,
         availability: avail_thread,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -223,11 +235,14 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::NavigateSession,
         label: "Session",
-        hint: "/session",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/session"),
+        // No slash spelling: `/session` was an alias of `/threads` and is retired
+        // ([INV-CMD-14], ADR-0286). This entry returns to the thread scene, which is
+        // navigation, not a command.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -262,11 +277,12 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::OpenQueue,
         label: "Queue (Outbox)",
-        hint: "/queue",
+        hint: "Ctrl-q",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[Key::CTRL_Q],
-        slash: Some("/queue"),
+        // No slash spelling: the outbox is a modal chord; `/queue` was never a command.
+        slash: None,
         availability: avail_session,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
@@ -470,10 +486,10 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::OpenSessions,
         label: "Threads",
-        hint: "/threads",
+        hint: "Alt-s",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
-        bindings: &[],
+        bindings: &[Key::ALT_S],
         slash: Some("/threads"),
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
@@ -488,7 +504,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Actions,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/queue block"),
+        // No slash spelling: the queue is toggled by a typed request, not a command.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Cautious,
@@ -501,7 +518,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Actions,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/queue clear"),
+        // No slash spelling: the queue is cleared by a typed request, not a command.
+        slash: None,
         availability: avail_queue_nonempty,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Dangerous,
@@ -540,7 +558,8 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Actions,
         scope: Scope::Global,
         bindings: &[],
-        slash: Some("/redraw"),
+        // No slash spelling: redraw is a client key, not a command.
+        slash: None,
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,

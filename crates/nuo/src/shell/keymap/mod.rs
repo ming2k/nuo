@@ -441,7 +441,10 @@ impl LiveHint {
 }
 
 /// The canonical global chords a user may remap via the `[keybindings]` config.
-fn canonical_global_chord(cmd: CommandId) -> Option<Key> {
+///
+/// `pub(crate)` for the router's chord-coverage gate: every chord this returns Some for must
+/// also reach an action, or a registered (and remappable) chord silently does nothing.
+pub(crate) fn canonical_global_chord(cmd: CommandId) -> Option<Key> {
     match cmd {
         CommandId::CommandPalette => Some(Key::CTRL_SHIFT_P),
         CommandId::Quit => Some(Key::CTRL_C),
@@ -463,6 +466,11 @@ fn canonical_global_chord(cmd: CommandId) -> Option<Key> {
         CommandId::ToggleFocusPlane => Some(Key::BACKTAB),
         CommandId::OpenQueue => Some(Key::CTRL_Q),
         CommandId::OpenNotices => Some(Key::ALT_O),
+        // The threads picker's own chord. ADR-0286 retired the `/resume` / `/session` /
+        // `/sessions` spellings that used to be the only way in; a picker reachable by
+        // spelling but by no chord is a capability that only exists for people who read the
+        // changelog.
+        CommandId::OpenSessions => Some(Key::ALT_S),
         CommandId::OpenHelp => Some(Key::F1),
         _ => None,
     }
@@ -486,6 +494,8 @@ fn canonical_global_key(key: Key) -> Option<CommandId> {
         Some(CommandId::OpenQueue)
     } else if key == Key::ALT_O {
         Some(CommandId::OpenNotices)
+    } else if key == Key::ALT_S {
+        Some(CommandId::OpenSessions)
     } else if key == Key::ESC {
         Some(CommandId::CancelOrBack)
     } else if key == Key::CTRL_C {
@@ -516,6 +526,7 @@ pub fn command_id_from_name(name: &str) -> Option<CommandId> {
         }
         "interrupt" | "interrupt_task" | "interrupt-task" => CommandId::InterruptTask,
         "quit" | "quit_nuo" | "quit-nuo" => CommandId::Quit,
+        "open_sessions" | "open-sessions" | "threads" => CommandId::OpenSessions,
         "close_tab" | "close-tab" | "close" => CommandId::CloseTab,
         "new_tab" | "new-tab" | "new_thread" | "new" => CommandId::NewTab,
         "dashboard" | "navigate_dashboard" => CommandId::NavigateDashboard,

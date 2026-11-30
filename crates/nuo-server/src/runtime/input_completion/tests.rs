@@ -120,56 +120,77 @@ async fn slash_subcommand_options_expand_and_filter() {
 async fn slash_aliases_are_first_class_candidates() {
     let engine = InputCompletionEngine::new(catalog(), PathBuf::from("."));
 
-    // Typing `/resum` surfaces the alias `/resume` under its own label
-    // (the user's spelling is preserved in the menu), but accepting it
-    // commits the canonical `/sessions`: `insert_text` is the target and
-    // `alias_of` marks the row so frontends render it distinctly.
+    // Typing `/unconfin` surfaces the alias `/unconfined` under its own label (the user's
+    // spelling is preserved in the menu), but accepting it commits the canonical
+    // `/confinement`: `insert_text` is the target and `alias_of` marks the row so frontends
+    // render it distinctly.
     let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(20, "/resum".into(), 6).await
+        engine.complete(20, "/unconfin".into(), 9).await
     else {
         panic!("unexpected response")
     };
-    let resume_row = items
+    let alias_row = items
         .iter()
-        .find(|i| i.label == "/resume")
-        .expect("alias /resume surfaces for prefix /resum");
-    assert_eq!(resume_row.kind, InputCompletionKind::SlashAlias);
-    assert_eq!(resume_row.insert_text, "/threads");
-    assert_eq!(resume_row.alias_of.as_deref(), Some("/threads"));
+        .find(|i| i.label == "/unconfined")
+        .expect("alias /unconfined surfaces for prefix /unconfin");
+    assert_eq!(alias_row.kind, InputCompletionKind::SlashAlias);
+    assert_eq!(alias_row.insert_text, "/confinement");
+    assert_eq!(alias_row.alias_of.as_deref(), Some("/confinement"));
     assert_eq!(
-        resume_row.description, "Browse or resume past threads",
+        alias_row.description,
+        "Toggle workspace filesystem confinement (confine file tools to workspace)",
         "description is the target's plain summary — no inline (alias …) prose"
     );
     // The flyout doc is the target's spec.
     assert_eq!(
-        resume_row.command.as_ref().map(|spec| spec.name.as_str()),
-        Some("/threads")
+        alias_row.command.as_ref().map(|spec| spec.name.as_str()),
+        Some("/confinement")
     );
 
-    // The canonical command row exists alongside, with plain summary and
-    // no alias marker.
-    let threads_row = items
-        .iter()
-        .find(|i| i.label == "/threads")
-        .expect("canonical /threads also offered");
-    assert_eq!(threads_row.kind, InputCompletionKind::Intent);
-    assert_eq!(threads_row.alias_of, None);
-    assert_eq!(threads_row.insert_text, "/threads");
-
-    // Exact alias input behaves identically: the row stays the alias
-    // label, the committed edit is the canonical target.
+    // Exact alias input behaves identically: the row stays the alias label, the committed
+    // edit is the canonical target.
     let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(21, "/resume".into(), 7).await
+        engine.complete(21, "/jail".into(), 5).await
     else {
         panic!("unexpected response")
     };
     let row = items
         .iter()
-        .find(|i| i.label == "/resume")
+        .find(|i| i.label == "/jail")
         .expect("alias row persists at exact match");
     assert_eq!(row.kind, InputCompletionKind::SlashAlias);
-    assert_eq!(row.insert_text, "/threads");
-    assert_eq!(row.alias_of.as_deref(), Some("/threads"));
+    assert_eq!(row.insert_text, "/confinement");
+    assert_eq!(row.alias_of.as_deref(), Some("/confinement"));
+}
+
+/// `[INV-CMD-14]` (ADR-0286): the retired spellings must not surface as completion rows.
+///
+/// An alias row is an *advertisement*: it says "accepting this commits that command". A
+/// retired name offered in the popup is worse than an absent one, because the popup is the
+/// only place a user learns the vocabulary by accident.
+#[tokio::test]
+async fn retired_spellings_are_not_offered_by_completion() {
+    let engine = InputCompletionEngine::new(catalog(), PathBuf::from("."));
+    for (input, cursor) in [("/resum", 6), ("/new", 4), ("/exit", 5), ("/session", 8)] {
+        let AgentResponse::ComposerCompletions { items, .. } =
+            engine.complete(30, input.into(), cursor).await
+        else {
+            panic!("unexpected response")
+        };
+        for retired in [
+            "/resume",
+            "/session",
+            "/sessions",
+            "/new",
+            "/thread",
+            "/exit",
+        ] {
+            assert!(
+                !items.iter().any(|i| i.label == retired),
+                "{retired} is retired but completion offers it for `{input}`"
+            );
+        }
+    }
 }
 
 #[tokio::test]

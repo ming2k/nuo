@@ -125,6 +125,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             tui_config: nuo_view::tui_config::TuiConfig::default(),
             sessions_overview: Vec::new(),
             switching_session: None,
+            replace_empty_thread: None,
             host_sessions: Vec::new(),
             queue_blocked_sessions: std::collections::HashSet::new(),
             running_sessions: std::collections::HashSet::new(),

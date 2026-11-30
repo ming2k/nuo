@@ -9,10 +9,6 @@ pub(super) fn request_may_mutate_context(req: &AgentRequest) -> bool {
             matches!(
                 name,
                 "/compact"
-                    | "/new"
-                    | "/clear"
-                    | "/resume"
-                    | "/session"
                     | "/fork"
                     | "/retry"
                     | "/unsend"

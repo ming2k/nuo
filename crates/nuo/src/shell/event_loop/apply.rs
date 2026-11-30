@@ -1921,7 +1921,7 @@ fn apply_stamp_turn_prompt(messages: &mut [TranscriptMessage], round: u64) {
 /// - The caret lands at the end, ready for `Backspace`, and the completion
 ///   dismissal is latched exactly as a programmatic replacement would do, so the
 ///   popup does not flash open over the restored text.
-fn restore_rejected_command_draft(app: &mut App, invocation: String) {
+pub(crate) fn restore_rejected_command_draft(app: &mut App, invocation: String) {
     if !app.composer.input.is_empty() {
         return;
     }

@@ -536,6 +536,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             // initial thread readiness is projected directly from `session_phase`
             // (ADR-0133) rather than pretending a cold boot is switching sessions.
             switching_session: None,
+            replace_empty_thread: None,
             persistence_health: None,
             server_phase: boot.server_phase_init,
             server_phase_since: std::time::Instant::now(),

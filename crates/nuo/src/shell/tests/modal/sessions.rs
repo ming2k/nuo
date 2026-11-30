@@ -104,6 +104,71 @@ async fn open_selected_session_switches_to_another_thread_via_client_tab_and_run
             .should_quit
             .load(std::sync::atomic::Ordering::SeqCst)
     );
+    // The switch is a real subscribe round trip, so the chrome paints "resuming thread …"
+    // until the phase hook clears it (ADR-0286 §3 moved this flag's writer from the retired
+    // composer spelling to the one resume path both the picker and `/threads <id>` use).
+    assert_eq!(
+        app.session.switching_session.as_deref(),
+        Some(crate::shell::session::short_session_id(target_sid).as_str()),
+        "a resume must be visible while it is in flight"
+    );
+}
+
+/// `/threads <id>` and the picker's Enter are the same action (`[INV-VERB-02]`).
+///
+/// ADR-0286 §3: the two used to differ — the picker switched, the spelling dropped its
+/// argument and opened the picker instead — so the documented `/threads <id>` signature was
+/// unreachable from the composer.
+#[tokio::test]
+async fn slash_threads_with_an_id_takes_the_picker_path() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+    let current_sid = "session-1";
+    let target_sid = "0195abc";
+    app.session.current_session_id = current_sid.to_string();
+    app.open_tab(crate::shell::surfaces::ClientTab::thread(
+        current_sid,
+        None::<String>,
+    ));
+    app.session.sessions_overview = vec![nuo_protocol::ThreadOverview {
+        id: target_sid.to_string(),
+        title: Some("Target Task".into()),
+        overview: "Target Task".into(),
+        created_at: 100,
+        updated_at: 200,
+        message_count: 3,
+        active: false,
+        parent_id: None,
+        origin: nuo_protocol::ThreadOrigin::Trunk,
+        digest: None,
+    }];
+
+    let action = crate::shell::action_routes::resolve("/threads 0195abc");
+    assert!(
+        matches!(action, crate::shell::input::InputAction::OpenThreadById(_)),
+        "the argument must reach the route, got {action:?}"
+    );
+    crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        action,
+        current_sid,
+    )
+    .await;
+
+    assert_eq!(app.session.current_session_id, target_sid);
+    assert!(
+        app.surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .any(|t| t.thread_id() == Some(target_sid)),
+        "the target thread gets the tab the picker would have opened"
+    );
+    assert_eq!(
+        app.session.switching_session.as_deref(),
+        Some(crate::shell::session::short_session_id(target_sid).as_str())
+    );
 }
 
 #[tokio::test]
@@ -460,7 +525,7 @@ async fn open_selected_session_appends_new_tab_when_current_tab_has_messages() {
 }
 
 #[tokio::test]
-async fn create_new_session_resets_in_place_when_empty_and_switches_to_new_when_non_empty() {
+async fn create_new_session_recycles_an_empty_thread_and_mounts_a_new_one_when_non_empty() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     app.link.tx = tx;
@@ -473,7 +538,11 @@ async fn create_new_session_resets_in_place_when_empty_and_switches_to_new_when_
     ));
     assert!(app.is_current_thread_empty());
 
-    // 1. In empty tab: pressing 'N' should send /new to reset in-place
+    // 1. In an empty tab the thread is *recycled* (ADR-0253 §5), and the recycle is the
+    //    client's now (ADR-0286 §4): one resident subscription, and the empty thread's id
+    //    parked for replacement. It used to send `SlashCommand("/new")` to a server that
+    //    reset the session in place — a second mechanism for one action, with different
+    //    persistence consequences.
     crate::shell::event_loop::actions::dispatch_action_for_test(
         &mut app,
         &runtime,
@@ -487,15 +556,22 @@ async fn create_new_session_resets_in_place_when_empty_and_switches_to_new_when_
             .should_quit
             .load(std::sync::atomic::Ordering::SeqCst)
     );
-    let req = rx
-        .try_recv()
-        .expect("/new sent for empty thread")
-        .into_request()
-        .expect("domain request");
-    match req {
-        nuo_protocol::AgentRequest::SlashCommand(cmd) => assert_eq!(cmd, "/new"),
-        other => panic!("expected /new slash command, got {other:?}"),
-    }
+    assert_eq!(
+        app.session.replace_empty_thread.as_deref(),
+        Some(empty_sid),
+        "the empty thread is parked for replacement, not deleted yet: a refused subscribe \
+         must not leave the operator with no thread"
+    );
+    assert!(
+        matches!(
+            rx.try_recv(),
+            Ok(crate::shell::client::ClientOutbound::Subscribe {
+                target: nuo_protocol::ThreadTarget::New { .. },
+                ..
+            })
+        ),
+        "an empty thread recycles over the same resident subscription the non-empty path uses"
+    );
 
     // 2. In non-empty tab: pressing 'N' should subscribe a new thread in-place (ADR-0251)
     app.threads
@@ -532,208 +608,92 @@ async fn create_new_session_resets_in_place_when_empty_and_switches_to_new_when_
     );
 }
 
+/// `[INV-CMD-14]` (ADR-0286): `/new` is retired, and the refusal is **non-destructive**.
+///
+/// Three things have to hold at once, or the refusal is worse than the command it replaced:
+/// the draft comes back (a typo costs one edit, not a retype), the notice names the chord,
+/// and nothing reaches the wire — a refused spelling must not become a model turn.
 #[tokio::test]
-async fn slash_new_command_resets_in_place_when_empty_and_switches_to_new_tab_when_non_empty() {
+async fn retired_new_is_refused_without_reaching_the_wire() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     app.link.tx = tx;
     let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
-    let sid = "session-test-1";
+    let sid = "session-retired-new";
     app.session.current_session_id = sid.to_string();
     app.open_tab(crate::shell::surfaces::ClientTab::thread(
         sid,
         None::<String>,
     ));
-    let session = crate::shell::HookStartSource::Remote {
-        session_id: sid.to_string(),
-    };
-    assert!(app.is_current_thread_empty());
 
-    // 1. In empty tab: "/new" should send /new to reset in-place
-    super::event_loop::handle_send_slash(&mut app, &runtime, &session, "/new".to_string()).await;
-
-    assert!(
-        !app.link
-            .should_quit
-            .load(std::sync::atomic::Ordering::SeqCst)
-    );
-    let req = rx
-        .try_recv()
-        .expect("/new sent for empty thread")
-        .into_request()
-        .expect("domain request");
-    match req {
-        nuo_protocol::AgentRequest::SlashCommand(cmd) => assert_eq!(cmd, "/new"),
-        other => panic!("expected /new slash command, got {other:?}"),
-    }
-
-    // 2. In a non-empty tab, `/new` must not send the destructive in-place reset; it mounts
-    //    a fresh thread in a new tab — over the live multiplexed connection, exactly like
-    //    the TabBar's `+` and `Alt-t` ([INV-VERB-02], ADR-0251, ADR-0252 step 5).
-    app.threads.messages.clear();
-    app.threads
-        .messages
-        .push(nuo_view::model::document::TranscriptMessage::new(
-            nuo_tool::Role::User,
-            "Crucial conversation",
-        ));
-    assert!(!app.is_current_thread_empty());
-    // Drain the first trigger's frame so the assertion below sees only this one.
-    let _ = rx.try_recv();
-
-    super::event_loop::handle_send_slash(&mut app, &runtime, &session, "/new".to_string()).await;
-
-    assert!(
-        !app.link
-            .should_quit
-            .load(std::sync::atomic::Ordering::SeqCst),
-        "no teardown: the TUI must not re-attach, which would discard every resident workspace"
-    );
+    // The route decides the action; the composer only carries it.
+    let action = crate::shell::action_routes::resolve("/new");
     assert!(
         matches!(
-            rx.try_recv(),
-            Ok(crate::shell::client::ClientOutbound::Subscribe {
-                target: nuo_protocol::ThreadTarget::New { .. },
-                ..
-            })
+            action,
+            crate::shell::input::InputAction::RetiredSlash { .. }
         ),
-        "a non-empty thread gets a resident subscription, not a reset"
+        "`/new` must be refused by the routing table, not forwarded: got {action:?}"
     );
-    // No destructive in-place reset was sent.
-    assert!(rx.try_recv().is_err());
-    // Existing messages are preserved.
-    assert_eq!(app.threads.messages.len(), 1);
-    assert_eq!(app.threads.messages[0].raw, "Crucial conversation");
-}
 
-#[tokio::test]
-async fn slash_new_with_prompt_queues_opening_prompt_on_resident_subscription_when_non_empty() {
-    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    app.link.tx = tx;
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
-    let sid = "session-test-2";
-    app.session.current_session_id = sid.to_string();
-    app.open_tab(crate::shell::surfaces::ClientTab::thread(
-        sid,
-        None::<String>,
-    ));
-    let session = crate::shell::HookStartSource::Remote {
-        session_id: sid.to_string(),
-    };
-
-    app.threads
-        .messages
-        .push(nuo_view::model::document::TranscriptMessage::new(
-            nuo_tool::Role::User,
-            "Prior turn",
-        ));
-    assert!(!app.is_current_thread_empty());
-
-    super::event_loop::handle_send_slash(
-        &mut app,
-        &runtime,
-        &session,
-        "/new optimize memory allocations".to_string(),
-    )
-    .await;
-
-    assert!(
-        !app.link
-            .should_quit
-            .load(std::sync::atomic::Ordering::SeqCst),
-        "the opening prompt rides the subscription, not a teardown"
-    );
-    assert!(
-        matches!(
-            rx.try_recv(),
-            Ok(crate::shell::client::ClientOutbound::Subscribe {
-                target: nuo_protocol::ThreadTarget::New { .. },
-                ..
-            })
-        ),
-        "a resident subscription carries the new thread"
-    );
-    match app.composer.pending_prompts.as_slice() {
-        [nuo_protocol::AgentRequest::Prompt { text, .. }] => {
-            assert_eq!(text, "optimize memory allocations")
-        }
-        other => panic!("expected the opening prompt to be queued, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn slash_session_new_behaves_identically_to_slash_new() {
-    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    app.link.tx = tx;
-    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
-    let sid = "session-canonical-test";
-    app.session.current_session_id = sid.to_string();
-    app.open_tab(crate::shell::surfaces::ClientTab::thread(
-        sid,
-        None::<String>,
-    ));
-    let session = crate::shell::HookStartSource::Remote {
-        session_id: sid.to_string(),
-    };
-
-    app.threads
-        .messages
-        .push(nuo_view::model::document::TranscriptMessage::new(
-            nuo_tool::Role::User,
-            "Active dialogue",
-        ));
-    assert!(!app.is_current_thread_empty());
-
-    super::event_loop::handle_send_slash(&mut app, &runtime, &session, "/session new".to_string())
+    crate::shell::event_loop::actions::dispatch_action_for_test(&mut app, &runtime, action, sid)
         .await;
 
     assert!(
+        rx.try_recv().is_err(),
+        "a retired spelling must not reach the server: it is not a prompt and it is not a command"
+    );
+    assert!(
         !app.link
             .should_quit
             .load(std::sync::atomic::Ordering::SeqCst),
-        "/session new must not request a runner quit"
+        "the refusal must not tear the client down"
+    );
+    assert_eq!(
+        app.composer.input, "/new",
+        "[INV-CMD-03]: nothing ran, so the draft is still the user's"
     );
     assert!(
-        matches!(
-            rx.try_recv(),
-            Ok(crate::shell::client::ClientOutbound::Subscribe {
-                target: nuo_protocol::ThreadTarget::New { .. },
-                ..
-            })
-        ),
-        "/session new mounts a resident thread, identical to /new and to the TabBar's +"
+        app.notice_lines()
+            .iter()
+            .any(|line| line.text.contains("Alt-t")),
+        "the notice must name the gesture that replaced the spelling"
     );
 }
 
+/// The argument form is refused **whole**: `/new <prompt>` used to carry the prompt into a
+/// fresh thread, and losing that text would turn an honest refusal into data loss.
 #[tokio::test]
-async fn slash_new_with_round_count_greater_than_zero_opens_new_tab() {
+async fn retired_new_hands_back_the_whole_draft() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     app.link.tx = tx;
     let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
-    let sid = "session-rounds-test";
+    let sid = "session-retired-new-prompt";
     app.session.current_session_id = sid.to_string();
     app.open_tab(crate::shell::surfaces::ClientTab::thread(
         sid,
         None::<String>,
     ));
-    let session = crate::shell::HookStartSource::Remote {
-        session_id: sid.to_string(),
-    };
 
-    app.threads.messages.clear();
-    app.threads.round_count = 1;
-    assert!(!app.is_current_thread_empty());
+    let draft = "/new optimize memory allocations";
+    crate::shell::event_loop::actions::dispatch_action_for_test(
+        &mut app,
+        &runtime,
+        crate::shell::action_routes::resolve(draft),
+        sid,
+    )
+    .await;
 
-    super::event_loop::handle_send_slash(&mut app, &runtime, &session, "/new".to_string()).await;
-
-    assert!(
-        !app.link
-            .should_quit
-            .load(std::sync::atomic::Ordering::SeqCst),
-        "mounting a tab must not cost the TUI its resident workspaces"
+    assert_eq!(
+        app.composer.input, draft,
+        "the whole draft comes back, arguments included"
+    );
+    assert!(app.composer.pending_prompts.is_empty());
+    assert_eq!(
+        app.composer.cursor_position,
+        draft.len(),
+        "caret at the end, ready for the edit"
     );
 }
 
@@ -888,4 +848,133 @@ fn stale_tab_retirement_is_keyed_on_the_gone_id_only() {
     )]);
     assert!(!super::runner::retire_preserved_tab(&mut again, "gone"));
     assert_eq!(again.unwrap().len(), 1);
+}
+
+/// `[INV-VERB-02]` / ADR-0286 §4: the empty thread a "start fresh" trigger parked is
+/// *actually* recycled when the server confirms the new subscription.
+///
+/// The half that matters is the pairing: the old tab becomes the new thread's tab (one tab
+/// change, not two) and the empty thread is discarded only now — after the replacement
+/// exists — so a refused subscribe can never leave the operator with no thread at all.
+#[test]
+fn a_parked_empty_thread_is_recycled_when_the_subscription_lands() {
+    let mut app = crate::shell::tests::new_app_for_relay_tests();
+    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.link.tx = tx;
+
+    let old = "empty-thread";
+    app.session.current_session_id = old.to_string();
+    app.session.live_session_id = old.to_string();
+    app.open_tab(crate::shell::surfaces::ClientTab::thread(
+        old,
+        None::<String>,
+    ));
+    assert!(app.is_current_thread_empty());
+    app.session.replace_empty_thread = Some(old.to_string());
+
+    let new = "minted-thread";
+    let _ = crate::shell::event_loop::apply::apply(
+        &mut app,
+        &runtime,
+        crate::shell::event_loop::mutations::AppMutation::ThreadSubscribed {
+            thread_id: new.to_string(),
+            phase: nuo_protocol::ThreadPhase::Ready,
+        },
+    );
+
+    assert!(
+        matches!(
+            rx.try_recv().ok().and_then(|o| o.into_request()),
+            Some(nuo_protocol::AgentRequest::DeleteThread { id }) if id == old
+        ),
+        "the empty thread is discarded, and only after the replacement exists"
+    );
+    assert!(
+        app.surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .any(|t| t.thread_id() == Some(new)),
+        "the new thread owns a tab"
+    );
+    assert!(
+        !app.surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .any(|t| t.thread_id() == Some(old)),
+        "the empty thread's tab is reused, not left behind"
+    );
+    assert_eq!(
+        app.surfaces.surfaces.tabs().len(),
+        1,
+        "one tab change, not two"
+    );
+    assert_eq!(app.session.current_session_id, new);
+    assert!(app.session.replace_empty_thread.is_none());
+}
+
+/// `[INV-INSTANCE-05]` / ADR-0247: the parked empty thread is **re-checked** before it is
+/// discarded.
+///
+/// The window is small but real: `Alt-t` subscribes, and before the server's
+/// `ThreadSubscribed` lands a keystroke can make the "empty" thread non-empty. Deleting it
+/// then would destroy dialogue that the user just wrote, so the recycle declines and the
+/// fresh thread simply gets its own tab.
+#[test]
+fn a_parked_thread_that_gained_dialogue_is_not_discarded() {
+    let mut app = crate::shell::tests::new_app_for_relay_tests();
+    let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.link.tx = tx;
+
+    let old = "racy-thread";
+    app.session.current_session_id = old.to_string();
+    app.session.live_session_id = old.to_string();
+    app.open_tab(crate::shell::surfaces::ClientTab::thread(
+        old,
+        None::<String>,
+    ));
+    app.session.replace_empty_thread = Some(old.to_string());
+    // The race: prose arrives in the old thread while the subscribe is in flight.
+    app.threads
+        .messages
+        .push(nuo_view::model::document::TranscriptMessage::new(
+            nuo_tool::Role::User,
+            "do not lose me",
+        ));
+
+    let _ = crate::shell::event_loop::apply::apply(
+        &mut app,
+        &runtime,
+        crate::shell::event_loop::mutations::AppMutation::ThreadSubscribed {
+            thread_id: "fresh-thread".to_string(),
+            phase: nuo_protocol::ThreadPhase::Ready,
+        },
+    );
+
+    assert!(
+        !matches!(
+            rx.try_recv().ok().and_then(|o| o.into_request()),
+            Some(nuo_protocol::AgentRequest::DeleteThread { .. })
+        ),
+        "a thread that acquired dialogue must never be deleted by the recycle"
+    );
+    assert!(
+        app.surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .any(|t| t.thread_id() == Some(old)),
+        "the survivor keeps its tab"
+    );
+    assert!(
+        app.surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .any(|t| t.thread_id() == Some("fresh-thread")),
+        "and the fresh thread gets its own"
+    );
 }

@@ -198,11 +198,11 @@ fn resolved_slash_len_matches_builtin_command_without_args() {
 
 #[test]
 fn resolved_slash_len_covers_only_the_command_token_not_args() {
-    // `/sessions abc` — only `/sessions` (9 bytes) is the resolved command;
-    // the argument tail is excluded so the accent stops at the token.
+    // `/permissions clear` — only `/permissions` (12 bytes) is the resolved
+    // command; the argument tail is excluded so the accent stops at the token.
     assert_eq!(
-        resolved_slash_command_len("/sessions abc", &test_command_catalog()),
-        Some(9)
+        resolved_slash_command_len("/permissions clear", &test_command_catalog()),
+        Some(12)
     );
 }
 
@@ -323,15 +323,15 @@ fn anchor_clamps_a_stale_highlight_into_range() {
 #[test]
 fn anchor_clears_the_highlight_when_no_menu_is_rendered() {
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
-    app.composer.input = "/sessions".to_string();
+    app.composer.input = "/threads".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     let completions = app.completions();
-    // `/sessions` is a real command: its exact match is the composer text.
+    // `/threads` is a real command: its exact match is the composer text.
     assert!(
         completions
             .iter()
             .any(|c| c.label == app.composer.input && c.replace_end == app.composer.input.len()),
-        "`/sessions` should be among its own candidates"
+        "`/threads` should be among its own candidates"
     );
     app.composer.suggestion_index = Some(0);
     app.anchor_completion_selection(&completions);
@@ -347,10 +347,10 @@ fn anchor_clears_the_highlight_when_no_menu_is_rendered() {
 #[test]
 fn completion_trigger_text_present_matches_the_composer_state() {
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
-    app.composer.input = "/se".to_string();
+    app.composer.input = "/th".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     assert!(app.completion_trigger_text_present());
-    app.composer.input = "/sessions".to_string();
+    app.composer.input = "/threads".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     assert!(
         !app.completion_trigger_text_present(),

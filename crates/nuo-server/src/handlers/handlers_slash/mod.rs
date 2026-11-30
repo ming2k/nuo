@@ -1,11 +1,11 @@
 //! The `AgentRequest::SlashCommand` dispatcher and domain sub-handlers.
 
+pub mod command_args;
 pub mod commands;
 pub mod dispatch;
 pub mod record;
 pub mod security_ops;
 pub mod session_ops;
-pub mod session_route;
 
 #[cfg(test)]
 mod tests;

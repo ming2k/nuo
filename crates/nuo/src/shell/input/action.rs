@@ -13,8 +13,6 @@ pub enum OauthCopyTarget {
 pub enum InputAction {
     /// Nothing to do.
     None,
-    /// Quit the application.
-    Quit,
     /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h, ADR-0131).
     OpenHelp,
     /// Point the Help modal at one of its two views: the contextual `Now` card
@@ -50,6 +48,25 @@ pub enum InputAction {
     ToggleSendMode,
     /// Send a slash command.
     SendSlash(String),
+    /// A retired slash spelling was submitted. Nothing is dispatched: the draft
+    /// is handed back and a notice names the chord that replaced it
+    /// (`[INV-CMD-14]`, ADR-0286).
+    ///
+    /// The action is a **refusal**, not an admission. It exists so that a
+    /// spelling the vocabulary retired (because it never named an operation on
+    /// the current thread) cannot decay into "unknown command" — which is a
+    /// diagnostic about a typo, and this is not a typo.
+    RetiredSlash {
+        /// The draft exactly as typed, arguments included: nothing ran, so it is
+        /// handed back to the composer verbatim.
+        draft: String,
+        /// Where the capability went (`Alt-t`, `Ctrl-c`, …).
+        guidance: &'static str,
+    },
+    /// Open a stored thread by id (or unambiguous id prefix): the same flow the
+    /// threads picker's Enter key drives, reachable from `/threads <id>`
+    /// (ADR-0286).
+    OpenThreadById(String),
     /// Activate the highlighted row of the **Models** picker: a flat
     /// (provider, model) pair. Falls through to the API-key setup modal when
     /// the target has no key. The Connections list has no activate concept —

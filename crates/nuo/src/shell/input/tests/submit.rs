@@ -71,7 +71,6 @@ fn enter_in_compose_while_busy_queues_follow_up_in_follow_up_mode() {
 fn enter_with_slash_command_dispatches_recognized_commands() {
     for (cmd, expected) in [
         ("/threads", InputAction::OpenSessions),
-        ("/sessions", InputAction::OpenSessions),
         ("/models", InputAction::OpenModels),
         ("/connections", InputAction::OpenConnections),
         ("/permissions", InputAction::OpenPermissions),
@@ -84,7 +83,6 @@ fn enter_with_slash_command_dispatches_recognized_commands() {
         ("/stats", InputAction::OpenThreadStats),
         ("/trace", InputAction::OpenSessionTrace),
         ("/context", InputAction::OpenContextPlan),
-        ("/exit", InputAction::Quit),
     ] {
         let mut input = cmd.to_string();
         assert_eq!(enter(&mut input, false), expected, "failed for {cmd}");
@@ -112,14 +110,38 @@ fn enter_with_workspace_view_commands_routes_directly_to_workspace_actions() {
         ("/dashboard with args", InputAction::NavigateDashboard),
         ("/settings", InputAction::NavigateSettings),
         ("/config", InputAction::NavigateSettings),
-        ("/new", InputAction::CreateNewSession),
-        ("/thread", InputAction::CreateNewSession),
         ("/close", InputAction::CloseTab),
     ] {
         let mut input = cmd.to_string();
         let action = enter(&mut input, false);
         assert_eq!(action, expected, "failed for {cmd}");
         assert_eq!(input, "");
+    }
+}
+
+/// `[INV-CMD-14]` (ADR-0286): the spellings that named a gesture are refused here, at the
+/// router, before anything is dispatched — and the draft is consumed by the route (the
+/// event loop hands it straight back, so the user sees it again).
+#[test]
+fn enter_with_a_retired_spelling_is_a_refusal_not_a_command() {
+    for cmd in [
+        "/new",
+        "/thread",
+        "/exit",
+        "/resume",
+        "/session",
+        "/sessions",
+    ] {
+        let mut input = cmd.to_string();
+        let action = enter(&mut input, false);
+        assert!(
+            matches!(action, InputAction::RetiredSlash { .. }),
+            "{cmd} must be refused with guidance, got {action:?}"
+        );
+        assert_eq!(
+            input, "",
+            "the route consumes the draft; the event loop returns it"
+        );
     }
 }
 

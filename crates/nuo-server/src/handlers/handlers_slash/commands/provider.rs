@@ -173,7 +173,7 @@ pub(crate) async fn retry(env: SlashEnv<'_>, name: &str, args: &str, _parts: &[&
         .await;
         return;
     };
-    // A newer round (or `/new`) retires the point; a stale point for
+    // A newer round (or a thread switch) retires the point; a stale point for
     // an older round must never resurrect a round the session has
     // moved past.
     if point.round != session.round_counter().await {

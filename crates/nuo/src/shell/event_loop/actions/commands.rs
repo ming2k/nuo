@@ -257,7 +257,6 @@ pub(crate) async fn handle_send_chat(
 /// `pub(crate)` so behavior-lock tests in `crate::shell::tests` can drive it directly
 pub(crate) async fn handle_send_slash(
     app: &mut App,
-    runtime: &UiRuntime,
     _session: &crate::shell::HookStartSource,
     cmd: String,
 ) -> ActionFlow {
@@ -324,67 +323,17 @@ pub(crate) async fn handle_send_slash(
         .command_catalog
         .effect_for(&format!("/{cmd_name}"), cmd_args.split_whitespace().next());
     // Stage only what can settle a row. `occupies_a_row` — not `== Mutation` — is the
-    // question being asked: a topology change (`/new`, `/fork`) is durable but its row
-    // would belong to a thread that does not exist yet (ADR-0252 §2), so pretending to
-    // stage one here is what produced the phantom `/new` entry.
+    // question being asked: a topology change (`/fork`) is durable but its row would belong
+    // to a thread that does not exist yet (ADR-0252 §2), so pretending to stage one here is
+    // what produced the phantom entry for a command that mints a thread.
+    //
+    // There used to be two more client-side special cases in this function — `/new` and the
+    // `/sessions|/session|/resume <id>` family — because those spellings named lifecycle
+    // gestures that only this client could perform. ADR-0286 removed the spellings, so the
+    // table below is now the *whole* client behaviour of a slash draft: what is left is
+    // forwarded to the dispatcher, which is the single admission point (ADR-0119 §2).
     let stages_row = is_known && effect.occupies_a_row();
 
-    let is_new_session_cmd = cmd_name == "new"
-        || (cmd_name == "session" && cmd_args.split_whitespace().next() == Some("new"));
-
-    if is_new_session_cmd {
-        app.record_input_history(cmd.clone(), Vec::new(), Vec::new());
-        let prompt_args = if cmd_name == "new" {
-            cmd_args.trim()
-        } else if cmd_name == "session" {
-            cmd_args.strip_prefix("new").map(str::trim).unwrap_or("")
-        } else {
-            ""
-        };
-
-        if prompt_args.is_empty() {
-            super::tabs::start_fresh_thread_bare(app);
-            return ActionFlow::Handled;
-        }
-        if app.is_current_thread_empty() {
-            // If thread is already empty and user provided an initial prompt,
-            // submit the prompt directly in place.
-            handle_send_chat(
-                app,
-                runtime,
-                &app.session.current_session_id.clone(),
-                prompt_args.to_string(),
-            )
-            .await;
-            return ActionFlow::Handled;
-        } else {
-            // Non-empty thread with opening prompt: mount a fresh resident tab and queue
-            // the opening prompt to flush on `ThreadPhase::Ready`.
-            super::tabs::start_fresh_thread_bare(app);
-            app.composer.pending_prompts.push(AgentRequest::Prompt {
-                text: prompt_args.to_string(),
-                images: Vec::new(),
-                sent_at_ms: None,
-            });
-            return ActionFlow::Handled;
-        }
-    }
-
-    if (cmd_name == "sessions" || cmd_name == "resume" || cmd_name == "session")
-        && !cmd_args.trim().is_empty()
-        && !cmd_args.trim().starts_with("list")
-    {
-        let target = cmd_args
-            .split_whitespace()
-            .next()
-            .unwrap_or(cmd_args.trim());
-        let short_id = crate::shell::session::short_session_id(target);
-        app.session.switching_session = Some(short_id);
-        app.threads.messages.clear();
-        app.threads.layout_height_cache.clear();
-        app.threads.transcript_changed_pending = true;
-        app.threads.scroll = 0;
-    }
     if stages_row {
         app.threads.messages.push(
             TranscriptMessage::pending_command(cmd_name, cmd_args).with_sent_at_ms(sent_at_ms),
