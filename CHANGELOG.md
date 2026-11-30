@@ -87,6 +87,53 @@ the project adheres to the federated SemVer model described in
   not an opt-in" shape the invariant states. `security-census.txt` is the diff a
   reviewer should read here.
 
+### Removed
+
+- **Thread lifecycle left the composer's slash vocabulary
+  ([ADR-0286](docs/adr/0286-a-composer-spelling-names-an-operation-on-the-current-thread.md),
+  `[INV-CMD-14]`).** A `/`-name now has to name an operation whose *subject* is
+  the current thread, so three spelling *families* are gone and one chord is new:
+  - `/new` and `/thread` — creating a thread has no subject (it mints one).
+    `Alt-t` (or the palette) was always the real trigger; the spelling carried an
+    opening prompt only the TUI could implement, and its empty-thread path was a
+    *third* mechanism (`session.reset()` in place) that the server cannot express
+    as the composition's declared steps. `thread.start_fresh` is now performed by
+    one path: `Subscribe(New)` plus a client-side recycle of the empty thread.
+  - `/exit` — its payload was `AgentResponse::Exit`, an instruction to the front
+    end, while the manifest declared it as `thread.end`. `Ctrl-c` quits;
+    `Ctrl-Shift-p` → Kill Thread ends the thread. The `thread.end_foreground`
+    composition and `BuiltinCmd::Exit` are deleted, and the stale claim in
+    `AgentRequest::EndThread`'s doc (that `/exit` sends it) is corrected.
+  - `/resume`, `/session`, `/sessions` — aliases of `/threads` whose *set* was
+    split across layers: `/sessions` was answered locally, `/resume` and
+    `/session` went over the wire, and `/session` also carried a second grammar
+    (`open|resume|list|new|fork|status`) implemented by a translation table.
+    `/threads` is the one spelling, its `<id>` argument now actually travels
+    (id or unambiguous prefix, shared with the picker's Enter), and the picker
+    gained the chord it never had (`Alt-s`).
+  - Refusal is a first-class outcome, not an unknown command: nothing is
+    dispatched, the whole draft is handed back (`[INV-CMD-12]`), and the notice
+    names the gesture that replaced the spelling. `UnknownCommand` and
+    `ClientNotice::RetiredSlash` are distinct because "we removed this" and "you
+    mistyped this" are different sentences.
+  - `/clear` and `/reset` were already retired as commands, but their steering
+    lived in the trigger-word suggestion table, which can only target a command —
+    so it pointed at `/new`. They moved to the refusal table, which can name a
+    gesture.
+- **`InputAction::Quit` and the arm that handled it.** With `/exit` gone the
+  variant had no producer left (a quit key resolves to `InputAction::CtrlC`),
+  and ADR-0179 `[INV-PROV-07]` does not keep a variant nothing produces.
+- **Eleven phantom palette hints and the fourth copy of the vocabulary they
+  formed.** `keymap::CommandSpec::slash` advertised `/kill`, `/send`, `/steer`,
+  `/history`, `/focus`, `/interrupt`, `/queue`, `/queue block`, `/queue clear`,
+  `/redraw` and the retired `/session`; none is a command. The field is
+  presentation, which is why nothing failed when it lied — a gate now checks
+  every hint against the client routes and the dispatcher's vocabulary.
+- **`crates/nuo-server/src/handlers/handlers_slash/session_route.rs`** (the
+  legacy `/session` grammar), `commands::exit`, `commands::new_session`,
+  `start_fresh_session`, and `handle_send_slash`'s two client-side lifecycle
+  special cases: all unreachable once the spellings went, so all deleted.
+
 ### Fixed
 
 - **ADR-0259 said "6 canonical scenes" where its own decision section and the
