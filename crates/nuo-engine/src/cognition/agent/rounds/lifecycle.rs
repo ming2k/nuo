@@ -13,6 +13,12 @@ const TOOL_INPUT_PROGRESS_STEP: usize = 4096;
 /// deliberately not persisted across a retry. A completed call is recorded by
 /// id and reused at dispatch. If the attempt is discarded, nothing needs to be
 /// undone because only side-effect-free tools are eligible.
+///
+/// The receiver of `tx` is dropped on purpose: these calls need no UI channel,
+/// and a dropped receiver makes any incidental event send a cheap no-op. That
+/// is also why [`Agent::early_tool_eligible`](crate::Agent) refuses a call the
+/// confined cross-workspace gate would park — a prompt emitted here reaches
+/// nobody, so the call could only wait for a decision that is never shown.
 struct EarlyTools<'a> {
     agent: &'a Agent,
     state: &'a RoundState,
@@ -22,6 +28,11 @@ struct EarlyTools<'a> {
         futures::future::BoxFuture<'a, (String, ToolOutput, u64)>,
     >,
     started: std::collections::HashSet<String>,
+    /// Calls this attempt will never start, memoized. Deciding eligibility is
+    /// not free — the confined-path half resolves the target on the filesystem —
+    /// and [`Self::maybe_start`] runs once per argument delta, so a call that
+    /// can never start would otherwise re-decide on every fragment.
+    refused: std::collections::HashSet<String>,
     results: std::collections::HashMap<String, (ToolOutput, u64)>,
 }
 
@@ -39,6 +50,7 @@ impl<'a> EarlyTools<'a> {
             tx,
             futures: futures::stream::FuturesUnordered::new(),
             started: std::collections::HashSet::new(),
+            refused: std::collections::HashSet::new(),
             results: std::collections::HashMap::new(),
         }
     }
@@ -47,15 +59,26 @@ impl<'a> EarlyTools<'a> {
     /// capability is safe to run early. A partial object is ignored and will
     /// be reconsidered on the next delta.
     fn maybe_start(&mut self, call: &ToolCall) {
+        // A partial object is the only *provisional* answer this gate can
+        // give: everything below sees complete arguments, and neither the tool
+        // surface nor the checkpoint/guard masks change within one attempt. So
+        // a refusal here is final for the call and need not be re-decided on
+        // every further delta — which matters because the confined-path check
+        // walks the filesystem, and this runs in the stream loop.
         if self.started.contains(&call.id)
+            || self.refused.contains(&call.id)
             || call.id.is_empty()
             || call.name.is_empty()
             || serde_json::from_str::<serde_json::Value>(&call.arguments).is_err()
-            || !self.agent.early_tool_eligible(call)
+        {
+            return;
+        }
+        if !self.agent.early_tool_eligible(call)
             || self.state.is_checkpoint_replay(call)
             || self.state.guards.is_blocked(&call.name, &call.arguments)
             || self.state.guards.would_block(&call.name, &call.arguments)
         {
+            self.refused.insert(call.id.clone());
             return;
         }
         self.started.insert(call.id.clone());
@@ -78,11 +101,40 @@ impl<'a> EarlyTools<'a> {
         self.results.insert(id, (output, duration_ms));
     }
 
-    /// Drain every still-running early call. Called only after a validated
-    /// stream; a failed attempt drops the futures instead.
+    /// Collect the early results that are already in hand and abandon the rest.
+    ///
+    /// Bounded on purpose. The map is an *optimisation*: a call with no entry
+    /// here is simply executed again by dispatch, on the visible path where a
+    /// human decision can actually be delivered (that is why only
+    /// side-effect-free tools are ever eligible). Waiting without a bound — the
+    /// previous behaviour — let one slow or parked call hold the whole round
+    /// open after its stream had ended, which the operator only sees as the
+    /// activity bar frozen on the tool verb (`● exploring`) until they
+    /// interrupt. [`EARLY_TOOL_DRAIN_GRACE`] keeps the common case (a read that
+    /// finished just after the last delta) and gives up on the pathological one;
+    /// a turn cancellation gives up immediately.
+    ///
+    /// Abandoning is safe, and not only because these tools are side-effect
+    /// free: a park is owned by its waiter ([`crate::HumanRequestBroker::park`]),
+    /// so dropping these futures withdraws any request they had parked instead
+    /// of leaving it in the broker forever. Results produced after the cutoff
+    /// are discarded — they belong to a call dispatch is about to run again.
     async fn finish(mut self) -> std::collections::HashMap<String, (ToolOutput, u64)> {
-        while let Some(done) = self.futures.next().await {
-            self.record(done);
+        let cancel = self.cancel.clone();
+        let deadline = tokio::time::Instant::now() + EARLY_TOOL_DRAIN_GRACE;
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel.cancelled() => break,
+                next = tokio::time::timeout_at(deadline, self.futures.next()) => {
+                    match next {
+                        Ok(Some(done)) => self.record(done),
+                        // Drained, or the grace expired: either way nothing
+                        // more is reused from this attempt.
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+            }
         }
         self.results
     }

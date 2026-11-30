@@ -32,8 +32,11 @@
 //! names its true source, so a labeled recommendation can never masquerade
 //! as a decision.
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::Instant;
 
 use nuo_protocol::PermissionDecision;
@@ -56,6 +59,52 @@ struct Parked {
 pub struct Settled {
     pub reply: HumanReply,
     pub provenance: ReplyProvenance,
+}
+
+/// A parked human decision, owned by the caller that is waiting on it.
+///
+/// Awaiting it yields the settlement, exactly as the raw oneshot did. The
+/// difference is the drop rule: a waiter that goes away **unsettled** withdraws
+/// its request. That is an ownership statement, not a rescue sweep — a parked
+/// request's lifetime is its waiter's lifetime, so no drop path can leave a
+/// request parked that nobody will ever answer. The paths that need it are all
+/// real: a turn interrupted while a tool is mid-park (`execute_tool_evented`
+/// drops the future outright rather than draining it), a speculative read-only
+/// call the dispatcher abandons (`EarlyTools`), a task that panics.
+///
+/// Without it the broker's map accumulated entries whose receivers were gone:
+/// `parked_count()` and `/metrics` reported debt that could only be settled by
+/// a later cancel sweep, and a late reply for such an id "settled" a request no
+/// one was waiting on.
+pub struct ParkedHuman<'a> {
+    id: String,
+    broker: &'a HumanRequestBroker,
+    receiver: tokio::sync::oneshot::Receiver<Settled>,
+}
+
+impl ParkedHuman<'_> {
+    /// The request id the operator will answer with. Stable for the park's
+    /// lifetime, so a caller can log or re-emit it without borrowing the guard.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Future for ParkedHuman<'_> {
+    type Output = Result<Settled, tokio::sync::oneshot::error::RecvError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // Every field is `Unpin`, so the guard never has to be structural.
+        Pin::new(&mut self.get_mut().receiver).poll(cx)
+    }
+}
+
+impl Drop for ParkedHuman<'_> {
+    fn drop(&mut self) {
+        // Idempotent: after a reply, a policy settlement, or a cancel sweep the
+        // entry is already gone and this is a no-op.
+        self.broker.withdraw(&self.id);
+    }
 }
 
 /// Counters for one request kind. Plain atomics — read on `/metrics` and
@@ -138,18 +187,15 @@ impl HumanRequestBroker {
         }
     }
 
-    /// Park a request and return its receiver. The caller emits the request
-    /// event, fires observe-only hooks, then awaits the receiver; elapsed
-    /// park time is charged to the round pause via `Agent::book_pause` as
-    /// before.
-    pub fn park(
-        &self,
-        request_id: String,
-        kind: HumanRequestKind,
-    ) -> tokio::sync::oneshot::Receiver<Settled> {
+    /// Park a request, returning the guard its waiter owns. The caller emits
+    /// the request event, fires observe-only hooks, then awaits the guard;
+    /// elapsed park time is charged to the round pause via `Agent::book_pause`
+    /// as before. Dropping the guard unsettled withdraws the request
+    /// ([`ParkedHuman`]).
+    pub fn park(&self, request_id: String, kind: HumanRequestKind) -> ParkedHuman<'_> {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         poison_lock(&self.parked).insert(
-            request_id,
+            request_id.clone(),
             Parked {
                 sender,
                 kind,
@@ -159,7 +205,36 @@ impl HumanRequestBroker {
         self.metrics[Self::kind_index(kind)]
             .parked
             .fetch_add(1, Ordering::Relaxed);
-        receiver
+        ParkedHuman {
+            id: request_id,
+            broker: self,
+            receiver,
+        }
+    }
+
+    /// Withdraw a parked request whose waiter is gone: no reply arrived and
+    /// none can, so the request is retired.
+    ///
+    /// Counted as `cancelled`, never as `user_replied` — a withdrawn request is
+    /// a waiter that left, not a human that answered, and `/metrics` must not
+    /// credit a decision nobody made. Dropping the sender also releases any
+    /// other holder of the receiver with `RecvError`, so a parked tool resolves
+    /// instead of waiting. Returns `false` when nothing was parked under
+    /// `request_id` (already settled, or never parked).
+    pub fn withdraw(&self, request_id: &str) -> bool {
+        let Some(Parked {
+            sender,
+            kind,
+            parked_at: _,
+        }) = poison_lock(&self.parked).remove(request_id)
+        else {
+            return false;
+        };
+        self.metrics[Self::kind_index(kind)]
+            .cancelled
+            .fetch_add(1, Ordering::Relaxed);
+        drop(sender);
+        true
     }
 
     /// Settle a parked request from a wire-originated reply. Returns
@@ -328,21 +403,10 @@ mod tests {
 
     use super::*;
 
-    /// Block on a oneshot receiver without a runtime: oneshots settle
-    /// synchronously once the sender fires, so try_recv suffices in tests.
-    fn block_on_settled(rx: tokio::sync::oneshot::Receiver<Settled>) -> Settled {
-        let mut rx = rx;
-        loop {
-            match rx.try_recv() {
-                Ok(value) => return value,
-                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                    std::thread::yield_now();
-                }
-                Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                    panic!("settled channel closed without a reply")
-                }
-            }
-        }
+    /// Block on a parked decision without a runtime: the settlement is already
+    /// sent in these tests, so one poll suffices.
+    fn block_on_settled(parked: ParkedHuman<'_>) -> Settled {
+        futures::executor::block_on(parked).expect("settled channel closed without a reply")
     }
 
     #[test]
@@ -410,6 +474,56 @@ mod tests {
             let m = broker.metrics_snapshot(kind);
             assert_eq!((m.parked, m.cancelled), (1, 1), "{kind:?}");
         }
+        assert_eq!(broker.parked_count(), 0);
+    }
+
+    /// A waiter that goes away cannot leave debt behind: the guard owns the
+    /// park, so dropping it retires the request. This is the path an
+    /// interrupted dispatch and an abandoned speculative call both take.
+    #[test]
+    fn dropping_an_unsettled_park_withdraws_the_request() {
+        let broker = HumanRequestBroker::new();
+        {
+            let parked = broker.park("p".into(), HumanRequestKind::Permission);
+            assert_eq!(parked.id(), "p");
+            assert_eq!(broker.parked_count(), 1);
+            // No reply: the guard drops here.
+        }
+        assert_eq!(
+            broker.parked_count(),
+            0,
+            "a dropped waiter must not leave a request parked that nobody can answer"
+        );
+        let m = broker.metrics_snapshot(HumanRequestKind::Permission);
+        assert_eq!(
+            (m.parked, m.user_replied, m.cancelled),
+            (1, 0, 1),
+            "a withdrawal is a waiter that left, never a decision a human made"
+        );
+        assert!(
+            !broker.reply_user("p", HumanReply::Permission(PermissionDecision::Once)),
+            "a late reply for a withdrawn request must not settle a ghost"
+        );
+        assert!(!broker.withdraw("p"), "withdraw is idempotent");
+    }
+
+    /// The drop rule must not race a real settlement: an answered request is
+    /// already gone, so the guard's drop is a no-op and the decision stands.
+    #[test]
+    fn dropping_a_settled_park_changes_nothing() {
+        let broker = HumanRequestBroker::new();
+        let parked = broker.park("q".into(), HumanRequestKind::Question);
+        assert!(broker.settle_by_policy(
+            "q",
+            HumanReply::Question(None),
+            nuo_protocol::human_request::AutonomousFallbackPolicy::FailClosed,
+        ));
+        assert!(matches!(
+            block_on_settled(parked).reply,
+            HumanReply::Question(None)
+        ));
+        let m = broker.metrics_snapshot(HumanRequestKind::Question);
+        assert_eq!((m.parked, m.cancelled, m.policy_settled), (1, 0, 1));
         assert_eq!(broker.parked_count(), 0);
     }
 }

@@ -126,6 +126,20 @@ pub(crate) const FINISH_DRAIN_GRACE: std::time::Duration = std::time::Duration::
 /// Bounded so an interrupt never hangs the UI.
 const SUBAGENT_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long an ended provider stream waits for its speculative read-only calls
+/// (see `EarlyTools`) before abandoning them.
+///
+/// Those calls only ever save work: a call with no recovered result is executed
+/// again by dispatch on the visible path, so abandoning one costs a repeated
+/// read, never a lost side effect. Waiting unbounded instead let a single call
+/// that could not settle — a parked human decision whose prompt went to a
+/// dropped event channel, a filesystem that stopped responding — hold the round
+/// open after its stream had ended, with the activity bar frozen on the tool
+/// verb until the operator interrupted. The grace is generous enough for a read
+/// that finishes just after the last delta and short enough that a stuck one is
+/// not felt as a hang.
+pub(crate) const EARLY_TOOL_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
 // -----------------------------------------------------------------------------
 // Subsystem: Cognition — the single agent's mind
 // -----------------------------------------------------------------------------

@@ -717,3 +717,315 @@ async fn a_declared_access_is_gated_even_without_a_path_bound_override() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A shipped-`read`-shaped tool: `BuiltinTool::Read`, `ReadOnly`, no
+/// `scope_target` override — i.e. exactly what `early_tool_eligible` admits.
+struct EarlyBuiltinRead;
+
+#[async_trait]
+impl Tool for EarlyBuiltinRead {
+    fn name(&self) -> &str {
+        "read"
+    }
+
+    fn description(&self) -> &str {
+        "builtin-shaped read used to exercise the speculative early path"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"]
+        })
+    }
+
+    fn builtin(&self) -> Option<nuo_tool::BuiltinTool> {
+        Some(nuo_tool::BuiltinTool::Read)
+    }
+
+    fn risk_profile(&self) -> nuo_tool::RiskProfile {
+        nuo_tool::RiskProfile::ReadOnly
+    }
+
+    fn accesses(&self, arguments: &serde_json::Value) -> nuo_tool::ToolAccesses {
+        match arguments.get("path").and_then(|path| path.as_str()) {
+            Some(path) => nuo_tool::ToolAccesses::read_file(path),
+            None => nuo_tool::ToolAccesses::none(),
+        }
+    }
+
+    async fn execute(
+        &self,
+        _ctx: &nuo_tool::ToolContext,
+        arguments: serde_json::Value,
+    ) -> Result<ToolOutput, nuo_tool::ToolError> {
+        Ok(ToolOutput::Text(format!(
+            "read:{}",
+            arguments["path"].as_str().unwrap_or_default()
+        )))
+    }
+}
+
+/// The speculative early path has **no event channel**, so a call that the
+/// confined cross-workspace gate would park on a human decision can never be
+/// answered there: the request goes nowhere, the round waits for a decision
+/// nobody was shown, and the operator sees only the activity bar frozen on the
+/// tool verb (`● exploring`) until they interrupt.
+///
+/// The invariant: eligibility excludes exactly the calls that gate would park.
+/// The round below is the operator-visible consequence — the prompt arrives on
+/// the real channel, one answer settles it, and the round finishes.
+#[tokio::test]
+async fn a_confined_read_outside_the_workspace_prompts_instead_of_hanging_the_round() {
+    use std::sync::atomic::AtomicUsize;
+
+    let base = cross_workspace_scratch("early-confined");
+    let primary = base.join("primary");
+    let external = base.join("external");
+    std::fs::create_dir_all(&primary).unwrap();
+    std::fs::create_dir_all(&external).unwrap();
+    let outside = external.join("lib.rs");
+    std::fs::write(&outside, "pub fn hi() {}\n").unwrap();
+    let inside = primary.join("main.rs");
+    std::fs::write(&inside, "fn main() {}\n").unwrap();
+
+    let mut agent = Agent::new(
+        Arc::new(ScriptedProvider::new(vec![
+            turn(&[(
+                "call-outside",
+                "read",
+                &serde_json::json!({ "path": outside.to_string_lossy() }).to_string(),
+            )]),
+            text_turn("done"),
+        ])),
+        vec![Arc::new(EarlyBuiltinRead)],
+        crate::AgentIdentity::default(),
+    );
+    agent.set_permission_scope("developer", Some(primary.clone()));
+    agent.bind_shared_additional_roots(nuo_protocol::SharedAdditionalRoots::empty());
+    let agent = Arc::new(agent);
+
+    let outside_call = ToolCall::new(
+        "call-outside",
+        "read",
+        serde_json::json!({ "path": outside.to_string_lossy() }).to_string(),
+    );
+    let inside_call = ToolCall::new(
+        "call-inside",
+        "read",
+        serde_json::json!({ "path": inside.to_string_lossy() }).to_string(),
+    );
+    assert!(
+        !agent.early_tool_eligible(&outside_call),
+        "a call the cross-workspace gate would park must never start on the \
+         speculative path: its prompt has no channel to reach the operator"
+    );
+    assert!(
+        agent.early_tool_eligible(&inside_call),
+        "an admitted path must keep the speculative read it was built for"
+    );
+
+    let prompts = Arc::new(AtomicUsize::new(0));
+    let prompt_count = prompts.clone();
+    let mut messages = vec![Message::new(Role::User, "read the file")];
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        agent.run_streaming_with_events(&mut messages, &CancellationToken::new(), |event| {
+            if let AgentEvent::PermissionRequest(request) = &event {
+                prompt_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                agent.reply_permission(&request.id, PermissionDecision::Session);
+            }
+        }),
+    )
+    .await
+    .expect("the round must not park on a prompt that was never delivered");
+    outcome.expect("the round must complete");
+    assert_eq!(
+        prompts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the operator must be asked exactly once, on the visible path"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.content.contains("read:")),
+        "the tool must run after the grant, got: {messages:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A `read`-shaped tool whose **first** invocation never settles and whose
+/// second returns. It stands in for any speculative call that cannot finish:
+/// a filesystem that stops responding, a gate this build's eligibility has not
+/// learned about yet.
+struct HangingOnceRead {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl Tool for HangingOnceRead {
+    fn name(&self) -> &str {
+        "read"
+    }
+
+    fn description(&self) -> &str {
+        "read that hangs once, to prove the speculative drain is bounded"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": { "path": { "type": "string" } },
+            "required": ["path"]
+        })
+    }
+
+    fn builtin(&self) -> Option<nuo_tool::BuiltinTool> {
+        Some(nuo_tool::BuiltinTool::Read)
+    }
+
+    fn risk_profile(&self) -> nuo_tool::RiskProfile {
+        nuo_tool::RiskProfile::ReadOnly
+    }
+
+    fn accesses(&self, arguments: &serde_json::Value) -> nuo_tool::ToolAccesses {
+        match arguments.get("path").and_then(|path| path.as_str()) {
+            Some(path) => nuo_tool::ToolAccesses::read_file(path),
+            None => nuo_tool::ToolAccesses::none(),
+        }
+    }
+
+    async fn execute(
+        &self,
+        _ctx: &nuo_tool::ToolContext,
+        arguments: serde_json::Value,
+    ) -> Result<ToolOutput, nuo_tool::ToolError> {
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            std::future::pending::<()>().await;
+        }
+        Ok(ToolOutput::Text(format!(
+            "read:{}",
+            arguments["path"].as_str().unwrap_or_default()
+        )))
+    }
+}
+
+/// The second layer: a speculative call that never settles must not hold the
+/// round. `EarlyTools::finish` waits [`crate::EARLY_TOOL_DRAIN_GRACE`] for work
+/// already in flight, then abandons it — and dispatch re-executes the call on
+/// the visible path, so the only cost is a repeated read.
+#[tokio::test]
+async fn a_speculative_read_that_never_settles_does_not_hold_the_round() {
+    let base = cross_workspace_scratch("early-hangs");
+    let primary = base.join("primary");
+    std::fs::create_dir_all(&primary).unwrap();
+    let inside = primary.join("main.rs");
+    std::fs::write(&inside, "fn main() {}\n").unwrap();
+
+    let read = Arc::new(HangingOnceRead {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let mut agent = Agent::new(
+        Arc::new(ScriptedProvider::new(vec![
+            turn(&[(
+                "call-hangs",
+                "read",
+                &serde_json::json!({ "path": inside.to_string_lossy() }).to_string(),
+            )]),
+            text_turn("done"),
+        ])),
+        vec![read.clone()],
+        crate::AgentIdentity::default(),
+    );
+    agent.set_permission_scope("developer", Some(primary.clone()));
+    agent.bind_shared_additional_roots(nuo_protocol::SharedAdditionalRoots::empty());
+    let agent = Arc::new(agent);
+
+    // Guard the premise: this call really is started speculatively.
+    assert!(
+        agent.early_tool_eligible(&ToolCall::new(
+            "call-hangs",
+            "read",
+            serde_json::json!({ "path": inside.to_string_lossy() }).to_string(),
+        )),
+        "an admitted path must be started speculatively, or this test proves nothing"
+    );
+
+    let started = std::time::Instant::now();
+    let mut messages = vec![Message::new(Role::User, "read the file")];
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        agent.run_streaming_with_events(&mut messages, &CancellationToken::new(), |_| {}),
+    )
+    .await
+    .expect("a speculative call that never settles must not hold the round");
+    outcome.expect("the round must complete");
+    let elapsed = started.elapsed();
+    assert_eq!(
+        read.calls.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "the abandoned call must be re-executed on the visible path"
+    );
+    assert!(
+        elapsed >= crate::EARLY_TOOL_DRAIN_GRACE,
+        "the drain must actually have waited its grace, elapsed={elapsed:?}"
+    );
+    assert!(elapsed < std::time::Duration::from_secs(30));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.content.contains("read:")),
+        "the re-executed call's result must land in history, got: {messages:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A waiter that goes away mid-park must not leave the request behind. This is
+/// the drop path an interrupted dispatch takes (it drops the tool future rather
+/// than draining it), and the reason an abandoned speculative call is safe.
+#[tokio::test]
+async fn an_abandoned_dispatch_withdraws_its_parked_permission() {
+    let agent = Arc::new(Agent::new(
+        Arc::new(TestProvider),
+        vec![Arc::new(WriteTestTool)],
+        crate::AgentIdentity::default(),
+    ));
+    let call = ToolCall::new("call-parked", "write_test", "{}");
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+    let task_agent = agent.clone();
+    let task = tokio::spawn(async move {
+        task_agent
+            .execute_tool_evented(&call, &CancellationToken::new(), &mut |event| {
+                let _ = event_tx.send(event);
+            })
+            .await
+    });
+
+    match event_rx.recv().await.expect("the request must be emitted") {
+        AgentEvent::PermissionRequest(_) => {}
+        other => panic!("expected a PermissionRequest, got {other:?}"),
+    }
+    assert_eq!(
+        agent.control.human_broker.parked_count(),
+        1,
+        "the call must actually be parked, or this test proves nothing"
+    );
+
+    // The waiter disappears without answering: an interrupt that drops the
+    // in-flight tool future, a session torn down mid-prompt.
+    task.abort();
+    let _ = task.await;
+
+    assert_eq!(
+        agent.control.human_broker.parked_count(),
+        0,
+        "a vanished waiter must withdraw its park instead of leaving it forever"
+    );
+    assert!(
+        !agent.reply_permission("call-parked", PermissionDecision::Once),
+        "a late reply for a withdrawn request must not settle a ghost"
+    );
+}

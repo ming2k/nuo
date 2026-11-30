@@ -113,6 +113,55 @@ the project adheres to the federated SemVer model described in
 
 ### Fixed
 
+- **A confined read outside the workspace could hold a round open forever, with
+  the activity bar frozen on `● exploring`.** `EarlyTools` starts a read-only
+  call while the provider stream is still open, and it deliberately drops its
+  event channel — safe only while nothing it starts can need a human. But the
+  confined cross-workspace gate (`check_or_prompt_model_path_boundary`) parks on
+  the operator, and it is reached from *inside* that call: `Read`, `FindFiles`
+  and `SearchText` all leave `scope_target` at its `Unspecified` default, so
+  `early_tool_eligible` admitted a call whose target lies outside every admitted
+  root. The `PermissionRequest` went to the dropped receiver, the tool parked on
+  a decision nobody was shown, and `EarlyTools::finish` awaited it without any
+  bound — the round only ended when the user interrupted. Three layers close it,
+  each of which is also the right shape on its own:
+  - **Eligibility excludes exactly the calls that gate would park.** One new
+    helper (`unadmitted_path_argument`) is the single statement of "which call
+    parks a human"; the boundary gate and eligibility both read it, so the
+    speculative path can never start what the visible path would have to ask
+    about. Such a call dispatches normally, where the prompt is shown.
+  - **`EarlyTools::finish` is bounded and cancellation-aware**
+    (`EARLY_TOOL_DRAIN_GRACE`). The recovered map is an optimisation — a call
+    with no entry is re-executed on the visible path, and only side-effect-free
+    tools are ever eligible — so abandoning a call that has not settled costs a
+    repeated read, never a lost effect.
+  - **A park is now owned by its waiter.** `HumanRequestBroker::park` returns a
+    `ParkedHuman` guard, not a bare oneshot: awaiting it is unchanged, but
+    dropping it *unsettled* withdraws the request (counted as `cancelled`, never
+    as a human reply). Being bounded only helped if abandoning was also clean —
+    a dropped future cannot run cleanup, so every drop path (an interrupted
+    dispatch, this abandoned speculative call, a panicking task) used to leave a
+    request parked whose receiver was gone: `/metrics` showed debt nobody could
+    settle, and a late reply "settled" a request no one was waiting on.
+- **The eligibility decision is not repeated per argument delta.** `maybe_start`
+  runs once per tool-call stream fragment, and deciding eligibility resolves the
+  target on the filesystem; a call that can never start (a refused path) would
+  have re-walked the filesystem on every fragment of its own argument stream.
+  Refusals are now memoized per call id — they are final within an attempt,
+  because nothing they read (tool surface, checkpoint/guard masks) changes
+  mid-stream. This is the reviewer's own fix, not a drive-by: adding the
+  confinement check introduced the walk.
+- Proven by three tests that each fail on their own revert:
+  `a_confined_read_outside_the_workspace_prompts_instead_of_hanging_the_round`
+  (prompt reaches the real channel once, grant runs the tool, round completes),
+  `a_speculative_read_that_never_settles_does_not_hold_the_round` (a read that
+  hangs forever is abandoned after the grace and re-executed, history keeps its
+  result), and `an_abandoned_dispatch_withdraws_its_parked_permission` (an
+  abandoned waiter leaves `parked_count() == 0` and a late reply cannot settle
+  it), plus the broker's own
+  `dropping_an_unsettled_park_withdraws_the_request` /
+  `dropping_a_settled_park_changes_nothing` pair for the ownership rule.
+
 - **`COMMON_LADDER` / `COMMON` were two byte-identical "single sources of truth"
   ([ADR-0279](docs/adr/0279-reasoning-depth-default-is-a-framework-rule-not-a-baseline-literal.md)).**
   `nuo_protocol::effort::COMMON_LADDER` and

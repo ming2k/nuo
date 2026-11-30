@@ -944,13 +944,20 @@ impl Agent {
     /// eligible. A read has no side effect, so starting it against a response
     /// that is later discarded (truncated stream, retry) is safe: the result is
     /// dropped and re-read. Mutating tools still wait for stream validation.
+    ///
+    /// A call the confined cross-workspace gate would park is **not** eligible,
+    /// even though it is read-only: the speculative path runs with a dropped
+    /// event channel (see `EarlyTools`), so the prompt it emits would reach
+    /// nobody and the round would sit in `EarlyTools::finish` forever. Such a
+    /// call runs through ordinary dispatch instead, where the operator sees the
+    /// request and can answer it.
     pub(crate) fn early_tool_eligible(&self, call: &ToolCall) -> bool {
-        if call.id.is_empty()
-            || call.name.is_empty()
-            || serde_json::from_str::<serde_json::Value>(&call.arguments).is_err()
-        {
+        if call.id.is_empty() || call.name.is_empty() {
             return false;
         }
+        let Ok(arguments) = serde_json::from_str::<serde_json::Value>(&call.arguments) else {
+            return false;
+        };
         let snapshot = self.current_tool_snapshot();
         let Some(entry) = snapshot.find(&call.name) else {
             return false;
@@ -960,7 +967,7 @@ impl Agent {
         // dynamic tool that merely *declares* ReadOnly is not assumed bounded:
         // an arbitrary test/plugin read can await a gate forever, and early
         // dispatch would then hold the turn open after the stream ended.
-        matches!(
+        let bounded_read = matches!(
             tool.builtin(),
             Some(
                 nuo_tool::BuiltinTool::Read
@@ -974,12 +981,44 @@ impl Agent {
             && !tool.spawns_subagent()
             && !tool.affects_control_flow()
             && matches!(
-                tool.scope_target(
-                    &serde_json::from_str::<serde_json::Value>(&call.arguments)
-                        .unwrap_or(serde_json::Value::Null)
-                ),
+                tool.scope_target(&arguments),
                 nuo_tool::ScopeTarget::Unspecified
-            )
+            );
+        if !bounded_read {
+            return false;
+        }
+        // `[INV-SEC-28]` parity with `execute_tool`'s gate: the same union says
+        // whether this call is path-bound at all, and the same "outside every
+        // admitted root" test says whether that gate would park.
+        let declares_path = !tool.accesses(&arguments).0.is_empty();
+        !(self.is_confined()
+            && (declares_path || tool.path_bound())
+            && self.unadmitted_path_argument(&call.arguments).is_some())
+    }
+
+    /// The `path` argument of a call whose target lies outside every root this
+    /// session already admits, with the refusal detail from [`admit_model_path`].
+    ///
+    /// `None` means the call needs no cross-workspace decision: no `path`
+    /// argument, a virtual path, no workspace root to be outside of, or a
+    /// target that is already admitted. This is the single statement of *which
+    /// call parks a human*, read by both consumers — the boundary gate below
+    /// (whether to prompt) and [`Self::early_tool_eligible`] (whether a
+    /// speculative start would park where nobody can answer).
+    fn unadmitted_path_argument(&self, arguments: &str) -> Option<(String, String)> {
+        let raw = serde_json::from_str::<serde_json::Value>(arguments)
+            .ok()?
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|path| !path.is_empty())?
+            .to_string();
+        if nuo_tool::is_virtual_path(&raw) {
+            return None;
+        }
+        let root = self.workspace_root()?;
+        let detail = admit_model_path(&root, &self.additional_workspace_roots(), &raw).err()?;
+        Some((raw, detail.to_string()))
     }
 
     /// Enforce the workspace path boundary for a path-bearing tool call.
@@ -997,32 +1036,17 @@ impl Agent {
         tool: &Arc<dyn Tool>,
         event_tx: &mpsc::UnboundedSender<AgentEvent>,
     ) -> Option<ToolOutput> {
-        let raw = serde_json::from_str::<serde_json::Value>(&call.arguments)
-            .ok()?
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .map(str::to_string)?;
-        if nuo_tool::is_virtual_path(&raw) {
-            return None;
-        }
+        // Fast path: already admitted (no lock, no park).
+        self.unadmitted_path_argument(&call.arguments)?;
         let root = self.workspace_root()?;
-
-        // Fast path: already admitted (no lock).
-        let additional = self.additional_workspace_roots();
-        if admit_model_path(&root, &additional, &raw).is_ok() {
-            return None;
-        }
 
         // Serialize concurrent cross-workspace prompts in the same batch so
         // parallel tool calls into the same external directory only ask once.
         let _gate = self.context.cross_workspace_gate.lock().await;
-        let additional = self.additional_workspace_roots();
-        let detail = match admit_model_path(&root, &additional, &raw) {
-            Ok(_) => return None,
-            Err(detail) => detail,
-        };
+        // Re-decide under the gate: a sibling call may have been granted this
+        // directory between the fast path above and this point, in which case
+        // the operator must not be asked again.
+        let (raw, detail) = self.unadmitted_path_argument(&call.arguments)?;
 
         // Fail closed when no human can decide or when running unattended
         // (`--auto-approve` must not silently imply `--unconfined`).
