@@ -66,6 +66,7 @@ Send a one-shot prompt and stream the result without the terminal interface:
 
 ## Next Steps
 
+- [Build and Run](../how-to/build-and-run.md): install the binary, connect a provider on first run, and run headless, server, and thread commands.
 - [How-To Guides](../how-to/index.md): solve a specific task such as connecting a model provider or inspecting quota.
 - [Explanation](../explanation/index.md): understand the entity tiers and subsystem boundaries behind what you just ran.
 - [Reference](../reference/lifecycle-and-action-semantics.md): the precise lifecycle and action semantics.

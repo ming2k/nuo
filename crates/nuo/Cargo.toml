@@ -16,7 +16,7 @@ path = "src/lib.rs"
 
 [[example]]
 name = "scene_gallery"
-path = "examples/scene_gallery.rs"
+path = "examples/scene_gallery/main.rs"
 required-features = ["interactive"]
 
 [dependencies]

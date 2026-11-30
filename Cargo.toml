@@ -216,6 +216,11 @@ nuo-tool-ast = { workspace = true }
 nuo-tool-web = { workspace = true }
 nuo-security = { workspace = true }
 nuo-view = { workspace = true }
+# The production-path scene gallery is compiled into the integration suite from
+# its Cargo example source (ADR-0285), so the presentation substrate it paints on
+# must be a dev edge of the root test host.
+nuo-ui-primitives = { workspace = true }
+graticule = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 futures = { workspace = true }

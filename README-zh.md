@@ -85,8 +85,9 @@ cargo build --release -p nuo
 ## 相关文档
 
 - **[快速上手 (Getting Started)](docs/tutorials/getting-started.md)**：从零构建工作区并运行首次智能体交互。
-- **[操作指南 (How-To Guides)](docs/how-to/index.md)**：连接 Provider、管理线程、查看用量。
+- **[操作指南 (How-To Guides)](docs/how-to/index.md)**：构建运行、连接 Provider、管理线程、查看用量。
 - **[架构总览 (Architecture Overview)](docs/explanation/architecture-overview.md)**：实体分层、Crate 拓扑与设计取舍。
 - **[参考 (Reference)](docs/reference/lifecycle-and-action-semantics.md)**：生命周期与动作语义规范。
 - **[终端界面参考 (Terminal UI Reference)](docs/reference/tui/index.md)**：视口布局、视觉语言、模态框与输入管线。
+- **[本地开发 (Local Development)](docs/dev/local-dev.md)**：源码运行、调试沙箱、重建/重载与单元测试。
 - **[子系统架构蓝图 (Subsystem Architecture)](docs/dev/subsystems.md)**：工作区拓扑、Crate 边界与架构不变量约束。

@@ -1,0 +1,108 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  settings
+
+  Appearance            Reasoning Traces (Thinking)  [ Collapsed ]
+                        Expand model reasoning traces and chain-of-thought by default
+  Components
+                        Command Execution Logs  [ Collapsed ]
+  Web Search            Expand shell execution output logs and terminal commands by default
+
+  Web Reader            File Changes (Diffs)  [ Expanded ]
+                        Expand file modifications, patch diffs, and write previews by default
+  System & Info
+                        File & Directory Previews  [ Collapsed ]
+                        Expand unified read results — source text, directory listings, and image
+                        confirmations
+
+                        Search & Grep Results  [ Collapsed ]
+                        Expand search findings, regex matches, and directory listings by default
+
+                        Web Article Reads  [ Collapsed ]
+                        Expand page reads and their extracted prose by default
+
+                        Web Search Results  [ Collapsed ]
+                        Expand web search result cards and source pills by default
+
+                        Todo & Task Checklists  [ Expanded ]
+                        Expand task checklists and progress status updates by default
+
+                        Clarifying Questions  [ Collapsed ]                                      ▼
+
+styles (cells):
+     1  fg:#171819 bg:#0E0F0F
+     1  fg:#1E1D18 bg:#111312 bold
+     1  fg:#2C3832 bg:#26302C bold
+     1  fg:#323537 bg:#0E0F0F
+     1  fg:#3F5043 bg:#26302C bold
+     1  fg:#453D2A bg:#111312 bold
+     1  fg:#4D5154 bg:#0E0F0F
+     1  fg:#526855 bg:#26302C bold
+     1  fg:#5E635E bg:#090A0A
+     1  fg:#658066 bg:#26302C bold
+     1  fg:#686D72 bg:#0E0F0F
+     1  fg:#6D5C3C bg:#111312 bold
+    10  fg:#759475 bg:#26302C bold
+   470  fg:#777D75 bg:#090A0A
+     2  fg:#777D75 bg:#090A0A bold
+    45  fg:#777D75 bg:#0E0F0F
+    13  fg:#777D75 bg:#111312
+    61  fg:#777D75 bg:#26302C
+     5  fg:#7F858B bg:#0E0F0F
+     1  fg:#80868D bg:#0E0F0F
+     1  fg:#868C9E bg:#0E0F0F
+   144  fg:#8EA191 bg:#090A0A bold
+     8  fg:#8EA191 bg:#171818 bold
+    13  fg:#8EA191 bg:#26302C bold
+     1  fg:#9196B9 bg:#0E0F0F
+     1  fg:#947B4E bg:#111312 bold
+     1  fg:#989ECD bg:#0E0F0F
+     1  fg:#999ECF bg:#0E0F0F
+     5  fg:#9EA69B bg:#090A0A
+    10  fg:#B5955D bg:#111312 bold
+     4  fg:#BE6F68 bg:#090A0A bold
+     2  fg:#BEC2B5 bg:#26302C bold
+   123  fg:#D5D5CD bg:#090A0A bold
+    10  fg:#D5D5CD bg:#0E0F0F bold
+    27  fg:#D5D5CD bg:#26302C bold
+  1311  fg:reset bg:#090A0A
+   563  fg:reset bg:#0E0F0F
+    92  fg:reset bg:#171818
+    45  fg:reset bg:#26302C
+    19  fg:reset bg:#777D75
+
+backgrounds:
+A=bg:#090A0A  B=bg:#0E0F0F  C=bg:#111312  D=bg:#171818  E=bg:#26302C  F=bg:#777D75
+0: A2 B16 C16 E16 C11 A39
+1: D100
+2: B22 A78
+3: B22 A2 E73 F1 A2
+4: B22 A2 E73 F1 A2
+5: B22 A75 F1 A2
+6: B22 A75 F1 A2
+7: B22 A75 F1 A2
+8: B22 A75 F1 A2
+9: B22 A75 F1 A2
+10: B22 A75 F1 A2
+11: B22 A75 F1 A2
+12: B22 A75 F1 A2
+13: B22 A75 F1 A2
+14: B22 A75 F1 A2
+15: B22 A75 F1 A2
+16: B22 A75 F1 A2
+17: B22 A75 F1 A2
+18: B22 A75 F1 A2
+19: B22 A75 F1 A2
+20: B22 A75 F1 A2
+21: B22 A75 F1 A2
+22: B22 A78
+23: B22 A78
+24: B22 A78
+25: B22 A78
+26: B22 A78
+27: B22 A78
+28: B22 A78
+29: B22 A78

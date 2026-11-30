@@ -72,3 +72,23 @@ test-group = "e2e-serial"
 
 [test-groups.e2e-serial]
 max-threads = 1
+
+# The scene-gallery snapshot artifact contains wall-clock labels rendered
+# through the local time zone (`nuo_ui_primitives::time::sent_time_label`), so
+# the host's TZ would otherwise be baked into the baseline. The gallery's
+# fixtures carry fixed epoch milliseconds; pinning UTC for that binary makes the
+# baseline reproducible on every machine (ADR-0285).
+#
+# A setup script rather than a profile `env` key: nextest applies NEXTEST_ENV to
+# the test binary it is about to spawn, and unsupported config keys are silently
+# ignored, which would leave the baseline host-dependent without failing.
+[scripts.setup.scene-gallery-timezone]
+command = ["sh", "-c", 'printf "TZ=UTC\n" >> "$NEXTEST_ENV"']
+
+[[profile.default.scripts]]
+filter = 'test(/scene_gallery/)'
+setup = 'scene-gallery-timezone'
+
+[[profile.integration.scripts]]
+filter = 'test(/scene_gallery/)'
+setup = 'scene-gallery-timezone'

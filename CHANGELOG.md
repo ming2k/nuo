@@ -48,6 +48,25 @@ the project adheres to the federated SemVer model described in
   Activation is always user-triggered; the client never silently restarts while
   the user is typing or reviewing a permission prompt.
 
+- **A gated, deterministic scene gallery covering every reachable surface
+  ([ADR-0285](docs/adr/0285-gated-deterministic-scene-gallery-and-coverage-ledger.md),
+  `[INV-TUI-PREVIEW-03]`, `[INV-TUI-PREVIEW-04]`).** The production-path gallery
+  grows from 8 to 26 scenes across six domains — the transcript (running, focus &
+  browse, and the trust-review body), diff, dashboard, all five settings
+  categories, the overlay family (permission sheet, question modal, stdin
+  injection, `ask_user`, thread picker, follow-up queue, context plan, Tools, MCP,
+  Skills, Permissions, port share, armed/copy toasts) and both telemetry surfaces
+  (Thread Stats, Session Trace). The catalog is now a `SceneDef` registry whose
+  module is compiled by both the Cargo example and the new
+  `tests/integration/presentation` gate, so the interactive workbench and the
+  snapshot baseline cannot drift; rendering is deterministic (`FIXED_ELAPSED`
+  round start, fixed spinner phase, a `TZ=UTC` nextest setup script), and the
+  asserted artifact pairs the text grid with a style fingerprint and a
+  background map so a palette regression is a reviewable diff. A coverage-ledger
+  test fails when a production `pub fn draw_*` entry point is neither galleried
+  nor named in `NOT_GALLERIED` with a reason, and fails again when that list
+  goes stale.
+
 ### Changed
 
 - **Same-protocol image drift is a soft signal, not a refusal
@@ -68,6 +87,13 @@ the project adheres to the federated SemVer model described in
   not an opt-in" shape the invariant states. `security-census.txt` is the diff a
   reviewer should read here.
 
+### Fixed
+
+- **ADR-0259 said "6 canonical scenes" where its own decision section and the
+  example listed 8.** Corrected, and the ADR now points at ADR-0285 for the
+  current catalog.
+
+## [0.0.108] - 2026-11-30
 
 ### Added
 

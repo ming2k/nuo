@@ -16,6 +16,7 @@ negative_knowledge: true
 - **Date**: 2026-11-26
 - **Deciders**: Nuo Architecture Working Group
 - **Amends**: [ADR-0147](0147-semantic-color-governance-firewall-and-first-class-palette-specimen-topology.md)
+- **Amended by**: [ADR-0285](0285-gated-deterministic-scene-gallery-and-coverage-ledger.md) — the catalog grows beyond these eight scenes, its artifact becomes deterministic, and a snapshot gate plus a coverage ledger are added. The placement, the zero-release-footprint rule and both invariants below stand unchanged.
 - **Related**: [ADR-0185](0185-storybook-retirement-and-single-presentation-path.md), [ADR-0258](0258-palette-native-in-flight-hue-chroma-envelope-and-zen-typography.md)
 
 ---
@@ -75,7 +76,7 @@ We introduce a standalone Cargo example target, `crates/nuo/examples/scene_galle
 
 ## Consequences & Trade-offs
 
-- **Positive**: Designers and engineers can inspect real production frames across all 7 built-in themes, 6 canonical scenes, and 4 viewport geometries in seconds — interactively with live 60ms animations or via `--dump` truecolor output — with zero possibility of production/preview drift and zero release-binary footprint.
+- **Positive**: Designers and engineers can inspect real production frames across all 7 built-in themes, 8 canonical scenes, and 4 viewport geometries in seconds — interactively with live 60ms animations or via `--dump` truecolor output — with zero possibility of production/preview drift and zero release-binary footprint.
 - **Negative & Incurred Costs**: Refactoring a production renderer's props signature requires updating the corresponding fixture in `examples/scene_gallery.rs`, which is enforced immediately at compile time (`cargo check --examples`) rather than drifting silently.
 
 ---

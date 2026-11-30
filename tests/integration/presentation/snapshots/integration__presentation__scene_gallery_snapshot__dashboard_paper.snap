@@ -1,0 +1,116 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  dashboard  4 session(s)  1 running  2 need attention ⚠  55730 tokens
+
+ Threads Fleet (4)                                        Thread Dossier #4: Palette-native in-fligh
+    #  STATUS      THREAD / MISSION    TOKENS    AGE      Overview:
+ ›●#4  ● RUNNING   Palette-native in…   18.4k     0s        Replace neon cyan RUNNING_HUE across
+   #3  ▲ APPROVAL  Schema migration …    9.1k     0s        themes
+   #2  ✕ FAILED    ↲#4 VT parser fuz…   24.8k     0s
+   #1  ○ IDLE      Release notes v0.…    3.4k     0s      Telemetry:
+                                                            session     thr-8f2a10
+                                                            workspace   /data/projects/nuo
+                                                            status      running
+                                                            hosting     hosted
+                                                            progress    round 3 › turn 2
+                                                            output      18420 tokens
+                                                            uptime      0s
+                                                            elapsed     14s
+
+                                                          Directives & Receipts
+                                                            ✓ #1 palette-native running hue verified
+
+
+
+
+
+
+
+
+  ↑/↓ select   Tab switch pane   Enter preview   a attach   p prompt   n new thread   i interrupt
+
+styles (cells):
+    29  fg:#2B2D30 bg:#DBE3EC bold
+  1130  fg:#2B2D30 bg:#FFFFFC
+     6  fg:#3764A5 bg:#DBE3EC
+     9  fg:#3764A5 bg:#ECEBE7 bold
+    25  fg:#3764A5 bg:#FFFFFC
+    17  fg:#3764A5 bg:#FFFFFC bold
+    47  fg:#387E4F bg:#FFFFFC
+    15  fg:#4B4D4F bg:#FDFCF9 bold
+     5  fg:#4E5154 bg:#F6F5F1
+    62  fg:#4E5154 bg:#FDFCF9
+     1  fg:#609872 bg:#FFFFFC
+    15  fg:#6A6E72 bg:#DBE3EC
+     3  fg:#6A6E72 bg:#F6F5F1
+     2  fg:#6A6E72 bg:#F6F5F1 bold
+     2  fg:#6A6E72 bg:#FDFCF9
+   170  fg:#6A6E72 bg:#FFFFFC
+     1  fg:#6D657E bg:#FFFFFC
+     5  fg:#6D667D bg:#FFFFFC
+     1  fg:#6F5F86 bg:#FFFFFC
+     1  fg:#735492 bg:#FFFFFC
+     1  fg:#754D9C bg:#FFFFFC
+    12  fg:#764B9E bg:#DBE3EC bold
+     7  fg:#764B9E bg:#FFFFFC bold
+     1  fg:#764C9D bg:#FFFFFC
+   112  fg:#838689 bg:#FFFFFC
+    70  fg:#838689 bg:#FFFFFC bold
+     1  fg:#8A8596 bg:#FFFFFC
+     1  fg:#90B79B bg:#FFFFFC
+    57  fg:#9D691F bg:#ECEBE7 bold
+    10  fg:#9D691F bg:#FDFCF9 bold
+    12  fg:#9D691F bg:#FFFFFC bold
+     1  fg:#ADA9B5 bg:#FFFFFC
+     1  fg:#B0864B bg:#FDFCF9 bold
+     4  fg:#B13F3A bg:#F6F5F1 bold
+    12  fg:#B13F3A bg:#FFFFFC bold
+     1  fg:#BFD6C5 bg:#FFFFFC
+     1  fg:#C7AA7F bg:#FDFCF9 bold
+     1  fg:#D0CED3 bg:#FFFFFC
+     1  fg:#DECDB3 bg:#FDFCF9 bold
+     1  fg:#EFF5EE bg:#FFFFFC
+     1  fg:#F3F3F2 bg:#FFFFFC
+     1  fg:#F5F0E8 bg:#FDFCF9 bold
+     3  fg:reset bg:#DBE3EC
+    34  fg:reset bg:#ECEBE7
+    27  fg:reset bg:#F6F5F1
+   223  fg:reset bg:#F7F6F2
+   223  fg:reset bg:#FDFCF9
+   635  fg:reset bg:#FFFFFC
+
+backgrounds:
+A=bg:#DBE3EC  B=bg:#ECEBE7  C=bg:#F6F5F1  D=bg:#F7F6F2  E=bg:#FDFCF9  F=bg:#FFFFFC
+0: C2 F16 E16 F16 A11 C39
+1: B100
+2: D100
+3: F56 D1 F43
+4: F56 D1 F43
+5: F1 A54 F1 D1 F43
+6: F56 D1 F43
+7: F56 D1 F43
+8: F56 D1 F43
+9: F56 D1 F43
+10: F56 D1 F43
+11: F56 D1 F43
+12: F56 D1 F43
+13: F56 D1 F43
+14: F56 D1 F43
+15: F56 D1 F43
+16: F56 D1 F43
+17: F56 D44
+18: F56 D1 F43
+19: F56 D1 F43
+20: F56 D1 F43
+21: F56 D1 F43
+22: F56 D1 F43
+23: F56 D1 F43
+24: F56 D1 F43
+25: F56 D1 F43
+26: D57 F43
+27: E100
+28: E100
+29: E100

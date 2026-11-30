@@ -1,0 +1,122 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  DEVELOPER  Refactor color tokens                          ℹ  Running hue calibrated (WCAG AA+)
+
+  › round 1                                                                                  14:52
+
+
+    Audit the running-state hues across all built-in themes and verify contrast.
+
+
+  › turn 1  claude-sonnet-4-5 high                                                           14:52
+
+    Updated every built-in theme to a palette-native, WCAG-AA legible running hue.
+
+  + Edit crates/nuo-ui-primitives/src/theme/mod.rs (94ms)
+  + Run git (denied 0ms)
+  + Run cargo (failed 420ms)
+  + Search "RUNNING_HUE" in . (cancelled 0ms)
+  ┃
+  ┃  Run workspace tests  cargo nextest *
+  ┃
+  ┃  Execute cargo nextest across ui-primitives and nuo
+  ┃  This call's effect cannot be shown in advance.
+  ┃
+  ┃  Arguments
+  ┃  {
+  ┃    "command": "cargo nextest run -p nuo-ui-primitives -p nuo"
+  ┃  }
+  ┃
+  ┃   Allow once    Always allow    Reject    Hide          ←→ select  Enter confirm  Esc reject
+
+styles (cells):
+     1  fg:#161A17 bg:#0E0F0F
+     1  fg:#1E1D18 bg:#111312 bold
+     1  fg:#2F3A30 bg:#0E0F0F
+     1  fg:#313B38 bg:#26302C bold
+     1  fg:#453D2A bg:#111312 bold
+     1  fg:#485948 bg:#0E0F0F
+     1  fg:#545C5A bg:#26302C bold
+    43  fg:#5E635E bg:#070808 bold
+     1  fg:#607961 bg:#0E0F0F
+     1  fg:#6D5C3C bg:#111312 bold
+    10  fg:#759475 bg:#0E0F0F
+     1  fg:#767D7D bg:#26302C bold
+    34  fg:#777D75 bg:#070808
+    55  fg:#777D75 bg:#070808 bold
+     3  fg:#777D75 bg:#090A0A
+     2  fg:#777D75 bg:#090A0A bold
+    48  fg:#777D75 bg:#0E0F0F
+    13  fg:#777D75 bg:#111312
+    36  fg:#777D75 bg:#151716
+    17  fg:#80999C bg:#070808 bold
+    15  fg:#80999C bg:#0E0F0F
+     9  fg:#80999C bg:#0E0F0F bold
+     1  fg:#80999C bg:#242826
+    19  fg:#8EA191 bg:#0E0F0F bold
+     9  fg:#8EA191 bg:#171818 bold
+     1  fg:#947B4E bg:#111312 bold
+     1  fg:#989E9F bg:#26302C bold
+     1  fg:#9BA0D1 bg:#26302C bold
+     1  fg:#9CA1D0 bg:#26302C bold
+     5  fg:#9EA69B bg:#090A0A
+     1  fg:#A3A8CA bg:#26302C bold
+    76  fg:#A5B1A4 bg:#111613
+     1  fg:#AEB3C2 bg:#26302C bold
+     1  fg:#B4B9BC bg:#26302C bold
+    22  fg:#B5955D bg:#070808 bold
+    12  fg:#B5955D bg:#0E0F0F
+    10  fg:#B5955D bg:#111312 bold
+     5  fg:#B5BABC bg:#26302C bold
+    26  fg:#BE6F68 bg:#070808 bold
+     4  fg:#BE6F68 bg:#090A0A bold
+    21  fg:#BEC2B5 bg:#171818 bold
+     2  fg:#BEC2B5 bg:#26302C bold
+    78  fg:#D5D5CD bg:#070808
+    50  fg:#D5D5CD bg:#0E0F0F
+    28  fg:#D5D5CD bg:#151716 bold
+    33  fg:#D5D5CD bg:#242826 bold
+    12  fg:Black bg:#8EA191 bold
+  1085  fg:reset bg:#070808
+    27  fg:reset bg:#090A0A
+   906  fg:reset bg:#0E0F0F
+   212  fg:reset bg:#111613
+    19  fg:reset bg:#151716
+    30  fg:reset bg:#171818
+     6  fg:reset bg:#242826
+
+backgrounds:
+A=bg:#070808  B=bg:#090A0A  C=bg:#0E0F0F  D=bg:#111312  E=bg:#111613  F=bg:#151716  G=bg:#171818  H=bg:#242826  I=bg:#26302C  J=bg:#8EA191
+0: B2 I16 D16 C16 D11 B39
+1: G58 H40 G2
+2: A100
+3: A100
+4: A100
+5: A2 E96 A2
+6: A2 E96 A2
+7: A2 E96 A2
+8: A100
+9: A100
+10: A100
+11: A100
+12: A100
+13: A100
+14: A100
+15: A100
+16: A100
+17: A2 C96 A2
+18: A2 C96 A2
+19: A2 C96 A2
+20: A2 C96 A2
+21: A2 C96 A2
+22: A2 C96 A2
+23: A2 C96 A2
+24: A2 C96 A2
+25: A2 C96 A2
+26: A2 C96 A2
+27: A2 C96 A2
+28: A2 C1 F2 J12 F81 A2
+29: A100

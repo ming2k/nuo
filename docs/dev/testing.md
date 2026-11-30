@@ -321,5 +321,6 @@ When adding a feature:
 ## 12. Manual & Exploratory Verification
 
 For the interactive TUI, headless runs, and server lifecycle from source, see
-the [Build & Run Guide](build-and-run.md). Manual checks complement the suite;
-they never replace a required gate.
+[Local Development](local-dev.md). For the user-facing install and command
+surface, see [How to Build and Run Nuo](../how-to/build-and-run.md). Manual
+checks complement the suite; they never replace a required gate.

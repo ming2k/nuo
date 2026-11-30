@@ -1,0 +1,116 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  DEVELOPER  Refactor color tokens                                                  ~/projects/nuo
+
+
+
+                         Acceptance mode (NUO_FORCE_TRUST_REVIEW) — this
+                         decision persists against the real workspace.
+
+                         /tmp/nuo-acceptance
+
+                         Workspace trust
+
+                         Content in this workspace has not been reviewed.
+
+                          [x] .nuo/mcp.json                             new
+                          [x] .nuo/skills/                              new
+                          [x] .nuo/hooks/                               new
+                          [x] Project instructions                      new
+                          [x] .nuo/config.toml                          new
+                          [x] ~/.config/nuo/config.toml                 new
+
+                          Trust selected    Decline all
+
+                         Unselected content stays off and is not asked
+                         about again until it changes.
+
+                         Enter trust  ←→ verb  ↑↓ move  Space toggle
+
+styles (cells):
+     2  fg:#2B2D30 bg:#DBE3EC bold
+     3  fg:#2B2D30 bg:#ECEBE7
+    21  fg:#2B2D30 bg:#ECEBE7 bold
+    84  fg:#2B2D30 bg:#F8F8F5
+    48  fg:#2B2D30 bg:#FFFFFC
+     5  fg:#345688 bg:#FFFFFC bold
+     9  fg:#3764A5 bg:#ECEBE7 bold
+    15  fg:#3764A5 bg:#FFFFFC bold
+    15  fg:#387E4F bg:#F8F8F5 bold
+    10  fg:#387E4F bg:#FFFFFC
+     5  fg:#3D344A bg:#DBE3EC bold
+     1  fg:#3E354C bg:#DBE3EC bold
+     9  fg:#4B4D4F bg:#FFFFFC bold
+     1  fg:#4C3A61 bg:#DBE3EC bold
+     5  fg:#4E5154 bg:#F6F5F1
+    29  fg:#4E5154 bg:#FFFFFC
+     1  fg:#5D576A bg:#DBE3EC bold
+     1  fg:#609872 bg:#FFFFFC
+     1  fg:#624381 bg:#DBE3EC bold
+     3  fg:#6A6E72 bg:#F6F5F1
+     2  fg:#6A6E72 bg:#F6F5F1 bold
+    30  fg:#6A6E72 bg:#F8F8F5
+    13  fg:#6A6E72 bg:#FDFCF9
+    77  fg:#6A6E72 bg:#FFFFFC
+     1  fg:#734A99 bg:#DBE3EC bold
+     1  fg:#754A9C bg:#DBE3EC bold
+     1  fg:#838191 bg:#DBE3EC bold
+    11  fg:#838689 bg:#ECEBE7
+    19  fg:#838689 bg:#FFFFFC
+     1  fg:#90B79B bg:#FFFFFC
+    10  fg:#9D691F bg:#FDFCF9 bold
+    93  fg:#9D691F bg:#FFFFFC bold
+     1  fg:#A8ABB8 bg:#DBE3EC bold
+     1  fg:#B0864B bg:#FDFCF9 bold
+     4  fg:#B13F3A bg:#F6F5F1 bold
+     1  fg:#BFD6C5 bg:#FFFFFC
+     1  fg:#C7AA7F bg:#FDFCF9 bold
+     1  fg:#CED5DF bg:#DBE3EC bold
+     1  fg:#DECDB3 bg:#FDFCF9 bold
+     1  fg:#EFF5EE bg:#FFFFFC
+     1  fg:#F5F0E8 bg:#FDFCF9 bold
+     3  fg:Black bg:#DBE3EC
+    16  fg:Black bg:#DBE3EC bold
+    16  fg:White bg:#3764A5 bold
+  1456  fg:reset bg:#888785
+    31  fg:reset bg:#DBE3EC
+    56  fg:reset bg:#ECEBE7
+    27  fg:reset bg:#F6F5F1
+   155  fg:reset bg:#F8F8F5
+   701  fg:reset bg:#FFFFFC
+
+backgrounds:
+A=bg:#3764A5  B=bg:#888785  C=bg:#DBE3EC  D=bg:#ECEBE7  E=bg:#F6F5F1  F=bg:#F8F8F5  G=bg:#FDFCF9  H=bg:#FFFFFC
+0: E2 C16 G16 H16 G11 E39
+1: D100
+2: B100
+3: B100
+4: B22 H56 B22
+5: B22 H56 B22
+6: B22 H56 B22
+7: B22 H56 B22
+8: B22 H56 B22
+9: B22 H56 B22
+10: B22 H56 B22
+11: B22 H56 B22
+12: B22 H56 B22
+13: B22 H56 B22
+14: B22 H3 C50 H3 B22
+15: B22 H3 F50 H3 B22
+16: B22 H3 F50 H3 B22
+17: B22 H3 F50 H3 B22
+18: B22 H3 F50 H3 B22
+19: B22 H3 F50 H3 B22
+20: B22 H56 B22
+21: B22 H3 A16 F34 H3 B22
+22: B22 H56 B22
+23: B22 H56 B22
+24: B22 H56 B22
+25: B22 H56 B22
+26: B22 H56 B22
+27: B22 H56 B22
+28: B100
+29: B100

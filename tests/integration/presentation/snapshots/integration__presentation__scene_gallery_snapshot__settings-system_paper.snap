@@ -1,0 +1,86 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  settings
+
+  Appearance               Config File       ~/.config/nuo/config.toml
+
+  Components               Credentials       ~/.config/nuo/credentials.toml
+
+  Web Search               Workspace         /data/projects/nuo
+
+  Web Reader               TUI Engine        In-House Grid-Diff Engine (ADR-0038)
+
+  System & Info            Version           0.0.108
+
+styles (cells):
+     2  fg:#2B2D30 bg:#DBE3EC bold
+   116  fg:#2B2D30 bg:#F9F9F5 bold
+    13  fg:#2B2D30 bg:#FFFFFC bold
+     8  fg:#3764A5 bg:#ECEBE7 bold
+    10  fg:#387E4F bg:#DBE3EC bold
+     5  fg:#4E5154 bg:#F6F5F1
+     1  fg:#59926E bg:#DBE3EC bold
+     3  fg:#6A6E72 bg:#F6F5F1
+     2  fg:#6A6E72 bg:#F6F5F1 bold
+    90  fg:#6A6E72 bg:#F9F9F5
+    13  fg:#6A6E72 bg:#FDFCF9
+    42  fg:#6A6E72 bg:#FFFFFC
+     1  fg:#6D657E bg:#FFFFFC
+     5  fg:#6D667D bg:#FFFFFC
+     1  fg:#6F5F86 bg:#FFFFFC
+     1  fg:#735492 bg:#FFFFFC
+     1  fg:#754D9C bg:#FFFFFC
+     1  fg:#764C9D bg:#FFFFFC
+     1  fg:#80AA94 bg:#DBE3EC bold
+     1  fg:#8A8596 bg:#FFFFFC
+    10  fg:#9D691F bg:#FDFCF9 bold
+     1  fg:#A7C3BA bg:#DBE3EC bold
+     1  fg:#ADA9B5 bg:#FFFFFC
+     1  fg:#B0864B bg:#FDFCF9 bold
+     4  fg:#B13F3A bg:#F6F5F1 bold
+     1  fg:#C7AA7F bg:#FDFCF9 bold
+     1  fg:#CEDBDF bg:#DBE3EC bold
+     1  fg:#D0CED3 bg:#FFFFFC
+     1  fg:#DECDB3 bg:#FDFCF9 bold
+     1  fg:#F3F3F2 bg:#FFFFFC
+     1  fg:#F5F0E8 bg:#FDFCF9 bold
+    92  fg:reset bg:#ECEBE7
+    27  fg:reset bg:#F6F5F1
+  1978  fg:reset bg:#F9F9F5
+   563  fg:reset bg:#FFFFFC
+
+backgrounds:
+A=bg:#DBE3EC  B=bg:#ECEBE7  C=bg:#F6F5F1  D=bg:#F9F9F5  E=bg:#FDFCF9  F=bg:#FFFFFC
+0: C2 F16 E16 A16 E11 C39
+1: B100
+2: F22 D78
+3: F22 D78
+4: F22 D78
+5: F22 D78
+6: F22 D78
+7: F22 D78
+8: F22 D78
+9: F22 D78
+10: F22 D78
+11: F22 D78
+12: F22 D78
+13: F22 D78
+14: F22 D78
+15: F22 D78
+16: F22 D78
+17: F22 D78
+18: F22 D78
+19: F22 D78
+20: F22 D78
+21: F22 D78
+22: F22 D78
+23: F22 D78
+24: F22 D78
+25: F22 D78
+26: F22 D78
+27: F22 D78
+28: F22 D78
+29: F22 D78
