@@ -89,6 +89,35 @@ the project adheres to the federated SemVer model described in
 
 ### Removed
 
+- **The composer now serves the thread's scope ladder, not the client's chrome
+  ([ADR-0287](docs/adr/0287-the-composer-serves-the-threads-scope-ladder.md),
+  `[INV-CMD-14]` revised).** ADR-0286 asked "is the current thread the subject?",
+  which condemned `/new` and `/exit`; it left nine spellings that address
+  something *above* the thread — and three of them were redirects. The composer
+  now reaches exactly three rungs: the thread (`/compact`, `/context`, `/stats`,
+  `/trace`, `/diff`, `/undo`, `/export`, `/search`, `/retry`, `/fork`, `/tree`,
+  `/models`, `/language`, `/threads`), its session (`/tools`, `/permissions`,
+  `/auto-approve`, `/confinement`, `/jobs`), and its project (`/skills`, `/mcp`,
+  `/trust`, `/untrust`, `/init`). Nine spellings left, each naming the gesture
+  that replaced it:
+  - `/dashboard` → `Alt-0`; `/settings`, `/config` → `Alt-,`; `/close` → `Alt-w`
+    (tab kinds and the viewport, not the thread).
+  - `/notices`, `/logs` → `Alt-o`; `/help` → `F1`/`Alt-h` (the client's own log
+    and keymap).
+  - `/port`, `/ports`, `/share` → the palette. This also makes ADR-0045
+    `[INV-CMD-02]` true for the first time: host networking had been a slash
+    command the whole time.
+  - `/usage` → the palette (the thread's own accounting is `/stats`); `/quota`,
+    `/quotas` → the palette; `/connections` → the palette or `a` in the model
+    picker (credentials are host-wide; `/models` stays because the model pin is
+    per thread, ADR-0277).
+  - Four of those were `record_surface_only` **redirects** in the dispatcher —
+    `/usage` answered "open the terminal app and run `/usage` there". They are
+    deleted from `define_builtin_commands!` too, so a non-TUI client is no longer
+    told to try elsewhere by a command that does nothing.
+  - Presentation follows: five `CommandSpec::slash` hints, the model picker's
+    "Add a connection via /connections" empty state, and the two "No provider
+    configured" messages (now client-neutral) stopped advertising the spellings.
 - **Thread lifecycle left the composer's slash vocabulary
   ([ADR-0286](docs/adr/0286-a-composer-spelling-names-an-operation-on-the-current-thread.md),
   `[INV-CMD-14]`).** A `/`-name now has to name an operation whose *subject* is

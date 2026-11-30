@@ -23,7 +23,7 @@ disabling one leaves the other in force.
 There are exactly two surfaces, and both go through the same revisioned
 `UpdateWebSearchConfig` request:
 
-1. **TUI**: `/settings` → category `2 Web Search` or `3 Web Reader`. Each panel
+1. **TUI**: `Alt-,` (the Settings tab) → category `2 Web Search` or `3 Web Reader`. Each panel
    has three rows:
 
    | Row | Action |

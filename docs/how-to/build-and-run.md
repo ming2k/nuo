@@ -57,7 +57,7 @@ Nuo is connection-oriented ([ADR-0087](../adr/0087-model-wire-aperture-purificat
 nuo
 ```
 
-In the composer, run `/connections`, add your provider, and activate the connection. The key you paste is written to `credentials.toml` under the state directory with mode `0600`; a project file or a config file never holds it ([ADR-0032](../adr/0032-relocation-of-credentials-to-state-store-and-dotfiles-secret-leaks-prevention.md)). OAuth lanes keep their token sets in `auth.toml` the same way.
+Open the model picker (`/models`) and press `a`, or use palette → Connections, to add your provider, then activate the connection. The key you paste is written to `credentials.toml` under the state directory with mode `0600`; a project file or a config file never holds it ([ADR-0032](../adr/0032-relocation-of-credentials-to-state-store-and-dotfiles-secret-leaks-prevention.md)). OAuth lanes keep their token sets in `auth.toml` the same way.
 
 The connection persists, so later launches resume dialogue without repeating this. Lanes, provider-specific login shapes, and verification steps are in [Connect a Model Provider](connect-a-provider.md).
 
@@ -72,7 +72,7 @@ provider = "deepseek"
 api_key_env = "DEEPSEEK_API_KEY"
 ```
 
-Add that line to the entry `/connections` already wrote in `connections.toml` (state directory). Relay channels with a built-in fallback need no declaration: `opencode-go` and `opencode-zen` read `OPENCODE_API_KEY`, and `commandcode-goat` reads `COMMANDCODE_API_KEY`.
+Add that line to the entry the Connections surface already wrote in `connections.toml` (state directory). Relay channels with a built-in fallback need no declaration: `opencode-go` and `opencode-zen` read `OPENCODE_API_KEY`, and `commandcode-goat` reads `COMMANDCODE_API_KEY`.
 
 ---
 
@@ -87,11 +87,13 @@ nuo --resume           # most recent matching thread
 
 Inside the interface:
 
-- `/help` lists built-in commands and keybindings.
-- `/models` switches the active model, preserving the thread's context.
-- `/connections` manages credentials and provider lanes.
+- `F1` (or `Alt-h`) opens the help card: the keymap and the command index.
+- `/models` switches this thread's model, preserving its context.
+- `/tools`, `/permissions`, `/skills`, `/mcp`, `/trust` shape this session and its project.
+- The palette (`Ctrl-Shift-p`) reaches the client's own surfaces: Connections, Usage, Quotas,
+  Notices, Ports. Those are **not** composer spellings — the composer serves the thread.
 - `Ctrl-c` leaves and restores the terminal (twice inside a thread; `Ctrl-Shift-p` → Quit does the same). Ending the thread as well is `Ctrl-Shift-p` → Kill Thread.
-- `/new` is not a command: a fresh thread is `Alt-t` (ADR-0286).
+- `/new`, `/dashboard`, `/settings`, `/help` and their kin are not commands: a fresh thread is `Alt-t`, the dashboard `Alt-0`, settings `Alt-,`, the help card `F1` (ADR-0286/ADR-0287).
 
 There is no separate step for starting a server: the client discovers a local instance, or spawns one and attaches ([ADR-0029](../adr/0029-client-lifecycle-bound-daemon-foreground-headless-and-interface-takeover.md)). Thread surfaces are covered in [Manage Threads and Sessions](manage-threads.md).
 

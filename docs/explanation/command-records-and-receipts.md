@@ -38,7 +38,7 @@ The vocabulary splits along that line ([ADR-0140](../adr/0140-command-effect-cla
 
 | | **Act** | **Reading** | **Session Control** |
 | :--- | :--- | :--- | :--- |
-| Examples | `/auto-approve on`, `/role ops`, `/trust deny`, `/compact`, `/fork`, `/undo`, `/init`, `/jobs kill` | `/usage`, `/stats`, `/jobs`, `/jobs logs`, `/diff`, `/search`, `/skills list`, `/trust status`, `/help`, `/export`, `/tree` | `/fork`, `/threads <id>` |
+| Examples | `/auto-approve on`, `/role ops`, `/trust deny`, `/compact`, `/fork`, `/undo`, `/init`, `/jobs kill` | `/stats`, `/context`, `/jobs`, `/jobs logs`, `/diff`, `/search`, `/skills list`, `/trust status`, `/export`, `/tree` | `/fork`, `/threads <id>` |
 | What it changes | durable state the thread must remember | nothing | durable thread *topology* (creating, switching, or ending threads) |
 | Answer after a week | still the history | may be entirely different | belongs to the topology transition, not the thread's dialogue |
 | Remembered | yes — a record | no — a receipt | no — a receipt |

@@ -34,7 +34,7 @@ accepts (for example `@3 please retry`), counting from the oldest session upward
 
 ## 2. Global Thread Fleet Dashboard
 
-Open the full-screen fleet dashboard (`/dashboard` or `d` via Help `[F1 / Alt-h]`) to monitor and direct every hosted thread across all projects:
+Open the full-screen fleet dashboard (`Alt-0`, or `d` in the Help card `[F1 / Alt-h]`) to monitor and direct every hosted thread across all projects:
 
 - **Fleet Overview**: Live metrics band displaying active thread count, running state, items requiring attention (`NeedsApproval`, `NeedsInput`, `Failed`), and total tokens.
 - **Structured Fleet Table**: Lists threads with authentic titles (`Mission / Intent`), visual status chips, workspace names, active tool execution or turn progress, context token metrics, and age.
