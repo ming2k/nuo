@@ -100,8 +100,16 @@ thiserror = "2.0"
 # `:authority`, typed `NetError::is_unreachable()`, explicit `Client::clear_pool()`,
 # `ws://`/`wss://` URL parsing, `Client::connect_ws_with`, and cancel-safe
 # multi-cycle `WsSession` heartbeat liveness (ADR-0224).
-netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.2" }
-netune-trace = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.2" }
+# v0.1.3 types a peer HTTP/2 stream reset as `NetError::StreamReset` (class
+# `reset`, retryable except `HTTP_1_1_REQUIRED`) instead of terminal
+# `NetError::Protocol`, drains the `H2ClientSession` on a `PROTOCOL_ERROR` reset,
+# makes HTTP/2 diagnostics agree with the returned error (`NET-E-HTTP2-REFUSED`
+# for GOAWAY/`REFUSED_STREAM` refusals), and drops connection-specific fields
+# from HTTP/2 and HTTP/3 heads. Nuo classifies attempts through
+# `NetError::is_retryable()` and the diagnostic code rather than matching
+# `NetError::Protocol`, so a reset becomes retryable without a code change.
+netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.3" }
+netune-trace = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.3" }
 http = "1.2"
 # Image normalization accepts only JPEG and PNG (see `host/src/image.rs`);
 # GIF/WebP are deliberately left untouched, so their decoders must not be built.

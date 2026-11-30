@@ -25,6 +25,30 @@ the project adheres to the federated SemVer model described in
 
 ### Changed
 
+- **netune v0.1.3 alignment: a peer HTTP/2 stream reset is a retryable failure,
+  not a terminal protocol error.** `netune` and `netune-trace` move from `v0.1.2`
+  to `v0.1.3` (the pin and its commentary in `[workspace.dependencies]`), so
+  `RST_STREAM` after a head arrives as `NetError::StreamReset { stream_id, code,
+  before_head }` — class `reset`, `NET-E-HTTP2-STREAM-RESET`, retryable except
+  `HTTP_1_1_REQUIRED` — instead of terminal `NetError::Protocol`, and it is never
+  replayed by the transport. Nuo needed no call-site change: attempt
+  classification reads `NetError::is_retryable()` and the diagnostic code rather
+  than matching the enum, so a mid-generation reset now reaches the provider
+  retry path that already handles a transient stream failure. A `PROTOCOL_ERROR`
+  reset also drains that `H2ClientSession` — in-flight siblings complete and the
+  next attempt dials fresh — so one poisoned connection no longer reselects
+  itself from the pool. HTTP/2 diagnostics now agree with the error they return
+  (GOAWAY and `REFUSED_STREAM` refusals record `NET-E-HTTP2-REFUSED` as
+  retryable, only locally detected codec violations stay
+  `NET-E-HTTP2-PROTOCOL`/terminal), and HTTP/2 and HTTP/3 heads drop the
+  connection-specific fields (`connection` and everything it nominates,
+  `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`, `te` other
+  than `trailers`) that a peer was entitled to reset; non-UTF-8 header values are
+  carried lossily instead of as an empty string. Verified against the tag:
+  `cargo check --workspace --all-targets`, the `nuo-provider`, `nuo-tool-web`,
+  `nuo-provider-catalog`, and `nuo-engine` unit tiers (689 tests), and the
+  governance invariants `[INV-WS-01]` / `[INV-WS-02]`.
+
 - **Concurrent children are admission-controlled; a declared limit now has an
   enforcer ([ADR-0280](docs/adr/0280-concurrent-children-are-admission-controlled.md)).**
   - **`ExecutionPolicy::max_children_budget` → `max_concurrent_children`.** The
