@@ -17,6 +17,9 @@ negative_knowledge: true
   closed list above it; §5's roster of surface spellings shrinks accordingly.
   [ADR-0041](0041-thread-command-purity-viewport-workspace-separation-and-tab-management-topology.md)
   `[INV-CMD-01]` and `[INV-ROUTER-01]` become a refusal table rather than an interception table.
+- **Amended by:** [ADR-0289](0289-the-composers-top-rung-is-the-session.md) §1 — the ladder loses its
+  **project** rung: `/skills`, `/mcp` and `/init` leave the vocabulary (scaffolding becomes
+  `nuo init`), and `/trust`/`/untrust` are reclassified onto the session rung with a named gap.
 - **Related:** [ADR-0045](0045-dynamic-port-sharing-palette-orthogonal-control-plane-and-server-lifecycle-handoff.md)
   `[INV-CMD-02]` (host networking is never a slash command — until now it was `/port`),
   [ADR-0131](0131-help-dialog-architecture-tabbar-status-cluster-and-model-bar-purification.md) (`F1`),
