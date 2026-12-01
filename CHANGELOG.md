@@ -89,6 +89,39 @@ the project adheres to the federated SemVer model described in
 
 ### Removed
 
+- **`/trust` and `/untrust`, and with them the last exception to the composer's
+  scope ladder ([ADR-0290](docs/adr/0290-project-trust-is-a-thread-scoped-manager-not-a-setting.md),
+  `[INV-TRUST-23]`).** ADR-0289 emptied the project rung but kept these two
+  because the capability had no other surface; this closes that gap first and
+  then deletes the spellings:
+  - **Workspace Trust** is a session-scoped dialog (palette → Workspace Trust,
+    no chord), rendering the domain roster from the snapshot the client already
+    holds — no query on open. `g` grants the selected domain for its current
+    content, `d` refuses it, `r` revokes every grant. The *review* scene keeps
+    its own, different contract: it is an interrupt, it settles its whole
+    candidate set, and it cannot be dismissed.
+  - Two typed requests replace the command grammar:
+    `AgentRequest::SetWorkspaceTrust { domain, decision }` (exactly one domain,
+    nothing else) and `AgentRequest::RevokeWorkspaceTrust`. `TrustWorkspace`
+    keeps its review meaning — granting from a manager must **not** refuse a
+    pending domain the operator never opened, so the difference is a named
+    `TrustMode` parameter on the server rather than an inference from the
+    payload. `PROTOCOL_VERSION` 40.
+  - One reload path for grant, refuse and revoke (`reload_after_trust`):
+    snapshot, agent posture, config merge, additional roots, project
+    rules/instructions, hooks, harness state, async MCP/skills. This replaced
+    the driver's inline tail *and* the slash handler's `reload_trusted_assets`,
+    which is why ~300 lines of `/trust` grammar could go without losing a step:
+    `TrustRoute`, `trust_route`, `parse_trust_domain` and the command handlers
+    are deleted with the built-ins.
+- **`/context` was a key that did nothing, and a gate now says so.** Its
+  `OpenContextPlan` arm lived in the telemetry handler while `classify_action`
+  routed it to the navigation family, so the documented reading opened no
+  panel. Found by `every_surface_opening_action_opens_its_surface`, a new table
+  gate that drives every surface-opening action through the real dispatch —
+  after the same wrong-family bug bit `OpenThreadById` and twice more in this
+  work, all with every neighbouring unit test passing.
+
 - **The composer now serves the thread's scope ladder, not the client's chrome
   ([ADR-0287](docs/adr/0287-the-composer-serves-the-threads-scope-ladder.md),
   `[INV-CMD-14]` revised).** ADR-0286 asked "is the current thread the subject?",
