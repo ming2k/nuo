@@ -89,6 +89,18 @@ pub(crate) struct SessionContext {
     pub(crate) _teardown_guard: tokio_util::sync::DropGuard,
 }
 
+/// Who asked for a trust decision: the difference is a parameter, not an inference.
+///
+/// A **review** answers "of these candidates, which may load?" — granting a subset is a
+/// complete answer, so the unticked candidates become refusals. A **manager** edits one
+/// row; the rows it did not touch were never candidates in front of the operator, and
+/// refusing them here would delete decisions nobody opened (ADR-0290).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrustMode {
+    Review,
+    Scoped,
+}
+
 impl ThreadDriver {
     pub(crate) fn new(ctx: SessionContext) -> Self {
         Self { ctx }
@@ -859,6 +871,10 @@ impl DriverCtx {
             AgentRequest::TrustWorkspace { domains, decision } => {
                 self.handle_trust_workspace(domains, decision).await
             }
+            AgentRequest::SetWorkspaceTrust { domain, decision } => {
+                self.handle_set_workspace_trust(domain, decision).await
+            }
+            AgentRequest::RevokeWorkspaceTrust => self.handle_revoke_workspace_trust().await,
             AgentRequest::SlashCommand(cmd) => self.handle_slash(cmd, config, provider_usage).await,
             AgentRequest::ToggleMcpServer { .. } | AgentRequest::ReconnectMcpServer { .. } => {
                 self.handle_mcp(req, &*config).await
@@ -1600,27 +1616,76 @@ impl DriverCtx {
     }
 
     /// Pre-view workspace-trust decision for the active workspace.
+    /// Apply a trust decision to one domain (the manager) or to a reviewed candidate set.
+    ///
+    /// `TrustMode` is the one difference, and it is a parameter rather than an inference:
+    /// a review answers "of these candidates, which may load?" and therefore *settles* the
+    /// ones the operator did not tick; a manager row edits one domain and must leave every
+    /// other row exactly as it was (ADR-0290).
     async fn handle_trust_workspace(
         &mut self,
         domains: Vec<nuo_protocol::TrustDomain>,
         decision: nuo_protocol::TrustDecision,
     ) {
+        self.apply_trust(domains, decision, TrustMode::Review).await;
+    }
+
+    /// `AgentRequest::SetWorkspaceTrust` — one domain, one decision, nothing else.
+    async fn handle_set_workspace_trust(
+        &mut self,
+        domain: nuo_protocol::TrustDomain,
+        decision: nuo_protocol::TrustDecision,
+    ) {
+        self.apply_trust(vec![domain], decision, TrustMode::Scoped)
+            .await;
+    }
+
+    /// `AgentRequest::RevokeWorkspaceTrust` — drop every grant for this workspace and unload.
+    async fn handle_revoke_workspace_trust(&mut self) {
         let agent = Arc::clone(&self.agent);
         let session = Arc::clone(&self.session);
-        let resp_tx = self.resp_tx.clone();
-        let lifecycle = Arc::clone(&self.lifecycle);
-        let mcp_runtime = Arc::clone(&self.mcp_runtime);
-        let skills_registry = Arc::clone(&self.skills_registry);
         let workspace_security = Arc::clone(&self.workspace_security);
-        let shared_additional_roots = self.shared_additional_roots.clone();
-        let project_root_for_side = self.project_root_for_side.clone();
+        let root = self.project_root_for_side.clone();
+        match root {
+            Some(root) => {
+                if let Err(error) = workspace_security.revoke_workspace(&root) {
+                    tracing::error!(?error, "failed to revoke workspace trust");
+                    let _ = self.resp_tx.send(round_response(
+                        &session.id().await,
+                        nuo_protocol::RoundEvent::Notice(nuo_tool::AgentNotice::trust_failure(
+                            format!("Workspace trust revoke failed: {error}"),
+                        )),
+                    ));
+                    return;
+                }
+                self.reload_after_trust(Some(&root)).await;
+            }
+            None => {
+                // Workspace-free: the only grants are user-level assets, and revoking them
+                // is the `deny_user_assets` path the review uses for unselected user rows.
+                crate::handlers::handlers_slash::security_ops::deny_user_assets();
+                self.reload_after_trust(None).await;
+            }
+        }
+        let _ = agent;
+    }
+
+    /// Persist a decision, then reload everything the decision unlocks or unloads.
+    async fn apply_trust(
+        &mut self,
+        domains: Vec<nuo_protocol::TrustDomain>,
+        decision: nuo_protocol::TrustDecision,
+        mode: TrustMode,
+    ) {
+        let session = Arc::clone(&self.session);
+        let resp_tx = self.resp_tx.clone();
+        let workspace_security = Arc::clone(&self.workspace_security);
         let user_assets_state =
             crate::handlers::handlers_slash::security_ops::compute_user_assets_trust();
         let user_assets_needed_review = user_assets_state.needs_review();
-        // The decision is carried explicitly, never inferred from the
-        // domain list. `domains` means "these" — granting the refused
-        // set would be a security inversion, so the refusal has its
-        // own arm below and never reaches the grant path.
+        // The decision is carried explicitly, never inferred from the domain list. `domains`
+        // means "these" — granting the refused set would be a security inversion, so the
+        // refusal has its own arm and never reaches the grant path.
         let granting = decision == nuo_protocol::TrustDecision::Grant;
         if granting {
             if domains.contains(&nuo_protocol::TrustDomain::UserAssets) {
@@ -1628,25 +1693,21 @@ impl DriverCtx {
             } else if user_assets_needed_review {
                 crate::handlers::handlers_slash::security_ops::deny_user_assets();
             }
-        } else {
-            // A refusal names what to refuse; everything else is
-            // untouched, including grants the user made earlier.
-            if domains.contains(&nuo_protocol::TrustDomain::UserAssets) {
-                crate::handlers::handlers_slash::security_ops::deny_user_assets();
-            }
+        } else if domains.contains(&nuo_protocol::TrustDomain::UserAssets) {
+            crate::handlers::handlers_slash::security_ops::deny_user_assets();
         }
-        let effective = if let Some(root) = &project_root_for_side {
+
+        if let Some(root) = self.project_root_for_side.clone() {
             let ws_domains: Vec<nuo_protocol::TrustDomain> = domains
                 .iter()
                 .copied()
                 .filter(|d| *d != nuo_protocol::TrustDomain::UserAssets)
                 .collect();
 
-            // Candidate workspace domains D: every domain awaiting a
-            // human decision, per the one predicate. Enumerating this
-            // inline is how the gate and the driver came to disagree
-            // about whether `Changed` was a candidate.
-            let pre_snap = workspace_security.snapshot(root);
+            // Candidate workspace domains D: every domain awaiting a human decision, per the
+            // one predicate. Enumerating this inline is how the gate and the driver came to
+            // disagree about whether `Changed` was a candidate.
+            let pre_snap = workspace_security.snapshot(&root);
             let candidate_ws: Vec<nuo_protocol::TrustDomain> = pre_snap
                 .domains_needing_review()
                 .into_iter()
@@ -1655,7 +1716,7 @@ impl DriverCtx {
 
             if granting {
                 if !ws_domains.is_empty()
-                    && let Err(error) = workspace_security.trust_domains(root, &ws_domains)
+                    && let Err(error) = workspace_security.trust_domains(&root, &ws_domains)
                 {
                     tracing::error!(?error, "failed to persist workspace trust");
                     let _ = resp_tx.send(round_response(
@@ -1666,25 +1727,29 @@ impl DriverCtx {
                     ));
                 }
 
-                // Explicit negative attestation on unselected candidate domains: D \ S
-                let unselected_ws: Vec<nuo_protocol::TrustDomain> = candidate_ws
-                    .into_iter()
-                    .filter(|d| !ws_domains.contains(d))
-                    .collect();
-
-                if !unselected_ws.is_empty() {
-                    let _ = workspace_security.deny_domains(root, &unselected_ws);
+                // A *review* settles the rows it did not grant: the operator saw every
+                // candidate and ticked the ones to allow, so the rest are a refusal. A
+                // manager row makes no such claim — the other rows were never shown as
+                // candidates, and refusing them here would delete decisions the operator
+                // did not open (ADR-0290).
+                if mode == TrustMode::Review {
+                    let unselected_ws: Vec<nuo_protocol::TrustDomain> = candidate_ws
+                        .into_iter()
+                        .filter(|d| !ws_domains.contains(d))
+                        .collect();
+                    if !unselected_ws.is_empty() {
+                        let _ = workspace_security.deny_domains(&root, &unselected_ws);
+                    }
                 }
             } else {
-                // A refusal records exactly what was named and touches
-                // nothing else: `deny_domains` leaves existing grants
-                // intact, unlike the revoke path.
+                // A refusal records exactly what was named and touches nothing else:
+                // `deny_domains` leaves existing grants intact, unlike the revoke path.
                 let refused: Vec<nuo_protocol::TrustDomain> = ws_domains
                     .into_iter()
                     .filter(|d| candidate_ws.contains(d))
                     .collect();
                 if !refused.is_empty()
-                    && let Err(error) = workspace_security.deny_domains(root, &refused)
+                    && let Err(error) = workspace_security.deny_domains(&root, &refused)
                 {
                     tracing::error!(?error, "failed to persist workspace refusal");
                     let _ = resp_tx.send(round_response(
@@ -1695,13 +1760,33 @@ impl DriverCtx {
                     ));
                 }
             }
+            self.reload_after_trust(Some(&root)).await;
+        } else {
+            self.reload_after_trust(None).await;
+        }
+    }
 
+    /// Re-derive the agent's posture and the loaded assets from the persisted trust state.
+    ///
+    /// One implementation for grant, deny and revoke: the three differ only in what they
+    /// wrote, never in what must happen after it.
+    async fn reload_after_trust(&mut self, root: Option<&std::path::Path>) {
+        let agent = Arc::clone(&self.agent);
+        let session = Arc::clone(&self.session);
+        let resp_tx = self.resp_tx.clone();
+        let lifecycle = Arc::clone(&self.lifecycle);
+        let mcp_runtime = Arc::clone(&self.mcp_runtime);
+        let skills_registry = Arc::clone(&self.skills_registry);
+        let workspace_security = Arc::clone(&self.workspace_security);
+        let shared_additional_roots = self.shared_additional_roots.clone();
+
+        let effective = if let Some(root) = root {
             let mut snapshot = workspace_security.snapshot(root);
             snapshot.user_assets =
                 crate::handlers::handlers_slash::security_ops::compute_user_assets_trust();
             agent.set_workspace_security(snapshot.clone());
 
-            // Fast path: load in-memory configs, rules, hooks, roots immediately
+            // Fast path: load in-memory configs, rules, hooks, roots immediately.
             let mut effective = nuo_persistence::config::Config::load();
             if snapshot.mcp.is_trusted() {
                 effective
@@ -1721,8 +1806,8 @@ impl DriverCtx {
                 &effective,
                 root,
             );
-            // One loader, one gate (ADR-0273): a `/trust` grant reloads the same
-            // value shape the thread's baseline freezes.
+            // One loader, one gate (ADR-0273): a trust decision reloads the same value shape
+            // the thread's baseline freezes.
             match crate::product::project::load_workspace_context(Some(root), &snapshot) {
                 Ok(context) => {
                     agent.set_project_rules(context.project_rules);
@@ -1763,15 +1848,12 @@ impl DriverCtx {
             nuo_persistence::config::Config::load()
         };
 
-        // Immediately broadcast Trusted HarnessState so the client
-        // unblocks instantly — **only when no round is live**. The
-        // snapshot is a state sample, and every frontend treats it as
-        // a boundary (it collapses the activity bar, retires pending
-        // commands, and sweeps provisional tool rows). Publishing
-        // `Idle` while a round is running would therefore tear down a
-        // live round's UI. When a round *is* running its own events
-        // own the display; the next boundary publishes the trust
-        // snapshot.
+        // Immediately broadcast the trusted snapshot so the client unblocks instantly —
+        // **only when no round is live**. The snapshot is a state sample, and every frontend
+        // treats it as a boundary (it collapses the activity bar, retires pending commands,
+        // and sweeps provisional tool rows). Publishing `Idle` while a round is running would
+        // therefore tear down a live round's UI. When a round *is* running its own events own
+        // the display; the next boundary publishes the snapshot.
         if !lifecycle.is_running().await {
             send_harness_state_for_session(
                 &resp_tx,
@@ -1784,11 +1866,9 @@ impl DriverCtx {
         }
 
         // Asynchronously background heavy reconfigure/reload (MCP connections & skills scanner)
-        let mcp_clone = mcp_runtime.clone();
-        let skills_clone = skills_registry.clone();
         tokio::spawn(async move {
-            let _ = mcp_clone.reconfigure(effective.mcp).await;
-            skills_clone.reload().await;
+            let _ = mcp_runtime.reconfigure(effective.mcp).await;
+            skills_registry.reload().await;
         });
     }
 

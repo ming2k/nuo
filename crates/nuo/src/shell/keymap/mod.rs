@@ -177,6 +177,8 @@ pub enum CommandId {
     ToggleQueueBlock,
     ClearQueue,
     PermissionsClearAll,
+    /// Open the workspace trust manager (ADR-0290).
+    WorkspaceTrust,
     ProviderAddConnection,
     RedrawScreen,
 }
@@ -612,6 +614,7 @@ pub fn command_id_from_name(name: &str) -> Option<CommandId> {
         // The picker answers to the noun it picks (`threads`), and to its registry id, so a
         // remap can target it by either name.
         "open_sessions" | "open-sessions" | "threads" => CommandId::OpenSessions,
+        "workspace_trust" | "workspace-trust" | "trust" => CommandId::WorkspaceTrust,
         "close_tab" | "close-tab" | "close" => CommandId::CloseTab,
         // The verb names the created entity. `new_tab` and `new-tab` are
         // deliberately absent: the config parser must fail closed and name

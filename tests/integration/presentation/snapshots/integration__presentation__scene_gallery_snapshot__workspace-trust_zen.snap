@@ -1,0 +1,120 @@
+---
+source: tests/integration/presentation/scene_gallery_snapshot.rs
+expression: artifact
+---
+   Refactor color  Review migrati  Benchmark pars  dashboard  +                      [!1]  F1 help
+  DEVELOPER  Refactor color tokens                                                  ~/projects/nuo
+
+  › round 1                                                                                  14:52
+
+
+    Audit the running-state hues across all built-in themes and verify contrast.
+
+
+  › turn 1  cl                                                                               14:52
+                 Workspace Trust
+    Updated ev
+                 ● .nuo/mcp.json  d refuses  [trusted]
+  + Edit crate   ● .nuo/skills/  g grants  [denied]
+  + Run git (d   ● .nuo/hooks/  g / d decides  [changed]
+  + Run cargo    ○ Project instructions  nothing declared  [absent]
+  + Search "RU   ○ .nuo/config.toml  nothing declared  [absent]
+                 ○ ~/.config/nuo/config.toml  nothing declared  [absent]
+  › turn 2                                                                                   14:52
+                 ↑↓ select  g grant  d refuse  r revoke all  Esc close
+  + Run cargo
+  + Edit text (receiving input 0 KB)
+
+
+  ● running [14s]                                                                Esc Esc interrupt
+
+styles (cells):
+     1  fg:#0B0D0C bg:#070808
+     1  fg:#0F0F0C bg:#090A09 bold
+     1  fg:#181D18 bg:#070808
+     1  fg:#191E1C bg:#131816 bold
+     1  fg:#231F15 bg:#090A09 bold
+     1  fg:#242D24 bg:#070808
+     1  fg:#2A2E2D bg:#131816 bold
+    12  fg:#2F322F bg:#040404 bold
+    11  fg:#2F322F bg:#0C0C0C
+     1  fg:#303D31 bg:#070808
+     1  fg:#372E1E bg:#090A09 bold
+     2  fg:#3B3D50 bg:#040404
+     1  fg:#3B3F3F bg:#131816 bold
+    10  fg:#3B4A3B bg:#070808
+    26  fg:#3C3F3B bg:#040404
+    46  fg:#3C3F3B bg:#040404 bold
+     3  fg:#3C3F3B bg:#050505
+     2  fg:#3C3F3B bg:#050505 bold
+     2  fg:#3C3F3B bg:#070808
+    13  fg:#3C3F3B bg:#090A09
+    25  fg:#404D4E bg:#040404 bold
+     9  fg:#475149 bg:#0C0C0C bold
+     1  fg:#4A3E27 bg:#090A09 bold
+     1  fg:#4C4F50 bg:#131816 bold
+    12  fg:#4D5069 bg:#040404 bold
+     1  fg:#4E5069 bg:#131816 bold
+     1  fg:#4E5168 bg:#131816 bold
+    10  fg:#4F534E bg:#040404
+     5  fg:#4F534E bg:#050505
+     1  fg:#525465 bg:#131816 bold
+    76  fg:#535952 bg:#090B0A
+     1  fg:#575A61 bg:#131816 bold
+     1  fg:#5A5D5E bg:#131816 bold
+    12  fg:#5B4B2F bg:#040404 bold
+    10  fg:#5B4B2F bg:#090A09 bold
+     5  fg:#5B5D5E bg:#131816 bold
+    12  fg:#5F3834 bg:#040404 bold
+     4  fg:#5F3834 bg:#050505 bold
+    21  fg:#5F615B bg:#0C0C0C bold
+     2  fg:#5F615B bg:#131816 bold
+     6  fg:#655337 bg:#040404 bold
+    10  fg:#6B6B67 bg:#040404
+     7  fg:#6B6B67 bg:#040404 bold
+     3  fg:#6B6B67 bg:#0C0C0C
+   126  fg:#777D75 bg:#0E0F0F
+    15  fg:#8EA191 bg:#0E0F0F bold
+    45  fg:#9EA69B bg:#0E0F0F
+     1  fg:#A3B899 bg:#0E0F0F bold
+    96  fg:#D5D5CD bg:#0E0F0F
+     7  fg:#E2E4DC bg:#0E0F0F bold
+    39  fg:Black bg:#8EA191
+  1468  fg:reset bg:#040404
+    27  fg:reset bg:#050505
+   212  fg:reset bg:#090B0A
+    56  fg:reset bg:#0C0C0C
+   535  fg:reset bg:#0E0F0F
+
+backgrounds:
+A=bg:#040404  B=bg:#050505  C=bg:#070808  D=bg:#090A09  E=bg:#090B0A  F=bg:#0C0C0C  G=bg:#0E0F0F  H=bg:#131816  I=bg:#8EA191
+0: B2 H16 D16 C16 D11 B39
+1: F100
+2: A100
+3: A100
+4: A100
+5: A2 E96 A2
+6: A2 E96 A2
+7: A2 E96 A2
+8: A100
+9: A14 G72 A14
+10: A14 G72 A14
+11: A14 G72 A14
+12: A14 G72 A14
+13: A14 G72 A14
+14: A14 G3 I39 G30 A14
+15: A14 G72 A14
+16: A14 G72 A14
+17: A14 G72 A14
+18: A14 G72 A14
+19: A14 G72 A14
+20: A14 G72 A14
+21: A100
+22: A100
+23: A100
+24: A100
+25: A100
+26: A100
+27: A100
+28: A100
+29: A100

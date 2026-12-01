@@ -12,6 +12,7 @@ pub struct SessionSnapshot {
     pub mcp: McpDialog,
     pub skills: SkillsDialog,
     pub permissions: PermissionsDialog,
+    pub workspace_trust: WorkspaceTrustDialog,
     pub thread_stats: ThreadStatsDialog,
     pub session_trace: SessionTraceDialog,
     pub context_plan: ContextPlanDialog,
@@ -30,6 +31,7 @@ pub struct Dialogs {
     pub mcp: McpDialog,
     pub skills: SkillsDialog,
     pub permissions: PermissionsDialog,
+    pub workspace_trust: WorkspaceTrustDialog,
     pub usage_stats: UsageStatsDialog,
     pub quotas: QuotasDialog,
     pub thread_stats: ThreadStatsDialog,
@@ -92,6 +94,7 @@ impl Dialogs {
             mcp: self.mcp.clone(),
             skills: self.skills.clone(),
             permissions: self.permissions.clone(),
+            workspace_trust: self.workspace_trust.clone(),
             thread_stats: self.thread_stats.clone(),
             session_trace: self.session_trace.clone(),
             context_plan: self.context_plan.clone(),
@@ -105,6 +108,7 @@ impl Dialogs {
         self.mcp = snapshot.mcp;
         self.skills = snapshot.skills;
         self.permissions = snapshot.permissions;
+        self.workspace_trust = snapshot.workspace_trust;
         self.thread_stats = snapshot.thread_stats;
         self.session_trace = snapshot.session_trace;
         self.context_plan = snapshot.context_plan;
@@ -121,6 +125,7 @@ impl Dialogs {
             DialogKind::Mcp => &self.mcp,
             DialogKind::Skills => &self.skills,
             DialogKind::Permissions => &self.permissions,
+            DialogKind::WorkspaceTrust => &self.workspace_trust,
             DialogKind::UsageStats => &self.usage_stats,
             DialogKind::Quotas => &self.quotas,
             DialogKind::ThreadStats => &self.thread_stats,
@@ -146,6 +151,7 @@ impl Dialogs {
             DialogKind::Mcp => &mut self.mcp,
             DialogKind::Skills => &mut self.skills,
             DialogKind::Permissions => &mut self.permissions,
+            DialogKind::WorkspaceTrust => &mut self.workspace_trust,
             DialogKind::UsageStats => &mut self.usage_stats,
             DialogKind::Quotas => &mut self.quotas,
             DialogKind::ThreadStats => &mut self.thread_stats,
@@ -178,6 +184,7 @@ impl Dialogs {
             DialogKind::Mcp => Box::new(std::mem::take(&mut self.mcp)),
             DialogKind::Skills => Box::new(std::mem::take(&mut self.skills)),
             DialogKind::Permissions => Box::new(std::mem::take(&mut self.permissions)),
+            DialogKind::WorkspaceTrust => Box::new(std::mem::take(&mut self.workspace_trust)),
             DialogKind::UsageStats => Box::new(std::mem::take(&mut self.usage_stats)),
             DialogKind::Quotas => Box::new(std::mem::take(&mut self.quotas)),
             DialogKind::ThreadStats => Box::new(std::mem::take(&mut self.thread_stats)),
@@ -211,6 +218,12 @@ impl Dialogs {
                 self.permissions = *view
                     .into_any()
                     .downcast::<PermissionsDialog>()
+                    .expect("kind")
+            }
+            DialogKind::WorkspaceTrust => {
+                self.workspace_trust = *view
+                    .into_any()
+                    .downcast::<WorkspaceTrustDialog>()
                     .expect("kind")
             }
             DialogKind::UsageStats => {
@@ -289,6 +302,7 @@ impl Dialogs {
             DialogKind::Mcp => self.mcp.index,
             DialogKind::Skills => self.skills.index,
             DialogKind::Permissions => self.permissions.index,
+            DialogKind::WorkspaceTrust => self.workspace_trust.index,
             DialogKind::UsageStats => self.usage_stats.index,
             DialogKind::Quotas => self.quotas.index,
             DialogKind::ThreadStats => self.thread_stats.index,
@@ -314,6 +328,7 @@ impl Dialogs {
             DialogKind::Mcp => self.mcp.index = value,
             DialogKind::Skills => self.skills.index = value,
             DialogKind::Permissions => self.permissions.index = value,
+            DialogKind::WorkspaceTrust => self.workspace_trust.index = value,
             DialogKind::UsageStats => self.usage_stats.index = value,
             DialogKind::Quotas => self.quotas.index = value,
             DialogKind::ThreadStats => self.thread_stats.index = value,
@@ -339,6 +354,7 @@ impl Dialogs {
             DialogKind::Mcp => self.mcp.follow,
             DialogKind::Skills => self.skills.follow,
             DialogKind::Permissions => self.permissions.follow,
+            DialogKind::WorkspaceTrust => self.workspace_trust.follow,
             DialogKind::UsageStats => self.usage_stats.follow,
             DialogKind::Quotas => self.quotas.follow,
             DialogKind::ThreadStats => self.thread_stats.follow,
@@ -364,6 +380,7 @@ impl Dialogs {
             DialogKind::Mcp => self.mcp.keys_open,
             DialogKind::Skills => self.skills.keys_open,
             DialogKind::Permissions => self.permissions.keys_open,
+            DialogKind::WorkspaceTrust => self.workspace_trust.keys_open,
             DialogKind::UsageStats => self.usage_stats.keys_open,
             DialogKind::Quotas => self.quotas.keys_open,
             DialogKind::ThreadStats => self.thread_stats.keys_open,
@@ -390,6 +407,7 @@ impl Dialogs {
             DialogKind::Mcp => self.mcp.keys_open = open,
             DialogKind::Skills => self.skills.keys_open = open,
             DialogKind::Permissions => self.permissions.keys_open = open,
+            DialogKind::WorkspaceTrust => self.workspace_trust.keys_open = open,
             DialogKind::UsageStats => self.usage_stats.keys_open = open,
             DialogKind::Quotas => self.quotas.keys_open = open,
             DialogKind::ThreadStats => self.thread_stats.keys_open = open,
@@ -418,6 +436,7 @@ impl Dialogs {
             DialogKind::Mcp => &mut self.mcp.keys_scroll,
             DialogKind::Skills => &mut self.skills.keys_scroll,
             DialogKind::Permissions => &mut self.permissions.keys_scroll,
+            DialogKind::WorkspaceTrust => &mut self.workspace_trust.keys_scroll,
             DialogKind::UsageStats => &mut self.usage_stats.keys_scroll,
             DialogKind::Quotas => &mut self.quotas.keys_scroll,
             DialogKind::ThreadStats => &mut self.thread_stats.keys_scroll,

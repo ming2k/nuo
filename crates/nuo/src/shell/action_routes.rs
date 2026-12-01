@@ -430,6 +430,21 @@ pub static ROUTES: &[Route] = &[
         &["/init", "/setup"],
         "scaffolding .nuo/ writes files, so it is a shell verb: run `nuo init [dir]`",
     ),
+    // ── Project trust: a manager dialog, not a spelling ─────────────────────────────
+    //
+    // ADR-0290: `/trust` and `/untrust` were the only way to see or change the project's
+    // asset-domain decisions, and they were composer spellings for a project question. The
+    // capability moved to a thread-scoped dialog; the spellings move here, and typing one
+    // now points at the surface the operator actually needs.
+    retired(
+        &["/trust"],
+        "trust is managed in the Workspace Trust dialog: Ctrl-Shift-p -> Workspace Trust",
+    ),
+    retired(
+        &["/untrust"],
+        "revoking every grant is a verb in the Workspace Trust dialog: Ctrl-Shift-p -> \
+         Workspace Trust, then `r`",
+    ),
     retired(
         &["/clear", "/reset"],
         "clearing in place was retired in favour of a fresh thread: press Alt-t, which keeps \

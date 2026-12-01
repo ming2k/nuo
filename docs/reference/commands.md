@@ -42,9 +42,6 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | `/context rebase` | Adopt the current workspace files (`AGENTS.md`, `.nuo/instructions/**`, topology) as the thread's next frozen context epoch; the prompt changes at the next request, never silently mid-thread | act |
 | `/trace` | Inspect session execution trace and latency waterfall | reading |
 | `/jobs` | Inspect and manage background processes and sub-subagents | reading (bare) / act (`kill`) |
-| `/trust` | Trust project-authored asset domains | act (`status` is a reading) |
-| `/trust deny` | Refuse the current content of a domain (recorded; not asked again until it changes) | act |
-| `/untrust` | Revoke every project asset grant | act |
 | `/export` | Export thread to clipboard as Markdown | reading |
 | `/retry` | Retry last failed model request | act |
 
@@ -62,8 +59,6 @@ A verb carries its own class: it mutates or reads independently of its parent co
 | `/confinement` | `on` / `off` | Enable / disable workspace filesystem confinement | act |
 | `/jobs` | `kill` | Terminate an active background job | act |
 | `/jobs` | `logs` | Show a background job's recent output | reading |
-| `/trust` | `all`, `instructions`, `ex-workspace`, `mcp`, `skills`, `hooks`, `revoke`, `deny [domain]` | Trust, revoke, or refuse a project asset domain | act |
-| `/trust` | `status` | Show the trust state of every asset domain | reading |
 
 An argument that is not a declared verb takes the command's own fallback class, which states what
 the handler does with it: `/jobs whatever` lists jobs, so an unrecognised `/jobs` argument is a
@@ -132,6 +127,8 @@ the gesture that replaced them instead of asking "did you mean …?".
 | `/skills` | the skill catalog and its trust state | palette → Skills |
 | `/mcp` | MCP servers (status, reconnect) | palette → MCP |
 | `/init`, `/setup` | scaffold `.nuo/` from inside a session | `nuo init [dir]` in a shell |
+| `/trust` | see and change the project's asset-domain trust | palette → Workspace Trust (`g` grants a domain, `d` refuses it) |
+| `/untrust` | revoke every project asset grant | palette → Workspace Trust, then `r` |
 
 Why they are not commands: **a composer spelling must name an operation inside this thread's
 scope ladder — the thread and its session** (`[INV-CMD-14]`, ADR-0286/0287/0289).

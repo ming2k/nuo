@@ -247,7 +247,7 @@ fn completions_delegate_subcommand_offers_on_off() {
 }
 
 #[test]
-fn completions_expose_only_canonical_trust_subcommands() {
+fn completions_expose_only_the_live_subcommand_grammar() {
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
 
     // Retired extension command is not suggested.
@@ -256,32 +256,28 @@ fn completions_expose_only_canonical_trust_subcommands() {
     let completions = app.completions();
     assert!(completions.is_empty());
 
-    // /trust <space> offers only the closed asset-domain grammar.
-    app.composer.input = "/trust ".to_string();
-    app.composer.cursor_position = app.composer.input.chars().count();
-    let completions = app.completions();
-    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
-    assert_eq!(
-        labels,
-        vec![
-            "/trust all",
-            "/trust instructions",
-            "/trust ex-workspace",
-            "/trust mcp",
-            "/trust skills",
-            "/trust hooks",
-            "/trust status",
-            "/trust revoke",
-            "/trust deny"
-        ]
-    );
+    // `[INV-CMD-14]`/ADR-0290: the retired trust grammar is gone from completion *and* from
+    // the route, so the popup cannot teach a verb the composer refuses.
+    for retired in ["/trust ", "/trust mcp", "/untrust "] {
+        app.composer.input = retired.to_string();
+        app.composer.cursor_position = app.composer.input.chars().count();
+        let labels: Vec<String> = app.completions().into_iter().map(|c| c.label).collect();
+        assert!(
+            !labels
+                .iter()
+                .any(|l| l.starts_with("/trust") || l.starts_with("/untrust")),
+            "{retired} offered {labels:?}"
+        );
+    }
 
-    // Removed subcommands do not reappear through prefix matching.
-    app.composer.input = "/trust w".to_string();
+    // A live command's own grammar still expands (the mechanism the trust rows exercised).
+    app.composer.input = "/permissions ".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
-    let completions = app.completions();
-    let labels: Vec<&str> = completions.iter().map(|c| c.label.as_str()).collect();
-    assert!(labels.is_empty());
+    let labels: Vec<String> = app.completions().into_iter().map(|c| c.label).collect();
+    assert!(
+        labels.iter().any(|l| l == "/permissions clear"),
+        "the verb grammar must expand, got {labels:?}"
+    );
 }
 
 #[test]

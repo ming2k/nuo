@@ -118,6 +118,26 @@ pub enum AgentRequest {
         domains: Vec<TrustDomain>,
         decision: TrustDecision,
     },
+    /// Apply one trust decision to **exactly one** asset domain — the trust *manager*
+    /// (`[INV-CMD-14]`, ADR-0290).
+    ///
+    /// Distinct from [`AgentRequest::TrustWorkspace`], and the distinction is the whole reason
+    /// this variant exists: a review *settles* its candidate set (grant these, refuse the
+    /// rest), while a manager row edits one domain and must leave every other row alone.
+    /// Granting `mcp` from the manager with `skills` still pending must not silently refuse
+    /// `skills` — inferring the mode from the caller would make a browse surface speak for
+    /// decisions the operator never opened.
+    SetWorkspaceTrust {
+        domain: TrustDomain,
+        decision: TrustDecision,
+    },
+    /// Drop **every** persisted grant for this thread's workspace and unload the assets.
+    ///
+    /// The workspace-wide counterpart of a per-domain [`TrustDecision`]:
+    /// [`AgentRequest::SetWorkspaceTrust`] with `Deny` records a refusal of one content digest,
+    /// while this deletes the grants themselves. No domain list, because a partial revoke *is*
+    /// a per-domain decision.
+    RevokeWorkspaceTrust,
     /// Soft reload (ADR-0034 Level 1): re-read the configuration matrix and
     /// credentials, and re-sync MCP servers and skills, without dropping any
     /// active connection.

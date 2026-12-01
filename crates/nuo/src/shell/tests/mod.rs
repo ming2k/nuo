@@ -483,6 +483,7 @@ mod provider_routes;
 mod runtime_views;
 mod steering_admission;
 mod stream_discard;
+mod surface_actions;
 mod tab_bound_surfaces;
 mod transcript;
 mod transport_setback;
@@ -490,6 +491,7 @@ mod trust_review;
 mod turn_header_time;
 mod verb_and_instance_baseline;
 mod view_state;
+mod workspace_trust;
 
 #[test]
 fn keybinding_warnings_are_visible_as_a_startup_notice() {

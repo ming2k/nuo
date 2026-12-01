@@ -192,6 +192,108 @@ pub fn domain_rows(snapshot: &WorkspaceSecuritySnapshot) -> Vec<TrustDomainView>
         .collect()
 }
 
+/// One domain's **full** standing, for the trust *manager*.
+///
+/// The review asks "what is pending?" and [`domain_rows`] answers it. The manager asks
+/// "where do all six stand, and what may I change?" — so it needs the settled states too
+/// (`Trusted`, `Denied`, `Absent`), which the review deliberately filters out. Both walk
+/// [`TrustDomain::ALL`] through this one module, so a domain cannot appear in the manager and
+/// be missing from the gate's vocabulary (ADR-0290).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TrustDomainStanding {
+    /// What a decision on this row grants or refuses.
+    pub domain: TrustDomain,
+    /// The path (or, for instructions, the collective name) the user recognizes it by.
+    pub label: &'static str,
+    /// Where this domain stands: a settled state, or why it is awaiting a decision.
+    pub standing: TrustStanding,
+}
+
+/// A domain's standing, total over [`WorkspaceTrustState`].
+///
+/// Freshness (the review's [`TrustStatus`]) is one case of this rather than a parallel
+/// vocabulary: a domain that owes a decision is `Pending(..)`, and everything else is settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TrustStanding {
+    /// A decision is owed; carries why.
+    Pending(TrustStatus),
+    /// Approved for the content on disk.
+    Trusted,
+    /// Refused for the content on disk; not asked again until it changes.
+    Denied,
+    /// Nothing declared.
+    Absent,
+}
+
+impl TrustStanding {
+    /// Total over the wire's state set: a new state cannot compile until its standing is
+    /// chosen deliberately.
+    pub fn of(state: WorkspaceTrustState) -> Self {
+        match TrustStatus::of(state) {
+            Some(status) => Self::Pending(status),
+            None => match state {
+                WorkspaceTrustState::Trusted => Self::Trusted,
+                WorkspaceTrustState::Denied => Self::Denied,
+                WorkspaceTrustState::Absent => Self::Absent,
+                // `TrustStatus::of` is total over the pending states; this arm is unreachable
+                // and stays out of the match above so a future pending state fails loudly
+                // there rather than silently landing here.
+                WorkspaceTrustState::Quarantined
+                | WorkspaceTrustState::Changed
+                | WorkspaceTrustState::Expired => Self::Absent,
+            },
+        }
+    }
+
+    /// The token the manager paints at the row's trailing edge.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Pending(status) => status.token(),
+            Self::Trusted => "trusted",
+            Self::Denied => "denied",
+            Self::Absent => "absent",
+        }
+    }
+
+    /// The tone the token is painted in.
+    pub fn tone(self, theme: &Theme) -> Color {
+        match self {
+            Self::Pending(status) => status.tone(theme),
+            Self::Trusted => theme.ok(),
+            Self::Denied => theme.err(),
+            Self::Absent => theme.muted(),
+        }
+    }
+
+    /// Whether `g`/`d` may change this row.
+    ///
+    /// `Absent` is not actionable: there is nothing declared, so there is nothing to decide,
+    /// and a grant would write a decision about a file that does not exist.
+    pub fn is_actionable(self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+}
+
+/// How many rows the manager shows.
+///
+/// Delegates to [`domain_standing`] so the cursor bound and the painted list cannot disagree
+/// (the same one-chain rule the review's [`domain_rows`] follows).
+pub fn domain_row_count(snapshot: &WorkspaceSecuritySnapshot) -> usize {
+    domain_standing(snapshot).len()
+}
+
+/// Every domain's standing, in [`TrustDomain::ALL`] order.
+pub fn domain_standing(snapshot: &WorkspaceSecuritySnapshot) -> Vec<TrustDomainStanding> {
+    TrustDomain::ALL
+        .into_iter()
+        .map(|domain| TrustDomainStanding {
+            domain,
+            label: domain.label(),
+            standing: TrustStanding::of(snapshot.state(domain)),
+        })
+        .collect()
+}
+
 /// Whether this snapshot owes a human a decision.
 ///
 /// The head of the **one** chain, not a second opinion: it delegates to
@@ -237,3 +339,104 @@ pub fn headline(rows: &[TrustDomainView]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod manager_tests {
+    use super::*;
+    use nuo_protocol::security::WorkspaceTrustState;
+
+    /// The manager's roster and the review's candidate list walk the same enumeration.
+    ///
+    /// A domain that can be decided in the dialog but never offered by the gate (or the
+    /// reverse) is the two-lists drift this module exists to prevent, one level up.
+    #[test]
+    fn the_manager_shows_every_domain_the_gate_can_ask_about() {
+        let snapshot = WorkspaceSecuritySnapshot::default();
+        let standing = domain_standing(&snapshot);
+        assert_eq!(standing.len(), TrustDomain::ALL.len());
+        assert_eq!(
+            standing.iter().map(|row| row.domain).collect::<Vec<_>>(),
+            TrustDomain::ALL.to_vec()
+        );
+        for row in &standing {
+            assert_eq!(row.label, row.domain.label(), "one label source");
+        }
+        assert_eq!(domain_row_count(&snapshot), standing.len());
+    }
+
+    /// Standing is total, and the pending states keep their review freshness.
+    #[test]
+    fn every_wire_state_has_one_standing_and_one_token() {
+        for (state, expected) in [
+            (WorkspaceTrustState::Trusted, TrustStanding::Trusted),
+            (WorkspaceTrustState::Denied, TrustStanding::Denied),
+            (WorkspaceTrustState::Absent, TrustStanding::Absent),
+            (
+                WorkspaceTrustState::Quarantined,
+                TrustStanding::Pending(TrustStatus::New),
+            ),
+            (
+                WorkspaceTrustState::Changed,
+                TrustStanding::Pending(TrustStatus::Changed),
+            ),
+            (
+                WorkspaceTrustState::Expired,
+                TrustStanding::Pending(TrustStatus::Expired),
+            ),
+        ] {
+            assert_eq!(TrustStanding::of(state), expected, "state {state:?}");
+        }
+        let tokens: Vec<&str> = [
+            TrustStanding::Trusted,
+            TrustStanding::Denied,
+            TrustStanding::Absent,
+            TrustStanding::Pending(TrustStatus::New),
+            TrustStanding::Pending(TrustStatus::Changed),
+            TrustStanding::Pending(TrustStatus::Expired),
+        ]
+        .into_iter()
+        .map(TrustStanding::token)
+        .collect();
+        let unique: std::collections::BTreeSet<&&str> = tokens.iter().collect();
+        assert_eq!(
+            unique.len(),
+            tokens.len(),
+            "every standing needs its own token, got {tokens:?}"
+        );
+    }
+
+    /// `Absent` is displayed but not actionable: there is nothing declared to decide about.
+    #[test]
+    fn an_absent_domain_is_not_actionable() {
+        assert!(!TrustStanding::Absent.is_actionable());
+        for standing in [
+            TrustStanding::Trusted,
+            TrustStanding::Denied,
+            TrustStanding::Pending(TrustStatus::Changed),
+        ] {
+            assert!(standing.is_actionable(), "{standing:?}");
+        }
+    }
+
+    /// A roster row reports the state the snapshot holds for that domain — not a neighbouring
+    /// domain's, which is what an index-based implementation drifts into.
+    #[test]
+    fn a_row_reads_its_own_domain() {
+        let snapshot = WorkspaceSecuritySnapshot {
+            mcp: WorkspaceTrustState::Trusted,
+            skills: WorkspaceTrustState::Denied,
+            ..WorkspaceSecuritySnapshot::default()
+        };
+        let standing = domain_standing(&snapshot);
+        let by_domain = |d: TrustDomain| {
+            standing
+                .iter()
+                .find(|row| row.domain == d)
+                .map(|row| row.standing)
+                .expect("row")
+        };
+        assert_eq!(by_domain(TrustDomain::Mcp), TrustStanding::Trusted);
+        assert_eq!(by_domain(TrustDomain::Skills), TrustStanding::Denied);
+        assert_eq!(by_domain(TrustDomain::Hooks), TrustStanding::Absent);
+    }
+}

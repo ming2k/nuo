@@ -248,6 +248,15 @@ impl App {
         }
     }
 
+    /// The foreground thread's workspace-security snapshot.
+    ///
+    /// The client already holds it (the harness publishes one on every boundary), so the
+    /// trust manager renders without a query and re-renders from the next snapshot after each
+    /// decision (ADR-0290).
+    pub(crate) fn current_workspace_security(&self) -> nuo_protocol::WorkspaceSecuritySnapshot {
+        self.threads.workspace_security.clone()
+    }
+
     /// Set the active dialog's body-follow flag.
     pub(crate) fn set_active_follow(&mut self, follow: bool) {
         if let Some(id) = self.top_dialog() {
@@ -318,7 +327,8 @@ impl App {
                         .dlg_mut::<crate::shell::surfaces::ContextPlanDialog>()
                         .follow = follow
                 }
-                DialogKind::Permissions
+                DialogKind::WorkspaceTrust
+                | DialogKind::Permissions
                 | DialogKind::UsageStats
                 | DialogKind::Quotas
                 | DialogKind::ThreadStats

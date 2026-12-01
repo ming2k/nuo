@@ -486,6 +486,12 @@ pub(crate) fn resolve_modal_key(
                 }),
                 _ => None,
             },
+            OverlaySurface::Dialog(DialogKind::WorkspaceTrust) => match c {
+                'g' | 'G' => Some(InputAction::WorkspaceTrustGrant),
+                'd' | 'D' => Some(InputAction::WorkspaceTrustDeny),
+                'r' | 'R' => Some(InputAction::WorkspaceTrustRevokeAll),
+                _ => None,
+            },
             OverlaySurface::Dialog(DialogKind::Permissions) => match c {
                 ' ' => Some(InputAction::PermissionsActivate),
                 'c' => Some(InputAction::PermissionsClearAll),

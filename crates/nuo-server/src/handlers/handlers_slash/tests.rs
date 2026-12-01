@@ -1,5 +1,4 @@
 use super::command_args::{parse_auto_approve_arg, parse_confinement_arg};
-use super::security_ops::{TrustRoute, parse_trust_domain, trust_route};
 
 #[cfg(test)]
 mod thread_target_tests {
@@ -80,152 +79,6 @@ mod fork_target_tests {
             nuo_persistence::ForkTarget::Turn { round: 2, turn: 0 }
         );
         assert!(parse_fork_target("xyz").is_err());
-    }
-}
-
-#[cfg(test)]
-mod trust_route_tests {
-    use super::{TrustRoute, trust_route};
-    use nuo_protocol::TrustDomain;
-
-    fn parts(command: &str) -> Vec<&str> {
-        command.split_whitespace().collect()
-    }
-
-    #[test]
-    fn canonical_trust_grammar_is_closed() {
-        assert_eq!(
-            trust_route("trust", &parts("/trust")),
-            Ok(TrustRoute::GrantAll)
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust all")),
-            Ok(TrustRoute::GrantAll)
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust mcp")),
-            Ok(TrustRoute::Grant(TrustDomain::Mcp))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust skills")),
-            Ok(TrustRoute::Grant(TrustDomain::Skills))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust hooks")),
-            Ok(TrustRoute::Grant(TrustDomain::Hooks))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust instructions")),
-            Ok(TrustRoute::Grant(TrustDomain::Instructions))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust agents")),
-            Ok(TrustRoute::Grant(TrustDomain::Instructions))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust rules")),
-            Ok(TrustRoute::Grant(TrustDomain::Instructions))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust ex-workspace")),
-            Ok(TrustRoute::Grant(TrustDomain::ExWorkspace))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust externals")),
-            Ok(TrustRoute::Grant(TrustDomain::ExWorkspace))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust status")),
-            Ok(TrustRoute::Status)
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust revoke")),
-            Ok(TrustRoute::Revoke)
-        );
-    }
-
-    #[test]
-    fn deny_is_a_real_subcommand_with_the_grant_grammar() {
-        // The exit the attach banner used to promise but did not have. `deny`
-        // records a refusal, which is the *only* way to stop the escalation
-        // without revoking every grant (that is `/untrust`).
-        assert_eq!(
-            trust_route("trust", &parts("/trust deny")),
-            Ok(TrustRoute::DenyAll)
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust deny all")),
-            Ok(TrustRoute::DenyAll)
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust deny instructions")),
-            Ok(TrustRoute::Deny(TrustDomain::Instructions))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust deny AGENTS.md")),
-            Ok(TrustRoute::Deny(TrustDomain::Instructions))
-        );
-        assert_eq!(
-            trust_route("trust", &parts("/trust deny user-assets")),
-            Ok(TrustRoute::Deny(TrustDomain::UserAssets))
-        );
-        // The same domain vocabulary as a grant, so a user cannot learn one
-        // spelling for yes and a different one for no.
-        for domain in [
-            "mcp",
-            "skills",
-            "hooks",
-            "instructions",
-            "ex-workspace",
-            "user-assets",
-        ] {
-            let granted = trust_route("trust", &parts(&format!("/trust {domain}"))).unwrap();
-            let denied = trust_route("trust", &parts(&format!("/trust deny {domain}"))).unwrap();
-            let granted_domain = match granted {
-                TrustRoute::Grant(domain) => domain,
-                other => panic!("expected a grant for {domain}: {other:?}"),
-            };
-            assert_eq!(
-                denied,
-                TrustRoute::Deny(granted_domain),
-                "deny must accept the same domain names as grant ({domain})"
-            );
-        }
-    }
-
-    #[test]
-    fn deny_rejects_an_unknown_domain() {
-        let err = trust_route("trust", &parts("/trust deny frobnicate")).unwrap_err();
-        assert!(
-            err.contains("Unknown trust domain"),
-            "an unknown deny target must name the valid vocabulary: {err}"
-        );
-    }
-
-    #[test]
-    fn untrust_takes_no_arguments() {
-        assert_eq!(
-            trust_route("untrust", &parts("/untrust")),
-            Ok(TrustRoute::Revoke)
-        );
-        assert!(trust_route("untrust", &parts("/untrust all")).is_err());
-        assert!(trust_route("untrust", &parts("/untrust mcp")).is_err());
-        // The rejection points at the refusal verb instead of leaving the user
-        // to guess that `/untrust mcp` means something else entirely.
-        let err = trust_route("untrust", &parts("/untrust mcp")).unwrap_err();
-        assert!(
-            err.contains("/trust deny"),
-            "the error must name the per-domain exit: {err}"
-        );
-    }
-
-    #[test]
-    fn unknown_trust_subcommand_is_an_error() {
-        let err = trust_route("trust", &parts("/trust frobnicate")).unwrap_err();
-        assert!(
-            err.contains("Unknown /trust subcommand 'frobnicate'"),
-            "unexpected error message: {err}"
-        );
     }
 }
 
@@ -315,137 +168,6 @@ mod confinement_arg_tests {
         assert!(parse_confinement_arg("yes").is_err());
         assert!(parse_confinement_arg("no").is_err());
         assert!(parse_confinement_arg("sandbox").is_err());
-    }
-}
-
-#[cfg(test)]
-mod trust_domain_tests {
-    use super::parse_trust_domain;
-    use nuo_protocol::TrustDomain;
-
-    #[test]
-    fn known_domains_parse() {
-        assert_eq!(parse_trust_domain("mcp"), Ok(TrustDomain::Mcp));
-        assert_eq!(parse_trust_domain("skills"), Ok(TrustDomain::Skills));
-        assert_eq!(parse_trust_domain("hooks"), Ok(TrustDomain::Hooks));
-        assert_eq!(
-            parse_trust_domain("instructions"),
-            Ok(TrustDomain::Instructions)
-        );
-        assert_eq!(parse_trust_domain("agents"), Ok(TrustDomain::Instructions));
-        assert_eq!(parse_trust_domain("rules"), Ok(TrustDomain::Instructions));
-        assert_eq!(
-            parse_trust_domain("AGENTS.md"),
-            Ok(TrustDomain::Instructions)
-        );
-        assert_eq!(
-            parse_trust_domain("agents.md"),
-            Ok(TrustDomain::Instructions)
-        );
-        assert_eq!(parse_trust_domain(".nuo/mcp.json"), Ok(TrustDomain::Mcp));
-        assert_eq!(
-            parse_trust_domain("ex-workspace"),
-            Ok(TrustDomain::ExWorkspace)
-        );
-        assert_eq!(
-            parse_trust_domain("externals"),
-            Ok(TrustDomain::ExWorkspace)
-        );
-    }
-
-    #[test]
-    fn unknown_domain_is_an_error() {
-        let err = parse_trust_domain("unknown").unwrap_err();
-        assert!(
-            err.contains("Unknown trust domain `unknown`"),
-            "unexpected error message: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn reload_trusted_assets_updates_roots_on_trust() {
-        use crate::handlers::handlers_slash::security_ops;
-        use std::sync::Arc;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("proj");
-        let external = tmp.path().join("extra");
-        std::fs::create_dir_all(root.join(".nuo")).unwrap();
-        std::fs::create_dir_all(&external).unwrap();
-        std::fs::write(
-            root.join(".nuo/config.toml"),
-            "[workspace]\nadditional_roots = [\"../extra\"]\n",
-        )
-        .unwrap();
-
-        let sec_file = tmp.path().join("state/security.json");
-        let store =
-            nuo_persistence::workspace_security::WorkspaceSecurityStore::load_from(sec_file);
-        let agent = Arc::new(nuo_engine::Agent::new(
-            Arc::new(nuo_engine::NoProvider),
-            vec![],
-            nuo_protocol::AgentIdentity::default(),
-        ));
-        let mcp = Arc::new(crate::runtime::mcp::McpRuntime::start_background(
-            Default::default(),
-            agent.dynamic_tool_sink(),
-        ));
-        let skills = nuo_engine::cognition::skills::SkillRegistry::empty();
-        let shared_roots = nuo_protocol::SharedAdditionalRoots::empty();
-
-        // Initially untrusted: roots should remain quarantined and empty
-        let report = security_ops::reload_trusted_assets(
-            &agent,
-            &mcp,
-            &store,
-            &root,
-            &skills,
-            &shared_roots,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            report.snapshot.ex_workspace,
-            nuo_protocol::WorkspaceTrustState::Quarantined
-        );
-        assert!(shared_roots.snapshot().is_empty());
-
-        // Trust ex-workspace domain: additional roots are dynamically resolved and stored in shared_roots
-        store.trust_domain(&root, TrustDomain::ExWorkspace).unwrap();
-        let report = security_ops::reload_trusted_assets(
-            &agent,
-            &mcp,
-            &store,
-            &root,
-            &skills,
-            &shared_roots,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            report.snapshot.ex_workspace,
-            nuo_protocol::WorkspaceTrustState::Trusted
-        );
-        let canonical_extra = std::fs::canonicalize(&external).unwrap();
-        assert_eq!(shared_roots.snapshot(), vec![canonical_extra]);
-
-        // Revoke trust: roots quarantined and shared_roots cleared again
-        store.revoke_workspace(&root).unwrap();
-        let report = security_ops::reload_trusted_assets(
-            &agent,
-            &mcp,
-            &store,
-            &root,
-            &skills,
-            &shared_roots,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            report.snapshot.ex_workspace,
-            nuo_protocol::WorkspaceTrustState::Quarantined
-        );
-        assert!(shared_roots.snapshot().is_empty());
     }
 }
 
@@ -729,8 +451,6 @@ mod command_effect_tests {
             "/confinement",
             "/undo",
             "/init",
-            "/trust",
-            "/untrust",
             "/retry",
         ] {
             assert_eq!(
@@ -811,11 +531,6 @@ mod command_effect_tests {
             "/jobs logs is a read"
         );
         assert_eq!(
-            effect_for(&["/trust", "status"]),
-            CommandEffect::Reading,
-            "/trust status is a read inside an act"
-        );
-        assert_eq!(
             effect_for(&["/permissions", "clear"]),
             CommandEffect::Mutation,
             "/permissions clear is an act inside a reading command"
@@ -832,7 +547,7 @@ mod command_effect_tests {
     /// `[INV-CMD-06]`: a reading leaves the ledger empty and still replies.
     ///
     /// `/help`, `/usage`, `/stats`, `/trace`, `/jobs`, `/jobs logs`, `/diff`,
-    /// `/search`, `/skills list`, `/skills status`, `/trust status`,
+    /// `/search`, `/diff`,
     /// `/permissions`, `/role`, `/tree`, `/threads`, and `/export` all reach the
     /// funnel through one of the helpers exercised here; the point is that the
     /// *helper* refuses, so no handler can opt in.
@@ -845,7 +560,6 @@ mod command_effect_tests {
             ("jobs", "logs job_1"),
             ("diff", ""),
             ("search", "parser bug"),
-            ("trust", "status"),
             ("permissions", ""),
             ("role", ""),
             ("tree", ""),
@@ -924,7 +638,6 @@ mod command_effect_tests {
             ("init", ""),
             ("undo", ""),
             ("retry", ""),
-            ("trust", "deny"),
         ];
         for (name, args) in cases {
             let dir = tempfile::tempdir().unwrap();

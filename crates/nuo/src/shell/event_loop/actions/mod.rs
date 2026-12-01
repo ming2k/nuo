@@ -315,6 +315,9 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::McpReconnect
         | input::InputAction::PermissionsActivate
         | input::InputAction::PermissionsClearAll
+        | input::InputAction::WorkspaceTrustGrant
+        | input::InputAction::WorkspaceTrustDeny
+        | input::InputAction::WorkspaceTrustRevokeAll
         | input::InputAction::OpenConnectionDetail
         | input::InputAction::OpenModelDetail
         | input::InputAction::OpenActiveConnectionDetail
@@ -384,6 +387,7 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::OpenConnections
         | input::InputAction::OpenHistory
         | input::InputAction::OpenPermissions
+        | input::InputAction::OpenWorkspaceTrust
         | input::InputAction::OpenTools
         | input::InputAction::OpenUsage
         | input::InputAction::OpenQuotas
@@ -900,6 +904,34 @@ fn handle_provider_config_action(
                 });
             }
         }
+        input::InputAction::WorkspaceTrustGrant
+        | input::InputAction::WorkspaceTrustDeny
+        | input::InputAction::WorkspaceTrustRevokeAll => {
+            // One domain, one decision; revoke is workspace-wide. The harness replies with a
+            // fresh security snapshot, so the dialog re-renders from the next boundary
+            // without a query (ADR-0290).
+            let grant = matches!(action, input::InputAction::WorkspaceTrustGrant);
+            let revoke = matches!(action, input::InputAction::WorkspaceTrustRevokeAll);
+            if revoke {
+                app.send_intent(AgentRequest::RevokeWorkspaceTrust);
+                app.set_active_index(0);
+            } else {
+                let snapshot = app.current_workspace_security();
+                let rows = nuo_view::trust_gate::domain_standing(&snapshot);
+                if let Some(row) = rows.get(app.active_index().min(rows.len().saturating_sub(1)))
+                    && row.standing.is_actionable()
+                {
+                    app.send_intent(AgentRequest::SetWorkspaceTrust {
+                        domain: row.domain,
+                        decision: if grant {
+                            nuo_protocol::TrustDecision::Grant
+                        } else {
+                            nuo_protocol::TrustDecision::Deny
+                        },
+                    });
+                }
+            }
+        }
         input::InputAction::PermissionsClearAll => {
             // Clear every cached rule. The harness replies with a fresh
             // (empty) snapshot.
@@ -1068,6 +1100,19 @@ fn handle_navigation_focus_action(
                 viewed_session_id,
             );
         }
+        input::InputAction::OpenWorkspaceTrust => {
+            // Thread-scoped: the rows *are* this thread's project. With no session there is
+            // no subject, so the panel declines instead of opening on a blank roster
+            // (ADR-0290).
+            if !viewed_session_id.is_empty() {
+                enter_panel(
+                    app,
+                    crate::shell::surfaces::DialogKind::WorkspaceTrust,
+                    runtime,
+                    viewed_session_id,
+                );
+            }
+        }
         input::InputAction::OpenTools => {
             enter_panel(
                 app,
@@ -1127,6 +1172,18 @@ fn handle_navigation_focus_action(
                 Some(idx)
             };
             app.set_active_follow(true);
+        }
+        input::InputAction::OpenContextPlan => {
+            // `classify_action` puts this in the navigation family (with its own
+            // `ContextPlanToggleBody`), so the arm has to live here. It used to sit in the
+            // telemetry handler, where nothing could reach it — `/context` was a key that did
+            // nothing, which the surface-action gate now catches.
+            enter_panel(
+                app,
+                crate::shell::surfaces::DialogKind::ContextPlan,
+                runtime,
+                viewed_session_id,
+            );
         }
         input::InputAction::ContextPlanToggleBody => {
             // Expand the selected block's rendered body in place. A body is a
@@ -1486,14 +1543,6 @@ fn handle_telemetry_usage_action(
             enter_panel(
                 app,
                 crate::shell::surfaces::DialogKind::SessionTrace,
-                runtime,
-                viewed_session_id,
-            );
-        }
-        input::InputAction::OpenContextPlan => {
-            enter_panel(
-                app,
-                crate::shell::surfaces::DialogKind::ContextPlan,
                 runtime,
                 viewed_session_id,
             );

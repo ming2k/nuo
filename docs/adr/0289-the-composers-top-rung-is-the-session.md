@@ -14,6 +14,9 @@ negative_knowledge: true
 - **Date:** 2026-12-30
 - **Amends:** [ADR-0287](0287-the-composer-serves-the-threads-scope-ladder.md) §1 — the ladder loses its
   **project** rung, leaving thread ⊆ session. `/skills`, `/mcp` and `/init` leave the vocabulary.
+- **Amended by:** [ADR-0290](0290-project-trust-is-a-thread-scoped-manager-not-a-setting.md) §1 — the
+  `/trust`/`/untrust` carve-out is closed: both spellings are deleted and their capability moves to a
+  thread-scoped **Workspace Trust** dialog, so the ladder has no exceptions left.
 - **Related:** [ADR-0041](0041-thread-command-purity-viewport-workspace-separation-and-tab-management-topology.md)
   (workspace operations are not thread commands), [ADR-0286](0286-a-composer-spelling-names-an-operation-on-the-current-thread.md),
   [ADR-0149](0149-command-error-routing-transcript-purity-and-toast-notification.md) `[INV-CMD-12]`,
@@ -67,7 +70,9 @@ file-creating operation is not a dialog.
 
 Everything else is a chord, a palette row, or a CLI verb. Twenty-two built-ins remain.
 
-`/trust` and `/untrust` are reclassified onto the **session** rung rather than deleted: the
+`/trust` and `/untrust` are reclassified onto the **session** rung rather than deleted (superseded
+by [ADR-0290](0290-project-trust-is-a-thread-scoped-manager-not-a-setting.md), which deletes both
+and builds the manager this paragraph's gap called for): the
 handler's effect is `agent.set_workspace_security(…)` plus an MCP reconfigure — this running
 agent's admission gate — and the durable grant is that posture's persisted form. They are also
 the only surface for pre-emptive grant, `status`, and blanket revoke: the trust *review* scene
