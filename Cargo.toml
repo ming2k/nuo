@@ -108,8 +108,17 @@ thiserror = "2.0"
 # from HTTP/2 and HTTP/3 heads. Nuo classifies attempts through
 # `NetError::is_retryable()` and the diagnostic code rather than matching
 # `NetError::Protocol`, so a reset becomes retryable without a code change.
-netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.3" }
-netune-trace = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.3" }
+# v0.1.4 makes the Go HTTP/2 regular-header profile provenance-exact: only the
+# names the transport stamped keep Go's tail order, an application-set
+# `user-agent`/`accept-encoding` stays an ordinary map entry, and the map order
+# is Go's rotation of the insertion order instead of a Fisher-Yates shuffle. A
+# differential oracle against a real Go runtime (`NETUNE_GO_ORACLE=1`) pins it,
+# and `open_request` keeps its signature (`open_request_stamped` is the new
+# explicit form), so the upgrade is additive for Nuo. The Antigravity stream
+# profile is the caller this matters for: it pairs `h2` with `go-nethttp`, and
+# the emulated header order is part of the identity it presents.
+netune = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.4" }
+netune-trace = { git = "https://github.com/ming2k/netune.git", tag = "v0.1.4" }
 http = "1.2"
 # Image normalization accepts only JPEG and PNG (see `host/src/image.rs`);
 # GIF/WebP are deliberately left untouched, so their decoders must not be built.

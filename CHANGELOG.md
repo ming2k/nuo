@@ -10,6 +10,17 @@ the project adheres to the federated SemVer model described in
 
 ### Changed
 
+- **netune `v0.1.3` → `v0.1.4`.** The Go HTTP/2 regular-header profile becomes
+  provenance-exact: only the names the transport stamped keep Go's tail order
+  (`content-length`, `accept-encoding`, `user-agent`), an application-set
+  `user-agent`/`accept-encoding` stays an ordinary map entry, and the map order
+  is Go's rotation of the insertion order rather than a Fisher-Yates shuffle.
+  A differential oracle against a real Go runtime pins the wire, and the
+  connection half (SETTINGS order, the 1 GiB `WINDOW_UPDATE`) matches it. The
+  upgrade is additive for Nuo — `open_request` keeps its signature and the new
+  explicit form is `open_request_stamped` — and it is the Antigravity stream
+  profile, the one caller that pairs `h2` with `go-nethttp`, that this makes
+  exact. `Cargo.lock` moves all eight `netune-*` packages to the same tag.
 - **Help is two surfaces, one reference ([ADR-0293](docs/adr/0293-help-is-a-contextual-card-and-a-peer-reference-tab.md)).**
   `F1` remains the contextual, state-gated card; its `→` opens the sovereign
   `Help` reference tab, a singleton peer of Settings/Dashboard with a total,
