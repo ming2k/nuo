@@ -60,9 +60,9 @@ pub struct SubagentRetryConfig {
 impl Default for SubagentRetryConfig {
     fn default() -> Self {
         Self {
-            max_attempts: 30,
+            max_attempts: 6,
             base_ms: 1_000,
-            max_ms: 10_000,
+            max_ms: 30_000,
         }
     }
 }

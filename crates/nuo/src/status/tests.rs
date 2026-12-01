@@ -121,6 +121,7 @@ fn elapsed_formats_progressively() {
 
 fn base_diag() -> ServerDiagnostics {
     ServerDiagnostics {
+        sandbox: "production".to_string(),
         instance_dir: std::path::PathBuf::from("/run/user/1000/nuo"),
         default_port: 9800,
         discovery_path: std::path::PathBuf::from("/run/user/1000/nuo/server.json"),
@@ -381,9 +382,14 @@ fn diagnostics_formatter_names_the_sandbox_instance() {
     // client-resolved default port, so "two servers, one discovered"
     // becomes a one-command diagnosis.
     let mut diag = base_diag();
+    diag.sandbox = "dev (workspace target)".to_string();
     diag.instance_dir = std::path::PathBuf::from("/tmp/nuo-dev/nuo/instance");
     diag.default_port = 9801;
     let text = format_diagnostics(&diag);
+    assert!(
+        text.contains("Sandbox:           dev (workspace target)"),
+        "{text}"
+    );
     assert!(
         text.contains("/tmp/nuo-dev/nuo/instance (default port 9801)"),
         "{text}"

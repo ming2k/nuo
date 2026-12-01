@@ -61,7 +61,8 @@ impl TransportError {
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Http { status, .. } => {
-                status.as_u16() == 408 || status.as_u16() == 429 || status.is_server_error()
+                let code = status.as_u16();
+                code == 408 || code == 429 || crate::response::is_retryable_server_error(code)
             }
             Self::Transport { retryable, .. } => *retryable,
             Self::Unreachable { .. } => true,

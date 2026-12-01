@@ -67,6 +67,7 @@ fn user_declared_provider_can_be_registered_and_resolved() {
         quota: None,
         display_policy: nuo_provider::DisplayPolicy::Native,
         responses_state: nuo_protocol::ResponsesState::Stateless,
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     register_user_declared_provider(custom_spec).unwrap();
     let resolved = model_provider_spec(test_id).expect("dynamic spec resolves");
@@ -98,6 +99,7 @@ fn user_declared_provider_uses_the_shared_registry() {
         quota: None,
         display_policy: nuo_provider::DisplayPolicy::Native,
         responses_state: nuo_protocol::ResponsesState::Stateless,
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     })
     .unwrap();
 
@@ -418,6 +420,7 @@ fn build_provider_stamps_entry_id_on_openai_compat() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
     };
     let provider = build_provider_for_channel(&channel, "openai", None);
@@ -441,6 +444,7 @@ fn openai_channel_without_override_defaults_effort_on_the_wire() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
     };
     let provider = build_provider_for_channel(&channel, "glm-cn", None);
@@ -470,6 +474,7 @@ fn ladderless_model_keeps_absent_effort_on_the_wire() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
     };
     let provider = build_provider_for_channel(&channel, "openai", None);
@@ -492,6 +497,7 @@ fn build_provider_dispatches_anthropic_transport() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
     };
     let provider = build_provider_for_channel(&channel, "opencode-go", None);
@@ -515,6 +521,7 @@ fn build_provider_dispatches_google_interactions_transport() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
     };
     let provider = build_provider_for_channel(&channel, "google", None);
@@ -718,6 +725,7 @@ fn unstated_responses_storage_replays_the_full_context() {
         tunings: Default::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
 
     let stateless = build_provider_for_channel(

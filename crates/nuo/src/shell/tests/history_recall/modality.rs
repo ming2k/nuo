@@ -202,19 +202,18 @@ fn adr0051_stashed_draft_atomic_stashing_and_restoration() {
         .pending_text_pastes
         .push("paste payload".to_string());
 
-    // 1. Open history search -> draft is captured into stashed_draft ([INV-COMP-03])
+    // 1. Open history search -> draft stays untouched on composer (`[INV-INPUT-01]`)
     app.open_dialog(crate::shell::surfaces::DialogKind::HistorySearch);
-    assert!(!app.composer.stashed_draft.is_empty());
-    assert_eq!(app.composer.stashed_draft.text, "in-flight prompt");
-    assert_eq!(app.composer.stashed_draft.cursor_position, 8);
-    assert_eq!(app.composer.stashed_draft.pending_images, vec![img.clone()]);
+    assert!(app.composer.stashed_draft.is_empty());
+    assert_eq!(app.composer.input, "in-flight prompt");
+    assert_eq!(app.composer.cursor_position, 8);
+    assert_eq!(app.composer.pending_images, vec![img.clone()]);
     assert_eq!(
-        app.composer.stashed_draft.pending_text_pastes,
+        app.composer.pending_text_pastes,
         vec!["paste payload".to_string()]
     );
-    assert_eq!(app.composer.input, "");
 
-    // 2. Dismiss history search -> draft is 100% restored and capsule cleared
+    // 2. Dismiss history search -> draft is still 100% intact
     assert!(app.dismiss_surface());
     assert_eq!(app.composer.input, "in-flight prompt");
     assert_eq!(app.composer.pending_images, vec![img]);
@@ -297,7 +296,14 @@ async fn test_history_search_up_down_arrow_navigation_through_event_loop() {
         0,
         "Typing query text must reset candidate index to 0"
     );
-    assert_eq!(app.composer.input, "c");
+    assert_eq!(
+        app.surfaces
+            .surfaces
+            .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+            .query
+            .text,
+        "c"
+    );
 
     // 6. Press Down arrow with filter active -> index advances to 1
     crate::shell::event_loop::process_event_for_test(&mut app, &down_event, "session-test").await;

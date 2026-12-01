@@ -227,7 +227,11 @@ async fn history_rows_scales_to_100k_entries_without_lag() {
 
     // 2. Filtered search with pre-filter pruning
     let t1 = std::time::Instant::now();
-    app.composer.input = "gcm".to_string();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "gcm".to_string();
     let rows_filtered = app.history_rows();
     let d1 = t1.elapsed();
     // 100 matches of "git commit -m 'release {i}'"

@@ -596,6 +596,7 @@ pub(super) fn tab_hover_projection(app: &App) -> render::TabBarProps<'static> {
             .elapsed()
             .as_millis()
             .min(u64::MAX as u128) as u64,
+        dev_badge: crate::dev_env::is_active(),
         help_key: app
             .surfaces
             .key_overrides

@@ -106,6 +106,202 @@ use unicode_segmentation::UnicodeSegmentation;
 /// rect both derive from it, so it is stated once.
 const TAB_PILL_CHROME_COLS: usize = 2;
 
+/// The TabBar's right-edge status cluster, resolved for one frame.
+///
+/// One place owns three interacting affordances and their degradation ladder
+/// (ADR-0131, ADR-0245 `[INV-TAB-19]`, ADR-0295 `[INV-DEV-04]`):
+/// `DEV` (sandbox provenance) → `[!N]` (unread faults) → `{key} help`.
+///
+/// Ladder: `help Expanded → help Compact → help Hidden → DEV hidden`. The dev
+/// badge is informational and yields before it can starve the active pill; the
+/// unread-fault badge is a correctness signal the operator must act on and is
+/// the last thing to go. Splitting this out keeps [`draw_tab_bar`]'s own budget
+/// arithmetic legible and under the function-size ceiling (`[INV-SIZE-01]`,
+/// ADR-0186).
+struct StatusCluster {
+    /// `DEV` on chromatic surfaces, `[DEV]` on framed fallback (ADR-0268).
+    dev_label: Option<&'static str>,
+    /// The fault count rendered inside `[!N]`, if any.
+    fault_count: Option<usize>,
+    /// Which form the elastic help portal takes this frame.
+    help: TabHelpForm,
+    /// The resolved chord glyph(s), owned so painting needs no second lookup.
+    help_key_text: Option<String>,
+    /// Columns the whole cluster occupies, separators included.
+    right_width: usize,
+    /// Minimum blank columns that must precede the cluster.
+    rail_gap: usize,
+}
+
+impl StatusCluster {
+    fn plan(
+        tab_bar: &TabBarProps<'_>,
+        framed: bool,
+        text_width: usize,
+        natural_left_w: usize,
+        min_left_w: usize,
+    ) -> Self {
+        let fault_count = tab_bar.unread_faults;
+        // `[!N]`: the digit columns plus the two bracket columns.
+        let notice_badge_w = if fault_count > 0 {
+            format!("!{fault_count}").width() + 2
+        } else {
+            0
+        };
+
+        // `DEV` keeps its columns only while a minimum-width pill still fits
+        // beside it; without this rung, a narrow terminal carrying a fault
+        // badge would paint a cluster and no tab at all.
+        let dev_label = tab_bar
+            .dev_badge
+            .then_some(if framed { "[DEV]" } else { "DEV" })
+            .filter(|label| {
+                let reserved = label.width()
+                    + if notice_badge_w > 0 {
+                        JOIN_ENUMERATE_COLS + notice_badge_w
+                    } else {
+                        0
+                    };
+                text_width >= reserved + TAB_PILL_MIN_WIDTH
+            });
+        let dev_badge_w = dev_label.map_or(0, UnicodeWidthStr::width);
+
+        let help_key_text = tab_bar
+            .help_key
+            .as_ref()
+            .map(nuo_ui_primitives::chord::Key::display);
+        let metrics = |form: TabHelpForm, key_text: Option<&str>| -> (usize, usize) {
+            let help_w = key_text.map_or(0, |key| help_portal_width(form, key));
+            let mut right_w = 0usize;
+            let mut parts = 0usize;
+            for width in [dev_badge_w, notice_badge_w, help_w] {
+                if width > 0 {
+                    if parts > 0 {
+                        right_w += JOIN_ENUMERATE_COLS;
+                    }
+                    right_w += width;
+                    parts += 1;
+                }
+            }
+            let gap =
+                if dev_badge_w > 0 || notice_badge_w > 0 || matches!(form, TabHelpForm::Expanded) {
+                    BAR_LEGEND_GAP_MIN
+                } else if help_w > 0 {
+                    TAB_HELP_GAP_MIN
+                } else {
+                    0
+                };
+            (right_w, gap)
+        };
+
+        let help = match help_key_text {
+            None => TabHelpForm::Hidden,
+            Some(key_text) => {
+                let (expanded_w, expanded_gap) = metrics(TabHelpForm::Expanded, Some(key_text));
+                let (compact_w, compact_gap) = metrics(TabHelpForm::Compact, Some(key_text));
+                if natural_left_w + expanded_gap + expanded_w <= text_width {
+                    TabHelpForm::Expanded
+                } else if min_left_w + compact_gap + compact_w <= text_width {
+                    TabHelpForm::Compact
+                } else {
+                    TabHelpForm::Hidden
+                }
+            }
+        };
+        let (right_width, rail_gap) = metrics(help, help_key_text);
+
+        Self {
+            dev_label,
+            fault_count: (fault_count > 0).then_some(fault_count),
+            help,
+            help_key_text: help_key_text.map(str::to_owned),
+            right_width,
+            rail_gap,
+        }
+    }
+}
+
+/// Frame-level inputs the status cluster paints with: palette, the strip's
+/// slot, and the pointer fact. Grouped so painting takes one argument bundle
+/// rather than eight positional ones.
+#[derive(Clone, Copy)]
+struct ClusterPaint<'a> {
+    theme: &'a Theme,
+    fill: Style,
+    bg: Color,
+    rect: Rect,
+    /// Whether the pointer rests on the elastic help portal (`[INV-TAB-20]`).
+    help_hovered: bool,
+}
+
+impl ClusterPaint<'_> {
+    /// Reserve the shared peer gap in both the span list and the cursor, so the
+    /// cluster reads as one row of peers rather than a run-on.
+    fn close_gap<'a>(self, spans: &mut Vec<Span<'a>>, x: &mut u16, emitted: bool) {
+        if emitted {
+            spans.push(Span::styled(" ".repeat(JOIN_ENUMERATE_COLS), self.fill));
+            *x = x.saturating_add(JOIN_ENUMERATE_COLS as u16);
+        }
+    }
+}
+
+/// Paint the resolved [`StatusCluster`] and report the two hit rectangles it
+/// mounts (`[!N]`, and the help portal when it is visible at all).
+fn paint_status_cluster<'a>(
+    spans: &mut Vec<Span<'a>>,
+    mut x: u16,
+    cluster: &'a StatusCluster,
+    paint: ClusterPaint<'_>,
+) -> (Option<Rect>, Option<Rect>) {
+    let mut notices_rect = None;
+    let mut help_rect = None;
+    let mut emitted = false;
+
+    if let Some(label) = cluster.dev_label {
+        paint.close_gap(spans, &mut x, emitted);
+        spans.push(Span::styled(
+            label,
+            Style::default()
+                .fg(paint.theme.warn())
+                .add_modifier(Modifier::BOLD)
+                .bg(paint.bg),
+        ));
+        x = x.saturating_add(label.width() as u16);
+        emitted = true;
+    }
+
+    if let Some(count) = cluster.fault_count {
+        paint.close_gap(spans, &mut x, emitted);
+        let label = format!("[!{count}]");
+        let width = label.width() as u16;
+        notices_rect = Some(Rect::new(x, paint.rect.y, width, 1));
+        spans.push(Span::styled(
+            label,
+            Style::default()
+                .fg(paint.theme.err())
+                .add_modifier(Modifier::BOLD)
+                .bg(paint.bg),
+        ));
+        x = x.saturating_add(width);
+        emitted = true;
+    }
+
+    if cluster.help != TabHelpForm::Hidden
+        && let Some(key) = cluster.help_key_text.as_deref()
+    {
+        paint.close_gap(spans, &mut x, emitted);
+        let (key_style, label_style) = tab_help_styles(paint.theme, paint.bg, paint.help_hovered);
+        let width = help_portal_width(cluster.help, key) as u16;
+        help_rect = Some(Rect::new(x, paint.rect.y, width, 1));
+        spans.push(Span::styled(key, key_style));
+        if cluster.help == TabHelpForm::Expanded {
+            spans.push(Span::styled(" help", label_style));
+        }
+    }
+
+    (notices_rect, help_rect)
+}
+
 /// One grapheme unit for tab-title slicing, with control graphemes flattened to
 /// a single space so a title can never break the row it lands in.
 struct TitleUnit<'a> {
@@ -615,63 +811,18 @@ pub fn draw_tab_bar(
         Vec::new()
     };
 
-    // Status Cluster (ADR-0131, amended by ADR-0219 and ADR-0245 `[INV-TAB-19]`):
-    // optional unread-fault badge (`[!N]`) plus a yield-first elastic help
-    // portal resolved from the live keymap (`Option<Key>`).
-    let notice_badge_text =
-        (tab_bar.unread_faults > 0).then(|| format!("!{}", tab_bar.unread_faults));
-    let notice_badge_w = notice_badge_text.as_ref().map_or(0, |t| t.width() + 2); // "[!N]"
-    let help_key_text = tab_bar
-        .help_key
-        .as_ref()
-        .map(nuo_ui_primitives::chord::Key::display);
-
-    let cluster_metrics = |form: TabHelpForm, key_text: Option<&str>| -> (usize, usize) {
-        let help_w = key_text.map_or(0, |k| help_portal_width(form, k));
-        let sep = if notice_badge_w > 0 && help_w > 0 {
-            JOIN_ENUMERATE_COLS
-        } else {
-            0
-        };
-        let right_w = notice_badge_w + sep + help_w;
-        let gap = if notice_badge_w > 0 || matches!(form, TabHelpForm::Expanded) {
-            BAR_LEGEND_GAP_MIN
-        } else if help_w > 0 {
-            TAB_HELP_GAP_MIN
-        } else {
-            0
-        };
-        (right_w, gap)
+    // The strip's own left-hand demand, used to decide how much the status
+    // cluster may spend (`[INV-TAB-19]`).
+    let (natural_left_w, min_left_w) = if let Some(items) = active_items {
+        let active = tab_bar.active_tab.min(items.len() - 1);
+        let all_w: usize = tab_widths.iter().sum::<usize>();
+        let min_window_w = window_total_width(&tab_widths, active, active, items.len());
+        (all_w + TAB_ADD_WIDTH, min_window_w + TAB_ADD_WIDTH)
+    } else {
+        let brand_w = "nuo".width() + TAB_ADD_WIDTH;
+        (brand_w, brand_w)
     };
-
-    let help_form = match help_key_text {
-        None => TabHelpForm::Hidden,
-        Some(key_text) => {
-            let (expanded_right_w, expanded_gap) =
-                cluster_metrics(TabHelpForm::Expanded, Some(key_text));
-            let (compact_right_w, compact_gap) =
-                cluster_metrics(TabHelpForm::Compact, Some(key_text));
-
-            let (natural_left_w, min_left_w) = if let Some(items) = active_items {
-                let active = tab_bar.active_tab.min(items.len() - 1);
-                let all_w: usize = tab_widths.iter().sum::<usize>();
-                let min_window_w = window_total_width(&tab_widths, active, active, items.len());
-                (all_w + TAB_ADD_WIDTH, min_window_w + TAB_ADD_WIDTH)
-            } else {
-                let brand_w = "nuo".width() + TAB_ADD_WIDTH;
-                (brand_w, brand_w)
-            };
-
-            if natural_left_w + expanded_gap + expanded_right_w <= text_width {
-                TabHelpForm::Expanded
-            } else if min_left_w + compact_gap + compact_right_w <= text_width {
-                TabHelpForm::Compact
-            } else {
-                TabHelpForm::Hidden
-            }
-        }
-    };
-    let (right_width, rail_gap) = cluster_metrics(help_form, help_key_text);
+    let cluster = StatusCluster::plan(tab_bar, framed, text_width, natural_left_w, min_left_w);
 
     // A hover that names a pill the strip no longer paints (a close racing the
     // pointer's own motion report) is stale: it must paint nothing, not light up
@@ -704,8 +855,8 @@ pub fn draw_tab_bar(
         // creation belongs to the strip, so titles are what yield
         // (`[INV-TAB-17]`).
         let available_for_tabs = text_width
-            .saturating_sub(right_width)
-            .saturating_sub(rail_gap)
+            .saturating_sub(cluster.right_width)
+            .saturating_sub(cluster.rail_gap)
             .saturating_sub(TAB_ADD_WIDTH);
         let (start, end) = compute_tab_window(&tab_widths, tab_bar.active_tab, available_for_tabs);
 
@@ -880,7 +1031,7 @@ pub fn draw_tab_bar(
     // Trailing add-tab affordance (ADR-0235 `[INV-TAB-17]`): the strip's own
     // creation verb, phrased as an affordance (`+`) rather than a chord legend,
     // so it does not reintroduce the standing keycap ADR-0219 retired.
-    let add_width = TAB_ADD_WIDTH.min(text_width.saturating_sub(used_w + right_width));
+    let add_width = TAB_ADD_WIDTH.min(text_width.saturating_sub(used_w + cluster.right_width));
     let add_rect =
         (add_width > 0).then(|| Rect::new(current_x, rect.y, add_width as u16, rect.height.min(1)));
     if add_width > 0 {
@@ -897,45 +1048,22 @@ pub fn draw_tab_bar(
         used_w += add_width;
     }
 
-    let gap = text_width.saturating_sub(used_w + right_width);
+    let gap = text_width.saturating_sub(used_w + cluster.right_width);
     spans.push(Span::styled(" ".repeat(gap), fill));
 
-    // Right-aligned status cluster: optional `[!N]` fault badge followed by the
-    // yield-first elastic help portal (ADR-0245 `[INV-TAB-19]`, `[INV-TAB-20]`).
-    let mut notices_rect = None;
-    let mut help_rect = None;
-    let mut cluster_x = rect.x + pad as u16 + (used_w + gap) as u16;
-
-    if let Some(ref text) = notice_badge_text {
-        let label = format!("[{text}]");
-        let lw = label.width() as u16;
-        notices_rect = Some(Rect::new(cluster_x, rect.y, lw, 1));
-        spans.push(Span::styled(
-            label,
-            Style::default()
-                .fg(theme.err())
-                .add_modifier(Modifier::BOLD)
-                .bg(bg),
-        ));
-        cluster_x = cluster_x.saturating_add(lw);
-    }
-
-    if help_form != TabHelpForm::Hidden
-        && let Some(key_text) = help_key_text
-    {
-        if notice_badge_text.is_some() {
-            spans.push(Span::styled(" ".repeat(JOIN_ENUMERATE_COLS), fill));
-            cluster_x = cluster_x.saturating_add(JOIN_ENUMERATE_COLS as u16);
-        }
-        let help_hovered = hover == Some(TabBarHover::Help);
-        let (key_style, label_style) = tab_help_styles(theme, bg, help_hovered);
-        let hw = help_portal_width(help_form, key_text) as u16;
-        help_rect = Some(Rect::new(cluster_x, rect.y, hw, 1));
-        spans.push(Span::styled(key_text, key_style));
-        if help_form == TabHelpForm::Expanded {
-            spans.push(Span::styled(" help", label_style));
-        }
-    }
+    let cluster_x = rect.x + pad as u16 + (used_w + gap) as u16;
+    let (notices_rect, help_rect) = paint_status_cluster(
+        &mut spans,
+        cluster_x,
+        &cluster,
+        ClusterPaint {
+            theme,
+            fill,
+            bg,
+            rect,
+            help_hovered: hover == Some(TabBarHover::Help),
+        },
+    );
 
     spans.push(Span::styled(" ".repeat(pad), fill));
 

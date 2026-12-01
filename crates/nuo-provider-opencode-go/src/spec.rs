@@ -434,6 +434,7 @@ pub const MODEL_PROVIDER_SPEC: ModelProviderSpec = ModelProviderSpec {
     // (ADR-0142 §6, ADR-0114). Note `deepseek-v4-pro` accepts `store: true` and
     // still remembers nothing, so "store returned 200" is never evidence.
     responses_state: nuo_protocol::ResponsesState::Stateless,
+    retry_profile: nuo_protocol::RetryProfile::Conservative,
     models: nuo_protocol::model_providers::PROVIDER_OPENCODE_GO.models,
 };
 

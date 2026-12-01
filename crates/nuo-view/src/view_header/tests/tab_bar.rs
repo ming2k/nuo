@@ -1921,3 +1921,148 @@ fn row1_tab_status_colors_meet_contrast_floor_across_all_chromatic_themes() {
         }
     }
 }
+
+/// ADR-0295 `[INV-DEV-04]`: dev_badge paints `DEV` (chromatic) or `[DEV]`
+/// (framed) ahead of `[!N]` and the elastic help portal, without misaligning
+/// `notices_rect` or `help_rect`.
+#[test]
+fn row1_dev_badge_renders_in_right_cluster_without_shifting_hit_rects() {
+    use nuo_ui_primitives::chord::Key;
+
+    let items = vec![TabBarItem::new("alpha")];
+
+    // Chromatic surface: renders `DEV` ahead of `[!2]` and `? help`.
+    let theme = Theme::default();
+    assert!(theme.elevation.is_chromatic());
+    let mut nav = TabBarNavRects::default();
+    let mut term = graticule_canvas::TestTerminal::new(100, 1);
+    term.draw(|frame| {
+        nav = draw_tab_bar(
+            frame,
+            frame.area(),
+            &TabBarProps {
+                items: &items,
+                active_tab: 0,
+                unread_faults: 2,
+                dev_badge: true,
+                help_key: Some(Key::plain('?')),
+                ..TabBarProps::default()
+            },
+            &theme,
+        );
+    });
+    let row: String = term
+        .buffer()
+        .cells()
+        .iter()
+        .map(|c| c.symbol.as_str())
+        .collect();
+    assert!(row.contains("DEV  [!2]  ? help"), "unexpected row: {row:?}");
+
+    let notices_rect = nav.notices_rect.expect("notices_rect");
+    let help_rect = nav.help_rect.expect("help_rect");
+    let notices_slice: String = term.buffer().cells()
+        [notices_rect.x as usize..(notices_rect.x + notices_rect.width) as usize]
+        .iter()
+        .map(|c| c.symbol.as_str())
+        .collect();
+    let help_slice: String = term.buffer().cells()
+        [help_rect.x as usize..(help_rect.x + help_rect.width) as usize]
+        .iter()
+        .map(|c| c.symbol.as_str())
+        .collect();
+    assert_eq!(notices_slice, "[!2]");
+    assert_eq!(help_slice, "? help");
+
+    // Framed fallback: renders `[DEV]`.
+    let framed_theme = Theme::monochrome();
+    assert!(!framed_theme.elevation.is_chromatic());
+    let mut framed_term = graticule_canvas::TestTerminal::new(100, 1);
+    framed_term.draw(|frame| {
+        draw_tab_bar(
+            frame,
+            frame.area(),
+            &TabBarProps {
+                items: &items,
+                active_tab: 0,
+                dev_badge: true,
+                help_key: Some(Key::plain('?')),
+                ..TabBarProps::default()
+            },
+            &framed_theme,
+        );
+    });
+    let framed_row: String = framed_term
+        .buffer()
+        .cells()
+        .iter()
+        .map(|c| c.symbol.as_str())
+        .collect();
+    assert!(
+        framed_row.contains("[DEV]  ? help"),
+        "unexpected framed row: {framed_row:?}"
+    );
+}
+
+/// ADR-0295: the dev badge is the first rung of the degradation ladder — it
+/// yields rather than starve the active pill — while the unread-fault badge a
+/// user must act on never yields at that rung.
+#[test]
+fn row1_dev_badge_yields_before_it_starves_the_strip_but_faults_never_do() {
+    use nuo_ui_primitives::chord::Key;
+
+    let items = vec![TabBarItem::new("alpha")];
+    let theme = Theme::default();
+
+    let render = |width: u16, unread_faults: usize| -> String {
+        let mut term = graticule_canvas::TestTerminal::new(width, 1);
+        term.draw(|frame| {
+            draw_tab_bar(
+                frame,
+                frame.area(),
+                &TabBarProps {
+                    items: &items,
+                    active_tab: 0,
+                    unread_faults,
+                    dev_badge: true,
+                    help_key: Some(Key::plain('?')),
+                    ..TabBarProps::default()
+                },
+                &theme,
+            );
+        });
+        term.buffer()
+            .cells()
+            .iter()
+            .map(|c| c.symbol.as_str())
+            .collect()
+    };
+
+    // Roomy: every element is painted.
+    let roomy = render(100, 2);
+    assert!(
+        roomy.contains("DEV"),
+        "roomy strip must paint DEV: {roomy:?}"
+    );
+    assert!(
+        roomy.contains("[!2]"),
+        "roomy strip keeps fault badge: {roomy:?}"
+    );
+
+    // Starved: showing `DEV` would leave less than `TAB_PILL_MIN_WIDTH` for the
+    // active pill, so the informational badge is dropped — while the fault
+    // badge survives and a legible pill is still painted.
+    let starved = render(20, 2);
+    assert!(
+        !starved.contains("DEV"),
+        "a starved strip must drop DEV before it starves the pill: {starved:?}"
+    );
+    assert!(
+        starved.contains("[!2]"),
+        "the unread-fault badge must never be dropped at this rung: {starved:?}"
+    );
+    assert!(
+        starved.contains("alpha"),
+        "the active pill must remain legible: {starved:?}"
+    );
+}

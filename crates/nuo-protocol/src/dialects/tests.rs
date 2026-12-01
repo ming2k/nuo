@@ -81,6 +81,7 @@ fn catalog_lookup_is_exact_match() {
             user_overrides: None,
             tunings: Default::default(),
             prompt_cache_preference: PromptCachePreference::default(),
+            retry_profile: crate::RetryProfile::default(),
             prompt_cache: PromptCacheCapabilities::unsupported(),
         }],
         default_channel: 0,
@@ -116,6 +117,7 @@ fn key_ready_is_false_for_empty_cloud_key() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: PromptCachePreference::default(),
+        retry_profile: crate::RetryProfile::default(),
         prompt_cache: PromptCacheCapabilities::unsupported(),
     };
     assert!(!channel.key_ready());
@@ -148,6 +150,7 @@ fn anthropic_transport_needs_a_key() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: PromptCachePreference::default(),
+        retry_profile: crate::RetryProfile::default(),
         prompt_cache: PromptCacheCapabilities::unsupported(),
     };
     assert!(!channel.key_ready(), "empty key must not be ready");
@@ -178,6 +181,7 @@ fn multi_model_entry_resolves_channel_by_model_id() {
                 user_overrides: None,
                 tunings: Default::default(),
                 prompt_cache_preference: PromptCachePreference::default(),
+            retry_profile: crate::RetryProfile::default(),
                 prompt_cache: PromptCacheCapabilities::unsupported(),
             },
             Channel {
@@ -194,6 +198,7 @@ fn multi_model_entry_resolves_channel_by_model_id() {
                 user_overrides: None,
                 tunings: Default::default(),
                 prompt_cache_preference: PromptCachePreference::default(),
+            retry_profile: crate::RetryProfile::default(),
                 prompt_cache: PromptCacheCapabilities::unsupported(),
             },
         ],
@@ -239,6 +244,7 @@ fn context_window_resolves_from_model_registry() {
             user_overrides: None,
             tunings: Default::default(),
             prompt_cache_preference: PromptCachePreference::default(),
+            retry_profile: crate::RetryProfile::default(),
             prompt_cache: PromptCacheCapabilities::unsupported(),
         }],
         default_channel: 0,

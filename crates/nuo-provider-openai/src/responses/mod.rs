@@ -84,7 +84,7 @@ fn parse_responses_stream_error(
             ProviderError::new(label, ProviderErrorKind::ContextOverflow, message).with_status(400)
         }
         Some("insufficient_quota" | "usage_not_included") => {
-            ProviderError::new(label, ProviderErrorKind::Unavailable, message).with_status(402)
+            ProviderError::new(label, ProviderErrorKind::QuotaExhausted, message).with_status(402)
         }
         Some(
             "cyber_policy" | "misalignment_policy_violation" | "invalid_prompt" | "bio_policy",
@@ -171,6 +171,8 @@ pub struct OpenAiResponsesProvider {
     pub prompt_cache: PromptCacheConfig,
     /// Pooled HTTP client reused across every request this provider makes.
     pub client: Client,
+    /// Declarative retry-sensitivity profile for this surface.
+    pub retry_profile: nuo_protocol::RetryProfile,
 }
 
 /// Canonical alias for the Responses protocol provider.
@@ -191,6 +193,7 @@ impl OpenAiResponsesProvider {
             dialect: nuo_protocol::OpenAiResponsesDialect::Standard,
             store: true,
             prompt_cache: PromptCacheConfig::default(),
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         }
     }
 
@@ -220,6 +223,11 @@ impl OpenAiResponsesProvider {
 
     pub fn with_id(mut self, id: String) -> Self {
         self.endpoint.set_id(id);
+        self
+    }
+
+    pub fn with_retry_profile(mut self, retry_profile: nuo_protocol::RetryProfile) -> Self {
+        self.retry_profile = retry_profile;
         self
     }
 
@@ -506,6 +514,10 @@ impl OpenAiResponsesProvider {
 impl Provider for OpenAiResponsesProvider {
     fn provider_id(&self) -> String {
         self.endpoint.id.clone()
+    }
+
+    fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.retry_profile
     }
 
     fn model(&self) -> String {

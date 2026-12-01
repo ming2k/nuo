@@ -51,6 +51,7 @@ fn channel_model_info_effort_ladders_survive() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
+        retry_profile: nuo_protocol::RetryProfile::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
     };
     let info = channel_model_info(&gemini37);

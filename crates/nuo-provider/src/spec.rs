@@ -61,6 +61,12 @@ pub struct ModelProviderSpec {
     /// endpoint will not honour. Defaults to `Stateless` when omitted, so a new
     /// surface can never assume storage it does not have.
     pub responses_state: ResponsesState,
+    /// Declarative retry-sensitivity profile for this provider surface.
+    ///
+    /// Controls per-error-kind retry ceilings and minimum backoff floors in
+    /// the universal engine retry loop without introducing per-provider retry
+    /// algorithms.
+    pub retry_profile: nuo_protocol::RetryProfile,
 }
 
 /// How a provider's model labels are produced from the catalog (ADR-0081).
@@ -326,6 +332,7 @@ pub fn sync_user_declared_providers(
             // `tool` message with no preceding `tool_calls` (ADR-0114), so an
             // undeclared surface replays in full.
             responses_state: ResponsesState::Stateless,
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         };
         spec.validate()?;
         next.insert(id.clone(), Arc::new(spec));

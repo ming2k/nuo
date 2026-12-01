@@ -82,6 +82,7 @@ pub const MODEL_PROVIDER_SPEC: ModelProviderSpec = ModelProviderSpec {
     quota: Some(nuo_provider::QuotaPort::Qoder),
     display_policy: nuo_provider::DisplayPolicy::Native,
     responses_state: nuo_protocol::ResponsesState::Stateless,
+    retry_profile: nuo_protocol::RetryProfile::Conservative,
     models: nuo_protocol::model_providers::PROVIDER_QODER.models,
 };
 

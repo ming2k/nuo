@@ -539,6 +539,11 @@ impl Agent {
     /// limits). The single choke point through which both the master seed and
     /// every model/selection switch flow, so the schema sent to the provider and
     /// the dispatch table always reflect `agent_scope ∩ model_caps`.
+    /// Declarative retry-sensitivity profile of the active provider surface.
+    pub fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.provider.retry_profile()
+    }
+
     fn reresolve_tools(&self, model_variants: &nuo_protocol::VariantSelection) {
         // The provider's own capability snapshot is the authority — it is the
         // full route resolution (`Channel::capabilities`: baseline ⊕

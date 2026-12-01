@@ -928,6 +928,25 @@ fn draw_composer_surface(
             // still immutable; the result is an owned value the composer can
             // consume after taking its mutable borrows.
             let busy = app.session.running_sessions.contains(viewed_session_id);
+            let history_active =
+                app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch);
+            let (display_input, display_cursor, recall_draft_saved) = if history_active {
+                let q = &app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+                    .query;
+                let has_draft = !app.composer.input.is_empty()
+                    || !app.composer.pending_images.is_empty()
+                    || !app.composer.pending_text_pastes.is_empty();
+                (q.text.clone(), q.cursor.min(q.text.len()), has_draft)
+            } else {
+                (
+                    app.composer.input.clone(),
+                    byte_cursor,
+                    !app.composer.stashed_draft.is_empty(),
+                )
+            };
             let composer_hints = {
                 use crate::shell::composer_hints::{ComposerHints, compose_target_for_extension};
                 ComposerHints {
@@ -940,7 +959,7 @@ fn draw_composer_surface(
                     ),
                     can_retry: !busy && viewed_chrome.can_retry,
                     history_recall: app.history_recall_badge(),
-                    recall_draft_saved: !app.composer.stashed_draft.is_empty(),
+                    recall_draft_saved,
                     toggle_mode_key: app
                         .surfaces
                         .surface_overrides
@@ -948,20 +967,19 @@ fn draw_composer_surface(
                     focused_entry: app.focused_entry_kind(),
                 }
             };
-            let history_ghost: Option<String> =
-                if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch) {
-                    let ranked = app.history_rows();
-                    let idx = app
-                        .surfaces
-                        .surfaces
-                        .dlg::<crate::shell::surfaces::HistorySearchDialog>()
-                        .index;
-                    let pick = ranked.get(idx).or_else(|| ranked.first());
-                    pick.and_then(|(orig_idx, _)| app.composer.input_history.get(*orig_idx))
-                        .map(|e| e.text.clone())
-                } else {
-                    None
-                };
+            let history_ghost: Option<String> = if history_active {
+                let ranked = app.history_rows();
+                let idx = app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+                    .index;
+                let pick = ranked.get(idx).or_else(|| ranked.first());
+                pick.and_then(|(orig_idx, _)| app.composer.input_history.get(*orig_idx))
+                    .map(|e| e.text.clone())
+            } else {
+                None
+            };
             let composer_options = render::ComposerDrawOptions {
                 focused: composer_focused,
                 show_caret,
@@ -972,8 +990,12 @@ fn draw_composer_surface(
                 hints: composer_hints,
                 ghost_text: history_ghost.as_deref(),
             };
+            let composer_text = ComposerText {
+                input: &display_input,
+                byte_cursor: display_cursor,
+            };
             match slash_len {
-                Some(len) => render::draw_composer_highlighted(
+                Some(len) if !history_active => render::draw_composer_highlighted(
                     ComposerProps {
                         frame: f,
                         input_rect,
@@ -982,14 +1004,11 @@ fn draw_composer_surface(
                         input_scroll: &mut app.composer.input_scroll,
                         selection: &app.threads.selection,
                     },
-                    ComposerText {
-                        input: &app.composer.input,
-                        byte_cursor,
-                    },
+                    composer_text,
                     composer_options,
                     len,
                 ),
-                None if app.composer.input_scroll_follow_cursor => render::draw_composer(
+                _ if app.composer.input_scroll_follow_cursor => render::draw_composer(
                     ComposerProps {
                         frame: f,
                         input_rect,
@@ -998,18 +1017,15 @@ fn draw_composer_surface(
                         input_scroll: &mut app.composer.input_scroll,
                         selection: &app.threads.selection,
                     },
-                    ComposerText {
-                        input: &app.composer.input,
-                        byte_cursor,
-                    },
+                    composer_text,
                     composer_focused,
                     show_caret,
                     true,
                     image_count,
                     paste_count,
-                    composer_hints,
+                    composer_options.hints,
                 ),
-                None => render::draw_composer_with_options(
+                _ => render::draw_composer_with_options(
                     ComposerProps {
                         frame: f,
                         input_rect,
@@ -1018,10 +1034,7 @@ fn draw_composer_surface(
                         input_scroll: &mut app.composer.input_scroll,
                         selection: &app.threads.selection,
                     },
-                    ComposerText {
-                        input: &app.composer.input,
-                        byte_cursor,
-                    },
+                    composer_text,
                     composer_options,
                 ),
             }
@@ -1129,8 +1142,8 @@ fn draw_interaction_sheets(
                     render::draw_input_injection(
                         f,
                         req,
-                        &app.composer.input,
-                        app.composer.cursor_position,
+                        &app.human.stdin_input,
+                        app.human.stdin_cursor,
                         input_rect,
                         theme,
                     );
@@ -1305,6 +1318,7 @@ fn draw_active_overlay(
             if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
                 let startup_picker =
                     app.surfaces.startup_overlay == crate::shell::StartupOverlay::SessionsPicker;
+                let available = render::tab_body(f.area(), ui.clip_of(UiKey::TabBar));
                 let rect = {
                     let mut ctx = crate::shell::surfaces::DialogRenderCtx {
                         app,
@@ -1318,7 +1332,7 @@ fn draw_active_overlay(
                         activity_height,
                         overlay_owns_caret,
                     };
-                    ent.render(f, f.area(), &mut ctx)
+                    ent.render(f, available, &mut ctx)
                 };
                 app.surfaces.surfaces.put_active_view(ent);
                 rect

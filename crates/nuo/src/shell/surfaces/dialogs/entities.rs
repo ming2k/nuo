@@ -223,7 +223,11 @@ dialog_entity!(ConnectionsDialog, Connections, {
     info_scroll: usize = 0,
 });
 
-dialog_entity!(HistorySearchDialog, HistorySearch, {});
+dialog_entity!(HistorySearchDialog, HistorySearch, {
+    /// Dedicated fuzzy search query owned by the dialog (`[INV-INPUT-01]`,
+    /// ADR-0294). Never borrows or touches `ComposerState::input`.
+    query: TextInput = TextInput::default(),
+});
 
 dialog_entity!(ThreadsDialog, Threads, {
     /// `true` while the session-info sub-view is open.

@@ -80,9 +80,7 @@ pub(crate) fn enter_panel(
         }
     }
 
-    if id == DialogKind::Queue {
-        app.hold_queue_for_editor(viewed_session_id);
-    }
+    app.reconcile_queue_editor_hold_for(Some(viewed_session_id));
 
     let request = match id {
         // ADR-0129 [INV-USAGE-01]: the usage report is an installation-wide

@@ -597,4 +597,13 @@ pub trait Provider: Send + Sync {
     fn supports_parallel_tool_calls(&self) -> bool {
         true
     }
+
+    /// Declarative retry-sensitivity profile for this provider surface.
+    ///
+    /// Defaults to [`crate::RetryProfile::Standard`] so test doubles and
+    /// generic API-key providers inherit balanced exponential backoff without
+    /// boilerplate.
+    fn retry_profile(&self) -> crate::RetryProfile {
+        crate::RetryProfile::Standard
+    }
 }

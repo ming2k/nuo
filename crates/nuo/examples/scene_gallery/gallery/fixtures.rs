@@ -220,6 +220,10 @@ impl StageFixture {
             active_tab: 0,
             animation_ms: (spinner_phase as u64) * 100,
             unread_faults: 1,
+            // The gallery previews *production* surfaces, so the dev badge is
+            // always off here: a sandbox marker is process provenance, not a
+            // renderer output (ADR-0295).
+            dev_badge: false,
             help_key: Some(Key::F1),
             hover: None,
             hover_elapsed_ms: 0,

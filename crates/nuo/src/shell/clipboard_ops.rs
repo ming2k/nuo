@@ -159,6 +159,17 @@ pub(super) fn apply_clipboard_paste(app: &mut App, read: ClipboardRead) {
     {
         return apply_question_other_paste(app, read);
     }
+    if app.active_sheet() == Some(crate::shell::sheet::SheetKind::InputInjection)
+        && app.surfaces.surfaces.active_overlay().is_none()
+    {
+        if let ClipboardRead::Text(text) = read {
+            let clean: String = text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+            let pos = app.human.stdin_cursor.min(app.human.stdin_input.len());
+            app.human.stdin_input.insert_str(pos, &clean);
+            app.human.stdin_cursor = pos + clean.len();
+        }
+        return;
+    }
     if let Some(overlay) = app.surfaces.surfaces.active_overlay() {
         match overlay {
             OverlaySurface::Dialog(
@@ -441,9 +452,43 @@ fn apply_modal_field_paste(app: &mut App, read: ClipboardRead) {
             if chars_to_insert == 0 {
                 return;
             }
-            let byte_pos = app.composer.cursor_position.min(app.composer.input.len());
-            app.composer.input.insert_str(byte_pos, &stripped);
-            app.set_cursor(byte_pos + stripped.len());
+            match app.surfaces.surfaces.active_overlay() {
+                Some(OverlaySurface::Dialog(DialogKind::Models)) => {
+                    let q = &mut app
+                        .surfaces
+                        .surfaces
+                        .dlg_mut::<crate::shell::surfaces::ModelsDialog>()
+                        .query;
+                    let pos = q.cursor.min(q.text.len());
+                    q.text.insert_str(pos, &stripped);
+                    q.cursor = pos + stripped.len();
+                }
+                Some(OverlaySurface::Dialog(DialogKind::Connections)) => {
+                    let q = &mut app
+                        .surfaces
+                        .surfaces
+                        .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>()
+                        .query;
+                    let pos = q.cursor.min(q.text.len());
+                    q.text.insert_str(pos, &stripped);
+                    q.cursor = pos + stripped.len();
+                }
+                Some(OverlaySurface::Dialog(DialogKind::HistorySearch)) => {
+                    let q = &mut app
+                        .surfaces
+                        .surfaces
+                        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+                        .query;
+                    let pos = q.cursor.min(q.text.len());
+                    q.text.insert_str(pos, &stripped);
+                    q.cursor = pos + stripped.len();
+                }
+                _ => {
+                    let byte_pos = app.composer.cursor_position.min(app.composer.input.len());
+                    app.composer.input.insert_str(byte_pos, &stripped);
+                    app.set_cursor(byte_pos + stripped.len());
+                }
+            }
             show_ephemeral_toast(
                 app,
                 format!(

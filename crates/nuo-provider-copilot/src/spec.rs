@@ -67,6 +67,7 @@ pub const MODEL_PROVIDER_SPEC: ModelProviderSpec = ModelProviderSpec {
     quota: None,
     display_policy: nuo_provider::DisplayPolicy::Native,
     responses_state: nuo_protocol::ResponsesState::Stateless,
+    retry_profile: nuo_protocol::RetryProfile::Conservative,
     // Minimal seed: the id a fresh Copilot instance activates before the
     // first live catalog sync completes. `gpt-4o-mini` is universally
     // available across every Copilot plan, so the seed never 400s.

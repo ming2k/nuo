@@ -56,79 +56,6 @@ pub(crate) fn relink_delay_ms(
     }
 }
 
-pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
-    ensure_dev_environment();
-    let _tracing_guard = client::init_tracing();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    let result = runtime.block_on(run_cli_args(&std::env::args().skip(1).collect::<Vec<_>>()));
-    runtime.shutdown_background();
-    result
-}
-
-#[allow(unsafe_code)]
-pub fn ensure_dev_environment() {
-    let is_debug_build = cfg!(debug_assertions);
-    let dev_opt_out = std::env::var("NUO_NO_DEV")
-        .map(|v| v != "0")
-        .unwrap_or(false);
-    let dev_mode = (is_debug_build && !dev_opt_out)
-        || std::env::var("NUO_DEV").map(|v| v != "0").unwrap_or(false);
-
-    if !dev_mode {
-        return;
-    }
-
-    // 1. Isolate home so it never conflicts with the host-installed nuo.
-    if std::env::var_os("NUO_HOME").is_none() {
-        let dev_home = if let Ok(current) = std::env::current_exe() {
-            if let Some(target) = current.parent().and_then(|p| p.parent()) {
-                target.join("nuo-dev")
-            } else {
-                std::env::temp_dir().join("nuo-dev")
-            }
-        } else {
-            std::env::temp_dir().join("nuo-dev")
-        };
-
-        let _ = std::fs::create_dir_all(&dev_home);
-        // SAFETY: Called once at the very start of `main()` before the tokio
-        // runtime or background threads are spawned.
-        unsafe {
-            std::env::set_var("NUO_HOME", &dev_home);
-        }
-        let _ = nuo_host::paths::set_default(nuo_host::paths::Dirs::system());
-    }
-
-    // 2. Point NUO_BIN at the local source-built nuo, building it if not yet present.
-    if std::env::var_os("NUO_BIN").is_none()
-        && let Ok(current) = std::env::current_exe()
-    {
-        let sibling = current.with_file_name(format!("nuo{}", std::env::consts::EXE_SUFFIX));
-        if !sibling.is_file() {
-            eprintln!(
-                "[nuo-dev] Local nuo binary not found at {}. Compiling via cargo...",
-                sibling.display()
-            );
-            let status = std::process::Command::new("cargo")
-                .args(["build", "-p", "nuo"])
-                .status();
-            if let Ok(status) = status
-                && !status.success()
-            {
-                eprintln!("[nuo-dev] Warning: Failed to build local nuo from source.");
-            }
-        }
-        if sibling.is_file() {
-            // SAFETY: Called once at startup before worker threads are spawned.
-            unsafe {
-                std::env::set_var("NUO_BIN", &sibling);
-            }
-        }
-    }
-}
-
 pub async fn run_cli_args(raw_args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let parsed = match cli::parse(raw_args) {
         Ok(parsed) => parsed,
@@ -765,14 +692,17 @@ mod tests {
         assert_eq!(relink_delay_ms(false, 10, |_| 0), Some(500));
         assert_eq!(relink_delay_ms(false, 11, |_| 0), None);
 
-        // Remote WebSocket links: 20 stepped-backoff attempts with equal jitter in [base/2, base].
+        // Remote WebSocket links: 20 exponential-backoff attempts with equal jitter in [base/2, base].
         assert_eq!(relink_delay_ms(true, 0, |_| 0), None);
         // Attempt 1 -> base 500ms -> equal jitter [250, 500].
         assert_eq!(relink_delay_ms(true, 1, |_| 0), Some(250));
         assert_eq!(relink_delay_ms(true, 1, |span| span), Some(500));
-        // Attempt 4+ -> base 5000ms (step multiplier 10 * 500ms) -> [2500, 5000].
-        assert_eq!(relink_delay_ms(true, 4, |_| 0), Some(2_500));
-        assert_eq!(relink_delay_ms(true, 4, |span| span), Some(5_000));
+        // Attempt 4 -> 500ms * 2^3 = 4000ms -> [2000, 4000].
+        assert_eq!(relink_delay_ms(true, 4, |_| 0), Some(2_000));
+        assert_eq!(relink_delay_ms(true, 4, |span| span), Some(4_000));
+        // Attempt 6+ -> capped at 10000ms -> [5000, 10000].
+        assert_eq!(relink_delay_ms(true, 6, |_| 0), Some(5_000));
+        assert_eq!(relink_delay_ms(true, 6, |span| span), Some(10_000));
         assert!(relink_delay_ms(true, REMOTE_RELINK_MAX_ATTEMPTS, |_| 0).is_some());
         assert_eq!(
             relink_delay_ms(true, REMOTE_RELINK_MAX_ATTEMPTS + 1, |_| 0),

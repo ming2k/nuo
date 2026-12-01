@@ -631,6 +631,8 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             pending_permission_depth: 0,
             pending_question_depth: 0,
             pending_input: None,
+            stdin_input: String::new(),
+            stdin_cursor: 0,
             question: None,
             question_scroll: 0,
             question_modal_follow: true,
@@ -640,6 +642,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             permission_max_scroll: 0,
         },
         surfaces: SurfacesState {
+            last_visible_thread_dialogs: (None, Vec::new()),
             pending_fold_copy: None,
             command_log_scroll: 0,
             theme_files,

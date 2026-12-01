@@ -1518,12 +1518,7 @@ impl Agent {
                 );
                 request_accounting.record_error(&err_msg);
                 return Err(HarnessError::Provider(
-                    nuo_protocol::ProviderError::new(
-                        &connection_id,
-                        nuo_protocol::ProviderErrorKind::QuotaExhausted,
-                        err_msg,
-                    )
-                    .retryable(None),
+                    nuo_protocol::ProviderError::quota_exhausted(&connection_id, err_msg),
                 ));
             }
         }

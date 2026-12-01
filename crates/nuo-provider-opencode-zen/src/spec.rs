@@ -130,6 +130,7 @@ pub const MODEL_PROVIDER_SPEC: ModelProviderSpec = ModelProviderSpec {
     quota: None,
     display_policy: nuo_provider::DisplayPolicy::Structural,
     responses_state: nuo_protocol::ResponsesState::Stateless,
+    retry_profile: nuo_protocol::RetryProfile::Relay,
     models: nuo_protocol::model_providers::PROVIDER_OPENCODE_ZEN.models,
 };
 

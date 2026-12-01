@@ -37,12 +37,12 @@ pub struct Config {
     /// so this budget is deliberately small. `0` allows no restart at all.
     /// Clamped to `[0, 10]` at the call site.
     pub connection_stream_restart_max_attempts: usize,
-    /// Base delay (ms) for the bounded stepped backoff between retries:
-    /// `1s -> 2s -> 5s -> 10s -> 10s ...` (scaled by `base_ms`), capped by `connection_retry_max_ms`.
+    /// Base delay (ms) for truncated exponential backoff between retries:
+    /// `base_ms * 2^(attempt - 1)` with equal jitter, capped by `connection_retry_max_ms`.
     pub connection_retry_base_ms: u64,
-    /// Hard cap (ms) on a single backoff delay, including the exponential growth.
-    /// A server-supplied `Retry-After`/`retry-after-ms` header still wins but is
-    /// itself capped at this value.
+    /// Hard cap (ms) on client-side exponential backoff delay. Server-supplied
+    /// `Retry-After` headers are honored up to the provider profile's ceiling
+    /// rather than being truncated to this cap.
     pub connection_retry_max_ms: u64,
     /// The model id to use within the active connection. For single-model
     /// connections this mirrors the connection's pinned model; for multi-model
@@ -121,10 +121,10 @@ impl Default for Config {
         Self {
             default_connection: String::new(),
             mcp: HashMap::new(),
-            connection_retry_max_attempts: 30,
+            connection_retry_max_attempts: 6,
             connection_stream_restart_max_attempts: 3,
             connection_retry_base_ms: 1_000,
-            connection_retry_max_ms: 10_000,
+            connection_retry_max_ms: 30_000,
             default_model: None,
             favorites: Vec::new(),
             hidden_models: Vec::new(),

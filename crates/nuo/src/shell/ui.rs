@@ -21,18 +21,35 @@ pub mod family {
     pub const COMPLETION: u64 = 1 << 3;
 }
 
-/// The hit-test layers that decide what an overlay blocks (ADR-0288
-/// `[INV-SURFACE-11]`). An overlay is a pointer barrier, and a barrier blocks
-/// every point of every layer beneath it, so the order of these three is the
-/// whole modality rule: thread surfaces < tab strip < app surfaces.
+/// Non-overlapping hit-test layer bands (`[INV-SURFACE-11]`, `[INV-SURFACE-15]`,
+/// ADR-0288, ADR-0294).
+///
+/// An overlay is a pointer barrier that blocks every point beneath its layer,
+/// so the band order *is* the pointer modality rule:
+/// `SCENE_BASE < SCENE_BAR < COMPLETION < TAB_OVERLAY < TAB_STRIP < APP_OVERLAY < APP_SUBOVERLAY < TOAST`.
 pub mod layer {
+    /// Scene-body surfaces (workspace-trust review, settings rows) sit strictly
+    /// beneath the scene bar, tab overlays, tab strip, and app overlays.
+    pub const TRUST_REVIEW: i32 = 15;
+    pub const SETTINGS_ITEM: i32 = 16;
+    /// Tier 2 scene bar (navigates within a thread; blocked by thread overlays).
+    pub const SCENE_BAR: i32 = 19;
+    /// Completion popup attached to the composer.
+    pub const COMPLETION: i32 = 21;
+    /// Recess backdrop beneath overlays (transparent to pointers).
+    pub const BACKDROP: i32 = 29;
     /// A thread or scene surface: blocks the tab body and everything below.
     pub const TAB_OVERLAY: i32 = 30;
     /// The Tier 1 tab strip (its background; its affordances sit one above).
     pub const TAB_STRIP: i32 = 32;
     /// An app surface: blocks the whole frame, tab strip included. Its own
     /// hit-tested children sit one above it.
-    pub const APP_OVERLAY: i32 = 34;
+    pub const APP_OVERLAY: i32 = 35;
+    /// App-modal sub-overlays (dropdowns, destructive confirmations) floating
+    /// above an app dialog.
+    pub const APP_SUBOVERLAY: i32 = 37;
+    /// Non-modal notification layer (transparent to pointers).
+    pub const TOAST: i32 = 50;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -259,7 +276,7 @@ impl ComponentTree {
             ),
             UiKey::Backdrop => (
                 Some(UiKey::Root),
-                25,
+                layer::BACKDROP,
                 PointerPolicy::Transparent,
                 InputPolicy::None,
                 false,
@@ -296,14 +313,14 @@ impl ComponentTree {
             ),
             UiKey::Completion => (
                 Some(UiKey::Composer),
-                20,
+                layer::COMPLETION,
                 PointerPolicy::Target,
                 InputPolicy::Scope(family::COMPLETION),
                 false,
             ),
             UiKey::CompletionItem(_) => (
                 Some(UiKey::Completion),
-                21,
+                layer::COMPLETION + 1,
                 PointerPolicy::Target,
                 InputPolicy::Bubble,
                 false,
@@ -325,7 +342,7 @@ impl ComponentTree {
             ),
             UiKey::ConfigDropdown => (
                 Some(UiKey::Root),
-                45,
+                layer::APP_SUBOVERLAY,
                 PointerPolicy::Barrier,
                 InputPolicy::Modal,
                 true,
@@ -343,21 +360,21 @@ impl ComponentTree {
                 Some(UiKey::Overlay(OverlaySurface::Dialog(
                     DialogKind::Connections,
                 ))),
-                40,
+                layer::APP_SUBOVERLAY,
                 PointerPolicy::Barrier,
                 InputPolicy::Modal,
                 true,
             ),
             UiKey::Toast => (
                 Some(UiKey::Root),
-                50,
+                layer::TOAST,
                 PointerPolicy::Transparent,
                 InputPolicy::None,
                 false,
             ),
             UiKey::TrustReview => (
                 Some(UiKey::Root),
-                60,
+                layer::TRUST_REVIEW,
                 PointerPolicy::Barrier,
                 // Not `InputPolicy::Modal`: modality is scene-owned, and the
                 // review is a scene *body*. Declaring it modal made the scene
@@ -369,7 +386,7 @@ impl ComponentTree {
             ),
             UiKey::SettingsCategory(_) | UiKey::SettingsOption(_) | UiKey::SettingsRow(_) => (
                 Some(UiKey::Root),
-                31,
+                layer::SETTINGS_ITEM,
                 PointerPolicy::Target,
                 InputPolicy::Bubble,
                 true,
@@ -402,14 +419,14 @@ impl ComponentTree {
             // part of what a thread surface blocks.
             UiKey::SceneBar => (
                 Some(UiKey::Root),
-                19,
+                layer::SCENE_BAR,
                 PointerPolicy::Target,
                 InputPolicy::None,
                 false,
             ),
             UiKey::SceneHistoryBack | UiKey::SceneHistoryForward | UiKey::SceneBreadcrumb(_) => (
                 Some(UiKey::Root),
-                20,
+                layer::SCENE_BAR + 1,
                 PointerPolicy::Target,
                 InputPolicy::None,
                 true,
@@ -627,6 +644,23 @@ mod tests {
                 "{overlay:?}: the panel itself"
             );
         }
+    }
+
+    #[test]
+    fn trust_review_and_settings_rows_sit_below_overlays_and_tab_strip() {
+        let mut ui = ComponentTree::new();
+        let viewport = Rect::new(0, 0, 80, 24);
+        ui.begin(viewport);
+        ui.mount(UiKey::TrustReview, Rect::new(0, 1, 80, 23));
+        ui.mount(UiKey::SettingsRow(0), Rect::new(2, 4, 40, 1));
+        ui.mount(UiKey::TabBar, Rect::new(0, 0, 80, 1));
+        ui.mount(UiKey::TabBarItem(0), Rect::new(0, 0, 10, 1));
+        let app_overlay = OverlaySurface::Dialog(DialogKind::Models);
+        ui.mount(UiKey::Overlay(app_overlay), viewport);
+        ui.commit();
+
+        assert_eq!(ui.target(10, 4), Some(UiKey::Overlay(app_overlay)));
+        assert_eq!(ui.target(4, 0), Some(UiKey::Overlay(app_overlay)));
     }
 
     #[test]

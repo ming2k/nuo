@@ -184,12 +184,14 @@ fn stdin_typed_into_a_prompt_is_never_parked_as_the_draft() {
     sync_request_surfaces(&mut app, &runtime);
     assert_eq!(app.active_sheet(), Some(SheetKind::InputInjection));
 
-    app.composer.input = "hunter2".to_string();
+    // `[INV-INPUT-01]`: stdin lives in its own buffer, never in `composer.input`.
+    app.human.stdin_input = "hunter2".to_string();
     app.park_live_draft();
     app.park_current_thread_draft();
 
     let parked = app.surfaces.drafts.parked(A).map(|d| d.text.clone());
     assert_eq!(parked.as_deref(), Some("my draft"));
+    assert_eq!(app.composer.input, "my draft");
 }
 
 #[test]
@@ -281,7 +283,11 @@ fn a_tab_switch_during_history_search_keeps_both_drafts() {
         &runtime,
         A
     ));
-    app.composer.input = "needle".to_string();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "needle".to_string();
 
     go_to(&mut app, &runtime, 1);
     assert!(
@@ -313,4 +319,83 @@ fn a_thread_dialog_is_refused_without_a_thread_in_view() {
     app.switch_scene(crate::shell::surfaces::SceneKind::Dashboard);
     assert!(!enter_panel(&mut app, DialogKind::Tools, &runtime, A));
     assert_eq!(app.active_dialog(), None);
+}
+
+#[test]
+fn app_modal_blocks_workspace_and_scene_chords_while_thread_modal_blocks_only_scene_chords() {
+    use crate::shell::input::{Dispatch, registered_global_action};
+    use crate::shell::keymap::Key;
+    use crate::shell::surfaces::OverlaySurface;
+
+    let app_dispatch = Dispatch {
+        overlay: Some(OverlaySurface::Dialog(DialogKind::Models)),
+        ..Default::default()
+    };
+    // `[INV-MODAL-01]`: App-modal (`Frame` barrier) blocks workspace & scene chords.
+    assert_eq!(registered_global_action(Key::alt('1'), &app_dispatch), None);
+    assert_eq!(registered_global_action(Key::alt('w'), &app_dispatch), None);
+    assert_eq!(registered_global_action(Key::alt('t'), &app_dispatch), None);
+    assert_eq!(registered_global_action(Key::alt('0'), &app_dispatch), None);
+    assert_eq!(registered_global_action(Key::alt(','), &app_dispatch), None);
+    assert_eq!(registered_global_action(Key::alt('['), &app_dispatch), None);
+    assert_eq!(registered_global_action(Key::alt(']'), &app_dispatch), None);
+    // System escape hatches bypass every barrier (`Ctrl+C`, `Alt+o`, `Alt+p`).
+    assert_eq!(
+        registered_global_action(Key::ctrl('c'), &app_dispatch),
+        Some(InputAction::CtrlC)
+    );
+    assert_eq!(
+        registered_global_action(Key::ALT_O, &app_dispatch),
+        Some(InputAction::OpenNotices)
+    );
+    assert_eq!(
+        registered_global_action(Key::CTRL_SHIFT_P, &app_dispatch),
+        Some(InputAction::PaletteToggle)
+    );
+
+    // `[INV-MODAL-01]`: Thread-modal (`TabBody` barrier) blocks scene chords
+    // (`Alt+[`/`]`) while keeping workspace-shell tab chords live.
+    let thread_dispatch = Dispatch {
+        overlay: Some(OverlaySurface::Dialog(DialogKind::ContextPlan)),
+        ..Default::default()
+    };
+    assert_eq!(
+        registered_global_action(Key::alt('1'), &thread_dispatch),
+        Some(InputAction::SelectTab(0))
+    );
+    assert_eq!(
+        registered_global_action(Key::alt('w'), &thread_dispatch),
+        Some(InputAction::CloseTab)
+    );
+    assert_eq!(
+        registered_global_action(Key::alt('['), &thread_dispatch),
+        None
+    );
+    assert_eq!(
+        registered_global_action(Key::alt(']'), &thread_dispatch),
+        None
+    );
+}
+
+#[tokio::test]
+async fn stdin_submit_reads_dedicated_buffer_and_preserves_composer_draft() {
+    let (mut app, mut rx, runtime) = two_tabs();
+    app.composer.input = "untouched draft".to_string();
+    app.human.pending_inputs.push(A, stdin("in1"));
+    sync_request_surfaces(&mut app, &runtime);
+    assert_eq!(app.active_sheet(), Some(SheetKind::InputInjection));
+    assert_eq!(app.composer.input, "untouched draft");
+
+    app.human.stdin_input = "hunter2".to_string();
+    app.human.stdin_cursor = 7;
+    dispatch_action_for_test(&mut app, &runtime, InputAction::InputSubmit, A).await;
+
+    assert_eq!(app.active_sheet(), None);
+    assert!(app.human.stdin_input.is_empty());
+    assert_eq!(app.composer.input, "untouched draft");
+    assert!(requests(&mut rx).iter().any(|(_, r)| matches!(
+        r,
+        AgentRequest::StdinReply { request_id, text, .. }
+            if request_id == "in1" && text == "hunter2"
+    )));
 }

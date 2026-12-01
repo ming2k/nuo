@@ -69,8 +69,7 @@ impl PaletteContext {
         let beneath = app
             .surfaces
             .surfaces
-            .overlay_stack()
-            .iter()
+            .live_overlays()
             .map(|entry| entry.overlay)
             .rfind(|overlay| *overlay != OverlaySurface::Dialog(DialogKind::Palette));
         let responding = app.viewed_chrome().responding;
@@ -117,15 +116,13 @@ impl PaletteContext {
                 queue_count: app.outbox_total(),
                 has_session: app.has_session(),
                 scene: app.current_scene(),
-                has_pending_interaction: app.surfaces.surfaces.overlay_stack().iter().any(
-                    |entry| {
-                        !matches!(
-                            entry.overlay,
-                            OverlaySurface::Dialog(DialogKind::Palette)
-                                | OverlaySurface::Dialog(DialogKind::Help)
-                        )
-                    },
-                ) || app.surfaces.surfaces.active_sheet().is_some()
+                has_pending_interaction: app.surfaces.surfaces.live_overlays().any(|entry| {
+                    !matches!(
+                        entry.overlay,
+                        OverlaySurface::Dialog(DialogKind::Palette)
+                            | OverlaySurface::Dialog(DialogKind::Help)
+                    )
+                }) || app.surfaces.surfaces.active_sheet().is_some()
                     || app.trust_review_open(),
             },
             focus: app.threads.focus.plane(),

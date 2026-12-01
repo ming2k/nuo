@@ -36,17 +36,38 @@ pub async fn ensure_success(
     };
     let kind = classify_http_error(status, &body);
     let error = ProviderError::new(provider, kind, message).with_status(status.as_u16());
-    if status.as_u16() == 408 || status.as_u16() == 429 || status.is_server_error() {
+    let is_retryable = matches!(
+        kind,
+        ProviderErrorKind::Timeout
+            | ProviderErrorKind::RateLimited
+            | ProviderErrorKind::Unavailable
+    ) || (kind == ProviderErrorKind::Upstream
+        && is_retryable_server_error(status.as_u16()));
+    if is_retryable {
         Err(error.retryable(retry_after))
     } else {
         Err(error)
     }
 }
 
+/// Whether an HTTP `5xx` status code represents a transient server/gateway
+/// fault rather than a deterministic protocol/implementation refusal (`501`,
+/// `505`, `506`, `507`, `508`, `510`, `511`).
+///
+/// Covers standard transient server faults (`500`, `502`, `503`, `504`) as
+/// well as Cloudflare `520..=529` and Anthropic `529 overloaded_error`.
+pub(crate) const fn is_retryable_server_error(status: u16) -> bool {
+    matches!(status, 500 | 502 | 503 | 504 | 520..=529)
+}
+
 pub(crate) fn classify_http_error(status: http::StatusCode, body: &str) -> ProviderErrorKind {
     match status.as_u16() {
-        401 | 403 => ProviderErrorKind::Authentication,
+        402 => ProviderErrorKind::QuotaExhausted,
+        401 => ProviderErrorKind::Authentication,
+        403 if is_quota_exhausted_payload(body) => ProviderErrorKind::QuotaExhausted,
+        403 => ProviderErrorKind::Authentication,
         408 => ProviderErrorKind::Timeout,
+        429 if is_quota_exhausted_payload(body) => ProviderErrorKind::QuotaExhausted,
         429 => ProviderErrorKind::RateLimited,
         // `413` is a verdict about the **body's size**, not about the model's
         // context window and not about the request's shape. It is checked
@@ -56,10 +77,58 @@ pub(crate) fn classify_http_error(status: http::StatusCode, body: &str) -> Provi
         413 => ProviderErrorKind::PayloadTooLarge,
         400 | 422 if is_payload_too_large_payload(body) => ProviderErrorKind::PayloadTooLarge,
         400 | 422 if is_context_overflow_payload(body) => ProviderErrorKind::ContextOverflow,
+        400 if is_quota_exhausted_payload(body) => ProviderErrorKind::QuotaExhausted,
         400 | 404 | 405 | 409 | 410 | 415 | 422 => ProviderErrorKind::InvalidRequest,
+        529 => ProviderErrorKind::Unavailable,
         _ if status.is_server_error() => ProviderErrorKind::Upstream,
         _ => ProviderErrorKind::Protocol,
     }
+}
+
+/// Conservatively recognize hard billing / balance / quota exhaustion payloads
+/// so clients do **not** hammer an exhausted account with retries.
+///
+/// Matches stable machine error codes (OpenAI `insufficient_quota`,
+/// `billing_hard_limit_reached`, `usage_not_included`; DeepSeek/OpenRouter
+/// `insufficient_balance` / `insufficient_credits`; generic `quota_exceeded` /
+/// `daily_limit_exceeded` / `monthly_limit_exceeded`) and canonical billing
+/// phrases (Anthropic `"credit balance is too low"`, OpenAI `"exceeded your
+/// current quota"`). Transient RPM/TPM rate limits (`rate_limit_exceeded`,
+/// `rate_limit_error`) deliberately return `false`.
+pub(crate) fn is_quota_exhausted_payload(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    let has_known_code = lower
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .any(|token| {
+            matches!(
+                token,
+                "insufficient_quota"
+                    | "billing_hard_limit_reached"
+                    | "billing_not_active"
+                    | "usage_not_included"
+                    | "quota_exceeded"
+                    | "insufficient_balance"
+                    | "insufficient_credits"
+                    | "daily_limit_exceeded"
+                    | "monthly_limit_exceeded"
+            )
+        });
+    if has_known_code {
+        return true;
+    }
+
+    [
+        "credit balance is too low",
+        "exceeded your current quota",
+        "insufficient balance",
+        "insufficient credits",
+        "billing hard limit",
+        "account has been deactivated",
+        "weekly limit reached",
+        "monthly quota exhausted",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
 }
 
 /// Recognize a **body-size** verdict delivered inside an otherwise generic
@@ -518,6 +587,62 @@ mod tests {
                 r#"{"error":{"code":"context_length_exceeded"}}"#,
             ),
             ProviderErrorKind::ContextOverflow
+        );
+    }
+
+    #[test]
+    fn quota_and_billing_exhaustion_is_distinguished_from_transient_rate_limit() {
+        // HTTP 402 Payment Required (DeepSeek / OpenRouter / xAI)
+        assert_eq!(
+            classify_http_error(
+                http::StatusCode::PAYMENT_REQUIRED,
+                r#"{"error":{"message":"Insufficient Balance"}}"#,
+            ),
+            ProviderErrorKind::QuotaExhausted
+        );
+        // OpenAI 429 insufficient_quota
+        assert_eq!(
+            classify_http_error(
+                http::StatusCode::TOO_MANY_REQUESTS,
+                r#"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#,
+            ),
+            ProviderErrorKind::QuotaExhausted
+        );
+        // Anthropic 400 credit balance too low
+        assert_eq!(
+            classify_http_error(
+                http::StatusCode::BAD_REQUEST,
+                r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"#,
+            ),
+            ProviderErrorKind::QuotaExhausted
+        );
+        // Transient 429 rate limit stays RateLimited
+        assert_eq!(
+            classify_http_error(
+                http::StatusCode::TOO_MANY_REQUESTS,
+                r#"{"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"Rate limit reached for requests"}}"#,
+            ),
+            ProviderErrorKind::RateLimited
+        );
+    }
+
+    #[test]
+    fn retryable_server_error_excludes_deterministic_5xx() {
+        for status in [500, 502, 503, 504, 520, 522, 524, 529] {
+            assert!(
+                is_retryable_server_error(status),
+                "{status} should be retryable"
+            );
+        }
+        for status in [501, 505, 507, 508, 510, 511] {
+            assert!(
+                !is_retryable_server_error(status),
+                "{status} is deterministic and must not be retried"
+            );
+        }
+        assert_eq!(
+            classify_http_error(http::StatusCode::from_u16(529).unwrap(), "overloaded"),
+            ProviderErrorKind::Unavailable
         );
     }
 }

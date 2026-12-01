@@ -857,13 +857,6 @@ impl App {
     /// thread's draft with a history row or a search query.
     pub fn composer_owns_thread_draft(&self) -> bool {
         self.composer.history_index.is_none()
-            && self.active_dialog() != Some(crate::shell::surfaces::DialogKind::HistorySearch)
-            // The stdin prompt borrows the buffer for text meant for a running
-            // command — possibly a password. It is never the thread's draft: the
-            // draft is the stash the sheet parked, and persisting the buffer
-            // would write that stdin to the draft ledger on disk (ADR-0288
-            // `[INV-ASK-02]`).
-            && self.active_sheet() != Some(crate::shell::sheet::SheetKind::InputInjection)
     }
 
     /// Park the composer under the thread that owns it, whichever mode it is in.
@@ -970,10 +963,6 @@ impl App {
     /// non-event instead of a silent draft reset.
     pub fn hand_composer_to_current_thread(&mut self) {
         let Some(arriving) = self.draft_thread_id() else {
-            // A sub-mode borrowing the line ends first, handing the draft back
-            // to the buffer, so the park below takes the draft and not the
-            // borrowed query (ADR-0288).
-            self.end_scene_surfaces();
             // Leaving the chat canvas for a workspace scene (Dashboard,
             // Settings): the composer line stops being any thread's draft. Park
             // it first — the scene borrows the same buffer for its inline
@@ -983,9 +972,9 @@ impl App {
             if let Some(departing) = self.composer.draft_thread.take() {
                 self.park_owned_composer(&departing);
             }
-            // The borrow ends with the canvas: `↑`/`↓` recall and Ctrl-R search
-            // are thread-scoped modes, and leaving them armed over another
-            // scene's buffer would let `↓` restore a history row into it.
+            // The borrow ends with the canvas: `↑`/`↓` recall is a
+            // thread-scoped mode, and leaving it armed over another scene's
+            // buffer would let `↓` restore a history row into it.
             self.composer.history_index = None;
             self.clear_stashed_draft();
             self.composer.input.clear();
@@ -998,7 +987,6 @@ impl App {
         if self.composer.draft_thread.as_deref() == Some(arriving.as_str()) {
             return;
         }
-        self.end_scene_surfaces();
         if let Some(departing) = self.composer.draft_thread.clone() {
             self.park_owned_composer(&departing);
         }
@@ -1104,14 +1092,13 @@ impl App {
     pub fn composer_mode(&self) -> nuo_view::composer_mode::ComposerMode {
         use nuo_view::composer_mode::{CompleteKind, ComposerMode};
         if self.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch) {
-            let selected_index = self
+            let dlg = self
                 .surfaces
                 .surfaces
-                .dlg::<crate::shell::surfaces::HistorySearchDialog>()
-                .index;
+                .dlg::<crate::shell::surfaces::HistorySearchDialog>();
             return ComposerMode::Search {
-                query: self.composer.input.clone(),
-                selected_index,
+                query: dlg.query.text.clone(),
+                selected_index: dlg.index,
             };
         }
         if let Some(history_index) = self.composer.history_index {
@@ -1134,14 +1121,13 @@ impl App {
                     };
                 }
                 crate::shell::composer_extension::ComposerExtensionKind::HistorySearch => {
-                    let selected_index = self
+                    let dlg = self
                         .surfaces
                         .surfaces
-                        .dlg::<crate::shell::surfaces::HistorySearchDialog>()
-                        .index;
+                        .dlg::<crate::shell::surfaces::HistorySearchDialog>();
                     return ComposerMode::Search {
-                        query: self.composer.input.clone(),
-                        selected_index,
+                        query: dlg.query.text.clone(),
+                        selected_index: dlg.index,
                     };
                 }
             }
@@ -1166,28 +1152,6 @@ impl App {
         if self.active_dialog().is_none() && self.surfaces.surfaces.active_dialog().is_none() {
             self.surfaces.surfaces.dismiss_all_overlays();
         }
-    }
-
-    /// Park the composer into the shared draft stash so the input-injection
-    /// modal (L3.5 β) can borrow the input line for free-text entry.
-    ///
-    /// Uses the same atomic stash as history recall (ADR-0051
-    /// `[INV-COMP-03]`): one slot, one restore path, staged attachments
-    /// included. The previous design kept a separate `injection_stashed_input:
-    /// String` that silently dropped the user's pasted images and caret.
-    pub fn park_input_draft(&mut self) {
-        self.stash_draft();
-        self.composer.input_scroll = 0;
-        self.composer.suggestion_index = None;
-    }
-
-    /// Tear down the input-injection modal's borrowed state: hand the parked
-    /// composer draft back. Does **not** touch the overlay stack.
-    pub fn restore_input_draft(&mut self) {
-        self.restore_stashed_draft();
-        self.composer.input_scroll_follow_cursor = true;
-        self.composer.suggestion_index = None;
-        self.surfaces.modal_index = 0;
     }
 
     /// The active fuzzy query for the picker: the picker entity's own embedded

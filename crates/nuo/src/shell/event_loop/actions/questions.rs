@@ -108,10 +108,8 @@ pub(super) async fn handle_question_action(
         }
         InputAction::InputSubmit => {
             if app.active_sheet() == Some(crate::shell::sheet::SheetKind::InputInjection) {
-                let text = std::mem::take(&mut app.composer.input);
+                let text = app.human.take_stdin_input();
                 if let Some(req) = app.human.pending_input.take() {
-                    // Drain the answered request so the per-frame sync
-                    // closes the modal and restores the composer draft.
                     app.human.pending_inputs.remove(&req.id);
                     let parent_call_id = app.human.subagent_question_parent.remove(&req.id);
                     app.send_intent(AgentRequest::StdinReply {
@@ -128,10 +126,7 @@ pub(super) async fn handle_question_action(
                     .cloned();
                 if let Some(next) = next {
                     app.human.pending_input = Some(next);
-                    app.composer.input.clear();
-                    app.set_cursor(0);
                 } else {
-                    app.restore_input_draft();
                     app.dismiss_sheet();
                 }
             }
@@ -140,6 +135,7 @@ pub(super) async fn handle_question_action(
             if app.active_sheet() == Some(crate::shell::sheet::SheetKind::InputInjection)
                 && let Some(req) = app.human.pending_input.take()
             {
+                app.human.clear_stdin_input();
                 // Empty reply = cancel → the command runs with closed
                 // stdin and fails fast with a non-interactive remedy.
                 app.human.pending_inputs.remove(&req.id);
@@ -157,10 +153,7 @@ pub(super) async fn handle_question_action(
                 });
                 if let Some(next) = next {
                     app.human.pending_input = Some(next);
-                    app.composer.input.clear();
-                    app.set_cursor(0);
                 } else {
-                    app.restore_input_draft();
                     app.dismiss_sheet();
                 }
             }

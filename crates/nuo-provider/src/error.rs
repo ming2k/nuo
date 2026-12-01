@@ -42,19 +42,27 @@ impl From<crate::transport::TransportError> for ProviderError {
                 message,
                 retry_after,
             } => {
-                let kind = if status.as_u16() == 401 || status.as_u16() == 403 {
+                let code = status.as_u16();
+                let kind = if code == 402 {
+                    ProviderErrorKind::QuotaExhausted
+                } else if code == 401 || code == 403 {
                     ProviderErrorKind::Authentication
-                } else if status.as_u16() == 408 {
+                } else if code == 408 {
                     ProviderErrorKind::Timeout
-                } else if status.as_u16() == 429 {
+                } else if code == 429 {
                     ProviderErrorKind::RateLimited
+                } else if code == 529 {
+                    ProviderErrorKind::Unavailable
                 } else if status.is_server_error() {
                     ProviderErrorKind::Upstream
                 } else {
                     ProviderErrorKind::Protocol
                 };
-                let pe = ProviderError::new("egress", kind, message).with_status(status.as_u16());
-                if status.as_u16() == 408 || status.as_u16() == 429 || status.is_server_error() {
+                let pe = ProviderError::new("egress", kind, message).with_status(code);
+                if code == 408
+                    || code == 429
+                    || crate::response::is_retryable_server_error(code)
+                {
                     pe.retryable(retry_after)
                 } else {
                     pe

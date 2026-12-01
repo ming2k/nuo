@@ -177,6 +177,11 @@ pub struct TabBarProps<'a> {
     pub animation_ms: u64,
     /// Unread fault notices requiring persistent attention (ADR-0131).
     pub unread_faults: usize,
+    /// Whether this process is running inside an isolated development sandbox
+    /// (ADR-0295 `[INV-DEV-04]`). When `true`, the right-edge status cluster
+    /// paints a compact warning-toned `DEV` (`[DEV]` on framed fallback) badge
+    /// so dev windows are immediately distinguishable from production.
+    pub dev_badge: bool,
     /// The resolved chord for `CommandId::OpenHelp`, supplied by the caller
     /// from the live keymap (ADR-0131 `[INV-AFFORDANCE-08]`, ADR-0245
     /// `[INV-TAB-19]`). `None` suppresses the help portal cleanly — the bar

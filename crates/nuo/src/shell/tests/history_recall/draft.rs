@@ -30,8 +30,12 @@ fn adr0044_composer_owns_caret_and_direct_typing_filters_history() {
         "Composer must retain caret ownership during history search"
     );
 
-    // Typing directly into Composer acts as the live search query
-    app.composer.input = "cargo".to_string();
+    // Typing directly into HistorySearch's own query filters history
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "cargo".to_string();
     let rows = app.history_rows();
     assert_eq!(rows.len(), 1);
     assert_eq!(
@@ -39,7 +43,11 @@ fn adr0044_composer_owns_caret_and_direct_typing_filters_history() {
         "cargo test --package nuo-ui"
     );
 
-    app.composer.input = "git".to_string();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "git".to_string();
     let rows = app.history_rows();
     assert_eq!(rows.len(), 1);
     assert_eq!(
@@ -67,29 +75,23 @@ fn adr0044_atomic_draft_stashing_and_esc_rollback() {
         .pending_text_pastes
         .push("staged paste block".to_string());
 
-    // Opening history search stashes the draft atomically ([INV-HIST-03], [INV-COMP-03])
+    // `[INV-INPUT-01]`: Opening history search never touches or stashes the draft
     app.open_dialog(crate::shell::surfaces::DialogKind::HistorySearch);
-    assert_eq!(
-        app.composer.stashed_draft.text,
-        "uncommitted work in progress"
-    );
-    assert_eq!(
-        app.composer.stashed_draft.pending_text_pastes,
-        vec!["staged paste block".to_string()]
-    );
-    assert_eq!(
-        app.composer.input, "",
-        "Composer input should clear for live query typing"
-    );
+    assert_eq!(app.composer.input, "uncommitted work in progress");
+    assert!(app.composer.stashed_draft.is_empty());
 
-    // Operator types a query, filtering candidates
-    app.composer.input = "historical".to_string();
+    // Operator types a query into HistorySearchDialog::query, filtering candidates
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "historical".to_string();
     assert_eq!(app.history_rows().len(), 1);
 
     // Operator cancels via Esc (dismissing surface)
     assert!(app.dismiss_surface());
 
-    // Draft is restored 100% loss-free
+    // Draft is preserved 100% loss-free
     assert_eq!(app.composer.input, "uncommitted work in progress");
     assert_eq!(
         app.composer.cursor_position,
@@ -98,10 +100,6 @@ fn adr0044_atomic_draft_stashing_and_esc_rollback() {
     assert_eq!(
         app.composer.pending_text_pastes,
         vec!["staged paste block".to_string()]
-    );
-    assert!(
-        app.composer.stashed_draft.is_empty(),
-        "Stash should be cleared on rollback"
     );
 }
 
@@ -261,27 +259,26 @@ async fn test_history_search_stashes_and_restores_attachments_with_empty_text() 
         .pending_text_pastes
         .push("staged paste without text".to_string());
 
-    // 1. Open HistorySearch
+    // 1. Open HistorySearch: attachments stay untouched on composer (`[INV-INPUT-01]`)
     app.open_dialog(crate::shell::surfaces::DialogKind::HistorySearch);
-    assert!(app.composer.stashed_draft.text.is_empty());
-    assert_eq!(app.composer.stashed_draft.pending_images, vec![img.clone()]);
+    assert!(app.composer.stashed_draft.is_empty());
+    assert_eq!(app.composer.pending_images, vec![img.clone()]);
     assert_eq!(
-        app.composer.stashed_draft.pending_text_pastes,
+        app.composer.pending_text_pastes,
         vec!["staged paste without text".to_string()]
     );
-    assert!(
-        app.composer.pending_images.is_empty(),
-        "Pending attachments cleared for query typing"
-    );
-    assert!(app.composer.pending_text_pastes.is_empty());
 
-    // 2. Type search query
-    app.composer.input = "query".to_string();
+    // 2. Type search query into HistorySearch's own buffer
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "query".to_string();
 
     // 3. Dismiss via Esc
     assert!(app.dismiss_surface());
 
-    // 4. Staged attachments are 100% restored
+    // 4. Staged attachments are 100% preserved
     assert_eq!(app.composer.input, "");
     assert_eq!(app.composer.pending_images, vec![img]);
     assert_eq!(
@@ -299,14 +296,15 @@ async fn test_history_search_empty_placeholder_visible_and_index_clamped() {
 
     app.open_dialog(crate::shell::surfaces::DialogKind::HistorySearch);
 
-    // Operator navigates down to index 1
-    app.surfaces
-        .surfaces
-        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-        .index = 1;
-
-    // Operator types a query with no matches
-    app.composer.input = "nomatch_query".to_string();
+    // Operator navigates down to index 1 and types a query with no matches
+    {
+        let dlg = app
+            .surfaces
+            .surfaces
+            .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+        dlg.index = 1;
+        dlg.query.text = "nomatch_query".to_string();
+    }
 
     // Render frame
     let mut terminal = graticule::TestTerminal::new(80, 24);

@@ -593,6 +593,12 @@ impl AdmittedRound {
                     RoundEvent::StreamDiscard,
                 ));
             }
+            let retry_profile = self.context.agent.retry_profile();
+            let class_limit = crate::runtime::retry::effective_attempt_limit(
+                retry_profile,
+                error_kind,
+                retry_limit,
+            );
             let (next_attempt, max_attempts) = if visible {
                 consecutive_unreachable = 0;
                 visible_failures += 1;
@@ -608,22 +614,20 @@ impl AdmittedRound {
             } else if error_kind == nuo_protocol::ProviderErrorKind::Unreachable {
                 consecutive_unreachable += 1;
                 silent_failures += 1;
-                let unreachable_limit =
-                    retry_limit.min(crate::runtime::retry::UNREACHABLE_MAX_ATTEMPTS);
-                if consecutive_unreachable >= unreachable_limit || silent_failures >= retry_limit {
+                if consecutive_unreachable >= class_limit || silent_failures >= retry_limit {
                     break Err(HarnessError::Other(format!(
                         "Network unreachable after {consecutive_unreachable} attempt(s): \
                          {message}. Check your network connection and run `/retry`."
                     )));
                 }
-                (consecutive_unreachable + 1, unreachable_limit)
+                (consecutive_unreachable + 1, class_limit)
             } else {
                 consecutive_unreachable = 0;
                 silent_failures += 1;
-                if silent_failures >= retry_limit {
+                if silent_failures >= class_limit {
                     break Err(HarnessError::Other(message));
                 }
-                (silent_failures + 1, retry_limit)
+                (silent_failures + 1, class_limit)
             };
             if crate::runtime::retry::should_flush_pools(error_kind) {
                 let evicted = nuo_provider::transport::clear_shared_pools();
@@ -631,28 +635,34 @@ impl AdmittedRound {
                     tracing::debug!(evicted, "flushed shared provider pools before retry");
                 }
             }
-            let base_ms = crate::runtime::retry::retry_delay_ms(
+            let delay_ms = match crate::runtime::retry::plan_retry_delay_ms(
+                retry_profile,
+                error_kind,
                 silent_failures.saturating_add(visible_failures),
                 retry_after_ms,
                 retry_base_ms,
                 retry_max_ms,
-            );
-            // Apply equal jitter (half fixed, half random) to de-synchronise
-            // clients that fail in unison — e.g. many sessions behind one load
-            // balancer all hitting a flaky upstream at once. The jittered value
-            // stays within `[base/2, base]`, so the configured cap and any
-            // server `Retry-After` are still honoured. `apply_jitter_ms` is a
-            // pure function; the RNG is injected here so it stays out of tests.
-            let delay_ms =
-                crate::runtime::retry::apply_jitter_ms(base_ms, |_| fastrand::u64(0..base_ms));
+                |span| fastrand::u64(0..=span),
+            ) {
+                Ok(delay_ms) => delay_ms,
+                Err(too_long) => {
+                    break Err(HarnessError::Other(format!(
+                        "{message} (upstream requested a {} wait, exceeding the {} automatic retry ceiling — wait and run `/retry`)",
+                        too_long.format_requested(),
+                        too_long.format_ceiling(),
+                    )));
+                }
+            };
             tracing::warn!(
                 attempt = next_attempt,
                 max_attempts,
+                retry_profile = ?retry_profile,
+                error_kind = ?error_kind,
                 visible = visible,
                 visible_failures,
                 silent_failures,
                 delay_ms,
-                base_ms,
+                retry_after_ms,
                 resumed_after_tools = tool_activity.load(Ordering::SeqCst),
                 "retrying after transient provider error"
             );

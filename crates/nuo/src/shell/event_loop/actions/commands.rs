@@ -381,19 +381,22 @@ pub(crate) fn handle_ctrl_c(
     ) {
         clipboard_ops::spawn_clipboard_copy(copy_tx, copy_pending.clone(), text);
     } else if app.active_dialog() == Some(DialogKind::HistorySearch) {
-        // [ADR-0044] Single Input SSOT: Composer is the live query input.
-        // Ctrl+C clears the query, or cancels history search and restores draft if already empty.
-        if !app.composer.input.is_empty() {
-            app.composer.input.clear();
-            app.composer.cursor_position = 0;
-            app.surfaces
+        // Ctrl+C clears the history search query, or dismisses history search
+        // if already empty (`[INV-INPUT-01]`: never touches `composer.input`).
+        let empty = app
+            .surfaces
+            .surfaces
+            .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+            .query
+            .is_empty();
+        if !empty {
+            let d = app
                 .surfaces
-                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                .index = 0;
-            app.surfaces
                 .surfaces
-                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                .follow = true;
+                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+            d.query.clear();
+            d.index = 0;
+            d.follow = true;
         } else {
             app.dismiss_surface();
         }

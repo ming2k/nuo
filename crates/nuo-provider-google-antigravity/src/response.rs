@@ -720,6 +720,7 @@ pub fn clarify_error_with_shape(
     shape: Option<&RequestShape>,
 ) -> nuo_protocol::ProviderError {
     let server_delay = google_retry_after_ms(err.message());
+    let is_hard_quota = is_google_hard_quota_exhausted(err.message(), server_delay);
     // A request refusal is the one class whose upstream body is routinely
     // content-free, so the sent shape is folded in as the error's detail. The
     // predicate is the shared typed one (`ProviderError::is_request_refusal`),
@@ -734,10 +735,37 @@ pub fn clarify_error_with_shape(
             None => msg,
         }
     });
-    if server_delay.is_some() {
+    if is_hard_quota {
+        err = err
+            .with_kind(nuo_protocol::ProviderErrorKind::QuotaExhausted)
+            .non_retryable();
+    } else if server_delay.is_some() {
         err = err.with_retry_after_if_absent(server_delay);
     }
     err
+}
+
+/// Distinguish hard Google quota exhaustion (`limit: 0`, daily/per-day
+/// `QuotaFailure` without a short `RetryInfo`) from transient per-minute
+/// `429 RESOURCE_EXHAUSTED` throttling.
+fn is_google_hard_quota_exhausted(err: &str, retry_after_ms: Option<u64>) -> bool {
+    if !err.contains("429") && !err.contains("RESOURCE_EXHAUSTED") {
+        return false;
+    }
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("limit: 0")
+        || lower.contains("perday")
+        || lower.contains("per_day")
+        || lower.contains("dailylimit")
+        || lower.contains("daily_limit")
+        || lower.contains("generate_requests_per_model_per_day")
+        || lower.contains("billing")
+    {
+        return true;
+    }
+    // A `QuotaFailure` detail without any `RetryInfo.retryDelay` means the
+    // upstream is not offering a short retry window.
+    retry_after_ms.is_none() && err.contains("QuotaFailure")
 }
 
 /// The plain-message half of [`clarify_error_with_shape`]: append guidance only, never

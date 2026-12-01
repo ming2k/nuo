@@ -57,7 +57,7 @@ pub use pricing::{ModelPricing, NanoUsd, PricingTier, TurnCost};
 
 pub mod error;
 pub use error::{
-    HarnessError, ProviderError, ProviderErrorKind, RetryDisposition, RetryVerdict,
+    HarnessError, ProviderError, ProviderErrorKind, RetryDisposition, RetryProfile, RetryVerdict,
     TransportDiagnostic,
 };
 

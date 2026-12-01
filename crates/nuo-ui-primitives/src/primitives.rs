@@ -316,12 +316,14 @@ pub fn modal_viewport(frame: &Frame) -> Rect {
     viewport_rect(frame)
 }
 
+/// Center a fixed-proportion modal inside an explicit available viewport
+/// (`[INV-SURFACE-16]`, ADR-0294).
+pub fn modal_area_in(area: Rect, geometry: FixedModalSpec) -> Rect {
+    centered_rect(geometry.spec.width_percent, geometry.height_percent, area)
+}
+
 pub fn modal_area(frame: &Frame, geometry: FixedModalSpec) -> Rect {
-    centered_rect(
-        geometry.spec.width_percent,
-        geometry.height_percent,
-        modal_viewport(frame),
-    )
+    modal_area_in(modal_viewport(frame), geometry)
 }
 
 pub fn content_modal_probe(frame: &Frame, geometry: ContentModalSpec) -> Rect {
@@ -330,7 +332,7 @@ pub fn content_modal_probe(frame: &Frame, geometry: ContentModalSpec) -> Rect {
 
 /// Probe against an explicit viewport, so the area and probe paths share one
 /// width derivation instead of each re-implementing the clamp ladder.
-fn content_modal_probe_in(area: Rect, geometry: ContentModalSpec) -> Rect {
+pub fn content_modal_probe_in(area: Rect, geometry: ContentModalSpec) -> Rect {
     let mut rect = centered_rect(geometry.spec.width_percent, 100, area);
     rect = clamp_modal_width(rect, area, geometry);
     even_width(rect)

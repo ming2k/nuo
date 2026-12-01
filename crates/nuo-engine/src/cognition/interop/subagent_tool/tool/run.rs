@@ -776,16 +776,17 @@ impl SubagentTool {
                     ) =>
                 {
                     let error_kind = provider_err.kind();
-                    let effective_limit =
-                        if error_kind == nuo_protocol::ProviderErrorKind::Unreachable {
-                            consecutive_unreachable += 1;
-                            retry
-                                .limit
-                                .min(crate::runtime::retry::UNREACHABLE_MAX_ATTEMPTS)
-                        } else {
-                            consecutive_unreachable = 0;
-                            retry.limit
-                        };
+                    let retry_profile = subagent.retry_profile();
+                    let effective_limit = crate::runtime::retry::effective_attempt_limit(
+                        retry_profile,
+                        error_kind,
+                        retry.limit,
+                    );
+                    if error_kind == nuo_protocol::ProviderErrorKind::Unreachable {
+                        consecutive_unreachable += 1;
+                    } else {
+                        consecutive_unreachable = 0;
+                    }
                     let current_count =
                         if error_kind == nuo_protocol::ProviderErrorKind::Unreachable {
                             consecutive_unreachable
@@ -806,20 +807,37 @@ impl SubagentTool {
                         nuo_protocol::RetryDisposition::Retry { retry_after_ms } => retry_after_ms,
                         _ => unreachable!(),
                     };
-                    let message = provider_err.message();
-                    let base_ms = crate::runtime::retry::retry_delay_ms(
+                    let delay_ms = match crate::runtime::retry::plan_retry_delay_ms(
+                        retry_profile,
+                        error_kind,
                         attempt,
                         retry_after_ms,
                         retry.config.base_ms,
                         retry.config.max_ms,
-                    );
-                    let delay_ms = crate::runtime::retry::apply_jitter_ms(base_ms, |_| {
-                        fastrand::u64(0..base_ms)
-                    });
+                        |span| fastrand::u64(0..=span),
+                    ) {
+                        Ok(delay_ms) => delay_ms,
+                        Err(too_long) => {
+                            let err_msg = format!(
+                                "{} (upstream requested a {} wait, exceeding the {} automatic retry ceiling)",
+                                provider_err.message(),
+                                too_long.format_requested(),
+                                too_long.format_ceiling(),
+                            );
+                            return (
+                                Err(nuo_protocol::HarnessError::Other(err_msg)),
+                                round.token_usage(),
+                                round.committed_len(),
+                            );
+                        }
+                    };
+                    let message = provider_err.message();
                     tracing::warn!(
                         attempt = current_count,
                         total_attempts = attempt,
                         max_attempts = effective_limit,
+                        retry_profile = ?retry_profile,
+                        error_kind = ?error_kind,
                         delay_ms,
                         error = %message,
                         "subagent hit a transient provider error; retrying"

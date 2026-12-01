@@ -713,6 +713,7 @@ async fn deepseek_factory_body_carries_only_its_own_reasoning_surface() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     let expected = json!({
         "model": "deepseek-flash",
@@ -780,6 +781,7 @@ async fn factory_publishes_explicit_high_effort() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     assert_factory_body(channel, json!({ "output_config": { "effort": "high" } })).await;
 }
@@ -813,6 +815,7 @@ async fn factory_keeps_effort_decoupled_from_thinking_off() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     // The request publishes the effort override; the absence of a `thinking`
     // field is verified by the companion unit test.
@@ -842,6 +845,7 @@ async fn factory_publishes_thinking_without_output_config() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     assert_factory_body(
         channel,
@@ -877,6 +881,7 @@ async fn sonnet5_opt_out_emits_explicit_disabled() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     assert_factory_body(
         channel,
@@ -912,6 +917,7 @@ async fn sonnet5_opt_in_publishes_adaptive_and_full_effort_range() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     assert_factory_body(
         channel,
@@ -947,6 +953,7 @@ async fn fable5_always_on_thinking_ignores_off_override() {
         },
         prompt_cache_preference: nuo_protocol::PromptCachePreference::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
     };
     assert_factory_body(
         channel,
@@ -1423,6 +1430,7 @@ async fn opencode_go_wire_request_carries_session_and_client_headers() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache_preference: Default::default(),
     };
 
@@ -1469,6 +1477,7 @@ async fn opencode_go_anthropic_wire_request_carries_session_headers() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache_preference: Default::default(),
     };
 
@@ -1512,6 +1521,7 @@ async fn opencode_go_portable_responses_lane_sends_flat_tools_and_session() {
         user_overrides: None,
         tunings: Default::default(),
         prompt_cache: nuo_protocol::PromptCacheCapabilities::unsupported(),
+        retry_profile: nuo_protocol::RetryProfile::Standard,
         prompt_cache_preference: Default::default(),
     };
 

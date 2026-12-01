@@ -326,6 +326,7 @@ pub fn derive_channel(
         tunings,
         prompt_cache,
         prompt_cache_preference,
+        retry_profile: route.retry_profile,
     })
 }
 
@@ -336,6 +337,7 @@ struct BaseRoute {
     headers: Vec<(String, String)>,
     dialect: ProviderDialect,
     responses_state: nuo_protocol::ResponsesState,
+    retry_profile: nuo_protocol::RetryProfile,
 }
 
 /// Model protocol metadata overrides the provider-scoped baseline and default,
@@ -408,6 +410,7 @@ fn base_route(
         headers,
         dialect: spec.dialect,
         responses_state: spec.responses_state,
+        retry_profile: spec.retry_profile,
     })
 }
 

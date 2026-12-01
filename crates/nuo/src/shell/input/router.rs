@@ -45,13 +45,39 @@ pub struct Dispatch {
     /// A scene component above the application surfaces owns the event. Its
     /// component handler declined the key, so only global chords may run.
     pub scene_blocked: bool,
-    /// Whether the notice log viewer is open. The viewer is not an
-    /// `OverlaySurface` (its content is client-global, so it is not a
-    /// session-scoped dialog), which means the router has to be told about it
-    /// explicitly or its keys would fall through to the transcript.
-    pub notice_viewer_open: bool,
     /// Whether the `Ctrl+F` transcript search bar is active.
     pub transcript_searching: bool,
+}
+
+/// The active keyboard modality barrier, derived from the foreground overlay's
+/// subject (`[INV-MODAL-01]`, ADR-0294).
+///
+/// Matches the visual recess and pointer barrier 1-to-1:
+/// - `None`: scene, workspace shell (tab strip), and system shortcuts are all live.
+/// - `TabBody`: a `Thread` or `Scene` overlay is up — scene-scoped shortcuts
+///   (`Alt+[` / `Alt+]`, scene panel hotkeys) are blocked, while workspace-shell
+///   tab chords (`Alt+1..9`, `Alt+w`, `Alt+t`, …) stay live.
+/// - `Frame`: an `App` overlay (or app-modal sub-overlay) is up — both scene
+///   and workspace-shell chords are blocked; only system escape hatches and
+///   toggling the active app dialog itself remain live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModalBarrier {
+    None,
+    TabBody,
+    Frame,
+}
+
+impl Dispatch {
+    pub(crate) fn modal_barrier(&self) -> ModalBarrier {
+        if self.scene_blocked {
+            return ModalBarrier::Frame;
+        }
+        match self.overlay {
+            Some(o) if o.scope().is_app_modal() => ModalBarrier::Frame,
+            Some(_) => ModalBarrier::TabBody,
+            None => ModalBarrier::None,
+        }
+    }
 }
 
 /// Classify one terminal event into the keyboard family resolved by the
@@ -330,21 +356,27 @@ fn route_key_event(router: &mut MotionRouter<'_>, key: KeyEvent) -> InputAction 
 
     let physical_key = crate::shell::keymap::key_from_event(key);
 
-    // The notice viewer owns its keys while it is open. It is painted
-    // above every overlay and is not an `OverlaySurface`, so without
-    // this arm its arrow keys would scroll the transcript behind it.
-    if router.dispatch.notice_viewer_open {
-        return notice_viewer_action(physical_key);
-    }
-
-    // Ctrl+Q (queue), Ctrl+C (Interrupt/Quit),
-    // CopySelection, and the user-remappable globals.
+    // Global chords, gated by the active `ModalBarrier` (`[INV-MODAL-01]`,
+    // ADR-0294): system escape hatches bypass every barrier; workspace-shell
+    // chords (tab switching) stay live under `TabBody` barriers and are blocked
+    // under `Frame` (App-modal) barriers; scene-host chords (`Alt+[`/`]`,
+    // scene panels) are blocked under any barrier.
     if let Some(action) = registered_global_action(physical_key, &router.dispatch) {
         return action;
     }
 
     if router.dispatch.scene_blocked {
         return InputAction::None;
+    }
+
+    // `DialogKind::Notices` is an `App`-scoped `OverlaySurface` whose private
+    // key map handles list navigation, detail disclosure, clear, and copy.
+    if router.dispatch.overlay
+        == Some(crate::shell::surfaces::OverlaySurface::Dialog(
+            crate::shell::surfaces::DialogKind::Notices,
+        ))
+    {
+        return notice_viewer_action(physical_key);
     }
 
     // The trust review owns the thread body and therefore the thread's
@@ -474,11 +506,49 @@ pub(crate) fn registered_global_action(
 ) -> Option<InputAction> {
     let resolved =
         crate::shell::keymap::resolve_global_command_with(physical_key, &dispatch.key_overrides)?;
+    let barrier = dispatch.modal_barrier();
+    let allow_workspace = barrier != ModalBarrier::Frame;
+    let allow_scene = barrier == ModalBarrier::None;
     match resolved.id {
-        crate::shell::keymap::CommandId::CommandPalette => Some(InputAction::PaletteToggle),
+        // ---- WorkspaceShell chords: live under None and TabBody, blocked under Frame ----
+        crate::shell::keymap::CommandId::NewThread if allow_workspace => {
+            Some(InputAction::CreateNewSession)
+        }
+        crate::shell::keymap::CommandId::SwitchTab if allow_workspace => match resolved.key.code {
+            crate::shell::keymap::KeyCode::Char(c) if ('1'..='9').contains(&c) => {
+                Some(InputAction::SelectTab((c as usize) - ('1' as usize)))
+            }
+            _ => None,
+        },
+        crate::shell::keymap::CommandId::CloseTab if allow_workspace => Some(InputAction::CloseTab),
+        crate::shell::keymap::CommandId::NavigateDashboard if allow_workspace => {
+            Some(InputAction::NavigateDashboard)
+        }
+        crate::shell::keymap::CommandId::NavigateSettings if allow_workspace => {
+            Some(InputAction::NavigateSettings)
+        }
+        // Alt-s opens the threads picker. `resolve_global_key` alone is not enough: a
+        // registered chord with no arm here resolves to `None` and the key does nothing,
+        // which is how a "new chord" ships broken while its own unit test passes.
+        crate::shell::keymap::CommandId::OpenSessions
+            if allow_workspace
+                || dispatch.overlay
+                    == Some(crate::shell::surfaces::OverlaySurface::Dialog(
+                        crate::shell::surfaces::DialogKind::Threads,
+                    )) =>
+        {
+            Some(InputAction::OpenSessions)
+        }
+
+        // ---- SceneHost chords: live ONLY under None (blocked by both TabBody and Frame) ----
+        crate::shell::keymap::CommandId::TabHistoryBack if allow_scene => {
+            Some(InputAction::TabHistoryBack)
+        }
+        crate::shell::keymap::CommandId::TabHistoryForward if allow_scene => {
+            Some(InputAction::TabHistoryForward)
+        }
         crate::shell::keymap::CommandId::OpenHelp
-            if dispatch.overlay.is_none()
-                && dispatch.scene != crate::shell::surfaces::SceneKind::Help =>
+            if allow_scene && dispatch.scene != crate::shell::surfaces::SceneKind::Help =>
         {
             Some(InputAction::OpenHelp)
         }
@@ -487,7 +557,7 @@ pub(crate) fn registered_global_action(
             // Top level only: an overlay traps the keyboard, and
             // its own `Shift-Tab` verbs (field walking, tab cycling)
             // are resolved by its scheme well before this arm.
-            if dispatch.overlay.is_none()
+            if allow_scene
                 && dispatch.sheet.is_none()
                 && !dispatch.trust_review
                 && dispatch.scene == crate::shell::surfaces::SceneKind::Thread
@@ -497,52 +567,36 @@ pub(crate) fn registered_global_action(
                 None
             }
         }
-        crate::shell::keymap::CommandId::NewThread => Some(InputAction::CreateNewSession),
-        crate::shell::keymap::CommandId::SwitchTab => match resolved.key.code {
-            crate::shell::keymap::KeyCode::Char(c) if ('1'..='9').contains(&c) => {
-                Some(InputAction::SelectTab((c as usize) - ('1' as usize)))
-            }
-            _ => None,
-        },
-        crate::shell::keymap::CommandId::TabHistoryBack => Some(InputAction::TabHistoryBack),
-        crate::shell::keymap::CommandId::TabHistoryForward => Some(InputAction::TabHistoryForward),
-        crate::shell::keymap::CommandId::NavigateDashboard => Some(InputAction::NavigateDashboard),
-        crate::shell::keymap::CommandId::NavigateSettings => Some(InputAction::NavigateSettings),
-        crate::shell::keymap::CommandId::OpenThreadStats if dispatch.overlay.is_none() => {
+        crate::shell::keymap::CommandId::OpenThreadStats if allow_scene => {
             // Open thread stats (/stats). Top level only:
             // the model bar is session chrome, never visible
             // behind a modal.
             Some(InputAction::OpenThreadStats)
         }
-        crate::shell::keymap::CommandId::OpenSessionTrace if dispatch.overlay.is_none() => {
+        crate::shell::keymap::CommandId::OpenSessionTrace if allow_scene => {
             Some(InputAction::OpenSessionTrace)
         }
-        crate::shell::keymap::CommandId::OpenContextPlan if dispatch.overlay.is_none() => {
+        crate::shell::keymap::CommandId::OpenContextPlan if allow_scene => {
             Some(InputAction::OpenContextPlan)
         }
-        crate::shell::keymap::CommandId::OpenQueue if dispatch.overlay.is_none() => {
+        crate::shell::keymap::CommandId::OpenQueue if allow_scene => {
             // Ctrl+Q (queue-bar expand keycap, Ctrl row).
             // Top level only: the bar is session chrome and is not
             // visible behind a modal, so behind one the chord falls
             // through to whatever the modal claims.
             Some(InputAction::OpenQueue)
         }
+
+        // ---- System escape hatches: bypass every modal barrier ----
+        crate::shell::keymap::CommandId::CommandPalette => Some(InputAction::PaletteToggle),
         crate::shell::keymap::CommandId::OpenNotices => {
-            // Ctrl+o works from every context, including behind a
+            // Alt+o works from every context, including behind a
             // modal: a fault recorded while a dialog is up is
-            // exactly the case the user needs to review, and the
-            // viewer paints above the dialog rather than replacing
-            // it. A text field that claims printable keys is not
-            // affected — this is a Ctrl chord, not a character.
+            // exactly the case the user needs to review.
             Some(InputAction::OpenNotices)
         }
         crate::shell::keymap::CommandId::InterruptTask => Some(InputAction::Interrupt),
         crate::shell::keymap::CommandId::Quit => Some(InputAction::CtrlC),
-        // Alt-s opens the threads picker. `resolve_global_key` alone is not enough: a
-        // registered chord with no arm here resolves to `None` and the key does nothing,
-        // which is how a "new chord" ships broken while its own unit test passes.
-        crate::shell::keymap::CommandId::OpenSessions => Some(InputAction::OpenSessions),
-        crate::shell::keymap::CommandId::CloseTab => Some(InputAction::CloseTab),
         crate::shell::keymap::CommandId::CopySelection => Some(InputAction::CopySelection),
         _ => None,
     }

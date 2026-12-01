@@ -112,6 +112,13 @@ impl Provider for ProxyProvider {
             .continuation_mode()
     }
 
+    fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.holder
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .retry_profile()
+    }
+
     fn set_debug_capture(&self, enabled: bool, dir: PathBuf) {
         self.debug_enabled.store(enabled, Ordering::SeqCst);
         *self

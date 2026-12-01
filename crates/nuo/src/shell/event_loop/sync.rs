@@ -23,7 +23,7 @@ pub(crate) fn sync_request_surfaces(app: &mut App, runtime: &UiRuntime) {
         std::sync::atomic::Ordering::SeqCst,
     );
 
-    apply_surface_lifecycle(app);
+    reconcile_surface_leases(app);
 
     // Only the viewed thread's requests may take the composer slot; a
     // background thread's wait shows on its tab (ADR-0288 `[INV-ASK-01]`).
@@ -119,11 +119,9 @@ fn sync_question_sheet(app: &mut App, viewed: Option<&str>) {
 
 /// Keep the input-injection sheet on the viewed thread's front stdin request.
 ///
-/// The sheet borrows the composer buffer for the typed stdin (the user's
-/// draft is stashed while it is up). A request that was **answered** hands the
-/// buffer back; one that is still pending was left with its thread, and the
-/// tab hand-off has already parked that thread's draft and installed the
-/// arriving thread's — restoring the stash then would overwrite it.
+/// The sheet owns its own dedicated `HumanState::stdin_input` buffer (ADR-0294
+/// `[INV-INPUT-01]`) and never borrows or stashes `ComposerState::input`, so
+/// leaving or answering a request never touches any thread's draft.
 fn sync_input_sheet(app: &mut App, viewed: Option<&str>) {
     use crate::shell::sheet::InputInjection;
     let front = app.human.pending_inputs.front_for(viewed).cloned();
@@ -133,13 +131,9 @@ fn sync_input_sheet(app: &mut App, viewed: Option<&str>) {
         _ => false,
     };
     if !matches_front {
-        let previous = app.human.pending_input.take();
+        app.human.pending_input = None;
+        app.human.clear_stdin_input();
         if app.active_sheet() == Some(InputInjection) {
-            let left_with_its_thread =
-                previous.is_some_and(|req| app.human.pending_inputs.contains(&req.id));
-            if !left_with_its_thread {
-                app.restore_input_draft();
-            }
             app.dismiss_sheet();
             app.surfaces.modal_index = 0;
         }
@@ -150,46 +144,47 @@ fn sync_input_sheet(app: &mut App, viewed: Option<&str>) {
         }
     }
     if app.human.pending_input.is_some() && app.active_sheet().is_none() {
-        app.park_input_draft();
         app.push_sheet_surface(InputInjection);
         app.surfaces.modal_index = 0;
         app.park_focus_for_sheet();
     }
 }
 
-/// Run the effects of thread dialogs that left or re-entered the screen with
-/// their thread (ADR-0288 `[INV-SURFACE-12]`).
+/// Reconcile external side-effect leases and stale-while-revalidate refreshes
+/// declaratively from the live surface layers (ADR-0294 `[INV-SURFACE-14]`).
 ///
-/// Parking is structural and happens inside the router, on whichever path
-/// changed the tab; the effects a dialog holds only while shown are the App's,
-/// so they are settled here, in the order the router recorded them — a
-/// concealed queue editor releases its hold before a revealed one takes its
-/// own.
-fn apply_surface_lifecycle(app: &mut App) {
-    use crate::shell::surfaces::{DialogKind, SurfaceLifecycle};
-    for change in app.surfaces.surfaces.take_lifecycle() {
-        match change {
-            SurfaceLifecycle::Concealed(DialogKind::Queue) => app.release_queue_editor_hold(),
-            SurfaceLifecycle::Concealed(_) => {}
-            SurfaceLifecycle::Revealed { kind, thread_id } => {
-                if kind == DialogKind::Queue {
-                    app.hold_queue_for_editor(&thread_id);
-                }
-                // Addressed to the restored thread itself, not to whichever
-                // thread the connection currently calls current.
-                if let Some(request) = app.thread_dialog_refresh(kind, &thread_id)
-                    && !app.send_intent_to(thread_id.clone(), request)
-                {
-                    show_local_toast(
-                        app,
-                        format!("Could not refresh {}: backend disconnected.", kind.label()),
-                        true,
-                        std::time::Duration::from_millis(3200),
-                    );
-                }
+/// 1. **Queue outbox hold**: derives `desired_hold` directly from whether
+///    `DialogKind::Queue` is currently visible in the active thread's layer and
+///    diffs it against `app.session.queue_exit_session`. Any exit path — close,
+///    tab switch, tab close, session replacement — releases the hold without
+///    needing an imperative lifecycle event queue.
+/// 2. **Thread dialog refresh on tab reveal**: when the viewed thread changes
+///    and brings resident thread dialogs back into view, re-fetches their
+///    projections addressed to that thread.
+fn reconcile_surface_leases(app: &mut App) {
+    // 1. Declarative Queue editor outbox-pause lease (`[INV-OUTBOX-04]`).
+    app.reconcile_queue_editor_hold();
+
+    // 2. Refresh resident thread dialogs when switching back to their thread.
+    let active_thread = app.ask_thread();
+    let visible = app.surfaces.surfaces.visible_thread_dialogs();
+    let (prev_thread, _) = &app.surfaces.last_visible_thread_dialogs;
+    let thread_changed = *prev_thread != active_thread;
+    if thread_changed && let Some(ref thread_id) = active_thread {
+        for &kind in &visible {
+            if let Some(request) = app.thread_dialog_refresh(kind, thread_id)
+                && !app.send_intent_to(thread_id.clone(), request)
+            {
+                show_local_toast(
+                    app,
+                    format!("Could not refresh {}: backend disconnected.", kind.label()),
+                    true,
+                    std::time::Duration::from_millis(3200),
+                );
             }
         }
     }
+    app.surfaces.last_visible_thread_dialogs = (active_thread, visible);
 }
 
 pub(crate) fn tick_toast_timers(app: &mut App) -> bool {

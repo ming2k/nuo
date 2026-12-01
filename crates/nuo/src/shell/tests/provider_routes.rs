@@ -1440,7 +1440,6 @@ fn oauth_mouse_selection_during_verification_does_not_break_typing_in_name_edito
             key_overrides: Default::default(),
             focus: app.threads.focus.plane(),
             scene_blocked: false,
-            notice_viewer_open: false,
             transcript_searching: false,
         },
         &crate::shell::modal_keys::ModalKeys {
@@ -1489,7 +1488,7 @@ fn oauth_cancel_pops_cleanly_without_bouncing_loop() {
     );
 
     // Stack should have: [Dialog(Connections), Sheet(ProviderPreset), Sheet(OAuthPending)]
-    assert_eq!(app.surfaces.surfaces.overlay_stack().len(), 3);
+    assert_eq!(app.surfaces.surfaces.live_overlays().count(), 3);
 
     // 4. Cancel OAuth (Esc on OAuthPending)
     app.cancel_oauth_pending();

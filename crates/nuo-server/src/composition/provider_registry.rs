@@ -103,7 +103,8 @@ pub fn build_provider_for_channel(
                     .with_model_capabilities(capabilities)
                     .with_prompt_cache(prompt_cache)
                     .with_dialect(*dialect)
-                    .with_id(entry_id.to_string());
+                    .with_id(entry_id.to_string())
+                    .with_retry_profile(channel.retry_profile);
             if let Some(sid) = session_id {
                 provider = provider.with_session_id(sid);
             }
@@ -127,7 +128,8 @@ pub fn build_provider_for_channel(
             .with_reasoning_effort(effective_effort)
             .with_model_capabilities(capabilities)
             .with_prompt_cache(prompt_cache)
-            .with_id(entry_id.to_string());
+            .with_id(entry_id.to_string())
+            .with_retry_profile(channel.retry_profile);
             if let Some(sid) = session_id {
                 provider = provider.with_session_id(sid);
             }
@@ -146,7 +148,8 @@ pub fn build_provider_for_channel(
             )
             .with_user_agent(user_agent)
             .with_headers(headers.clone())
-            .with_id(entry_id.to_string());
+            .with_id(entry_id.to_string())
+            .with_retry_profile(channel.retry_profile);
             if let Some(sid) = session_id {
                 provider = provider.with_session_id(sid);
             }
@@ -195,7 +198,8 @@ pub fn build_provider_for_channel(
             .with_model_capabilities(capabilities)
             .with_dialect(*dialect)
             .with_catalog_provenance(catalog_source, display_name)
-            .with_id(entry_id.to_string());
+            .with_id(entry_id.to_string())
+            .with_retry_profile(channel.retry_profile);
             if *dialect == nuo_protocol::OpenAiChatDialect::Qoder {
                 provider = provider.with_pipeline(qoder::build_qoder_pipeline());
             }
@@ -229,7 +233,8 @@ pub fn build_provider_for_channel(
             .with_prompt_cache(prompt_cache)
             .with_dialect(*dialect)
             .with_store(store)
-            .with_id(entry_id.to_string());
+            .with_id(entry_id.to_string())
+            .with_retry_profile(channel.retry_profile);
             if let Some(sid) = session_id {
                 provider = provider.with_session_id(sid);
             }

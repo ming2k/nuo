@@ -423,7 +423,7 @@ impl App {
     /// front (ADR-0293). Opening a tab takes sheets and would otherwise discard
     /// a pending decision.
     pub(crate) fn can_open_help_reference(&self) -> bool {
-        !self.surfaces.surfaces.overlay_stack().iter().any(|entry| {
+        !self.surfaces.surfaces.live_overlays().any(|entry| {
             !matches!(
                 entry.overlay,
                 crate::shell::surfaces::OverlaySurface::Dialog(
@@ -710,19 +710,17 @@ impl App {
         // runs, and a borrow (`↑`/`↓` recall, Ctrl-R search) is only resolvable
         // through the stash while that borrow is still in place.
         self.hand_composer_to_current_thread();
-        // Switching sessions while the queue editor is up ends it, so the pause
-        // its open set must be released — otherwise the departed session's
-        // queue never drains (`[INV-OUTBOX-04]`).
-        self.release_queue_editor_hold();
+        // Switching sessions while the queue editor is up ends it; unwind
+        // thread dialogs first, then reconcile the lease so the departed
+        // session's queue never stays paused (`[INV-OUTBOX-04]`, `[INV-SURFACE-14]`).
+        self.surfaces.surfaces.unwind_thread();
+        self.reconcile_queue_editor_hold();
         if self.composer.input_history_persist {
             self.send_intent(nuo_protocol::AgentRequest::QueryInputHistory);
         }
-        // The thread in view changed identity under its tab: its dialogs show
-        // projections of a thread that is gone, so they end, and the rest of the
-        // transition is isolated to the thread domain (`[INV-SURFACE-05]`):
-        // archive the outgoing session's dialog state, reinstate the incoming
-        // one's, and leave app dialogs — open or not — untouched.
-        self.surfaces.surfaces.unwind_thread();
+        // The thread in view changed identity under its tab: archive the
+        // outgoing session's dialog state, reinstate the incoming one's, and
+        // leave app dialogs — open or not — untouched (`[INV-SURFACE-05]`).
         let incoming = self.session.current_session_id.clone();
         self.surfaces.surfaces.dialogs.switch_session(&incoming);
         self.surfaces
@@ -782,17 +780,20 @@ impl App {
     /// Pause `thread_id`'s queue while its editor is on screen.
     ///
     /// M4: the editing-safety auto-pause is mirrored to the server queue
-    /// authority. Ownership is recorded so the release undoes *only* this
-    /// pause: a queue the user had already paused needs no release, because
-    /// that pause is not ours to undo (`[INV-OUTBOX-04]`).
+    /// authority addressed directly to `thread_id`. Ownership is recorded so
+    /// the release undoes *only* this pause: a queue the user had already
+    /// paused needs no release (`[INV-OUTBOX-04]`).
     pub(crate) fn hold_queue_for_editor(&mut self, thread_id: &str) {
         let was_paused = self.is_queue_blocked(thread_id);
         self.set_queue_blocked(thread_id, true);
         if !was_paused {
-            self.send_intent(AgentRequest::QueuePaused {
-                thread_id: thread_id.to_string(),
-                paused: true,
-            });
+            self.send_intent_to(
+                thread_id.to_string(),
+                AgentRequest::QueuePaused {
+                    thread_id: thread_id.to_string(),
+                    paused: true,
+                },
+            );
         }
         self.session.queue_exit_session = Some((
             thread_id.to_string(),
@@ -805,25 +806,56 @@ impl App {
     }
 
     /// Release the hold [`Self::hold_queue_for_editor`] took, if the editor
-    /// took one.
-    ///
-    /// The symmetric half of the open path — *only* when that auto-pause is
-    /// still the one in effect (`[INV-OUTBOX-04]`). Clearing only the local
-    /// latch used to leave the server paused forever: every later follow-up
-    /// queued up and never shipped, and the strip said "not blocked" the whole
-    /// time. Resuming unconditionally is the opposite defect: the user pauses
-    /// with `Ctrl+P`, closes the panel, and their pause is undone. Every way the
-    /// editor leaves the screen comes here — closed, its session replaced, or
-    /// parked with its thread (ADR-0288 `[INV-SURFACE-12]`).
+    /// took one, addressed directly to the thread that held the lease.
     pub(crate) fn release_queue_editor_hold(&mut self) {
         if let Some((sid, origin)) = self.session.queue_exit_session.take()
             && origin == QueuePauseOrigin::ModalAutoPause
         {
             self.resume_queue(&sid);
-            self.send_intent(AgentRequest::QueuePaused {
-                thread_id: sid,
-                paused: false,
-            });
+            self.send_intent_to(
+                sid.clone(),
+                AgentRequest::QueuePaused {
+                    thread_id: sid,
+                    paused: false,
+                },
+            );
+        }
+    }
+
+    /// Single idempotent lease reconciliation for the Queue editor's outbox
+    /// auto-pause (`[INV-OUTBOX-04]`, ADR-0294 `[INV-SURFACE-14]`).
+    ///
+    /// Derives `desired_hold` directly from whether `DialogKind::Queue` is the
+    /// active foreground dialog and diffs it against
+    /// `self.session.queue_exit_session`.
+    pub(crate) fn reconcile_queue_editor_hold(&mut self) {
+        self.reconcile_queue_editor_hold_for(None);
+    }
+
+    pub(crate) fn reconcile_queue_editor_hold_for(&mut self, explicit_thread: Option<&str>) {
+        let active_thread = explicit_thread
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.ask_thread());
+        let queue_active = self.active_dialog() == Some(DialogKind::Queue);
+        let desired_hold = active_thread.as_deref().filter(|_| queue_active);
+        let current_hold = self
+            .session
+            .queue_exit_session
+            .as_ref()
+            .map(|(sid, _)| sid.as_str());
+        if current_hold.is_some() && current_hold != desired_hold {
+            self.release_queue_editor_hold();
+        }
+        if let Some(thread_id) = desired_hold
+            && self
+                .session
+                .queue_exit_session
+                .as_ref()
+                .map(|(sid, _)| sid.as_str())
+                != Some(thread_id)
+        {
+            self.hold_queue_for_editor(thread_id);
         }
     }
 
@@ -874,21 +906,15 @@ impl App {
         {
             self.deactivate_dialog(current);
         }
-        if id == DialogKind::HistorySearch {
-            if self.composer.stashed_draft.is_empty()
-                && (!self.composer.input.is_empty()
-                    || !self.composer.pending_images.is_empty()
-                    || !self.composer.pending_text_pastes.is_empty())
-            {
-                self.stash_draft();
-            }
-            if self.composer.input_history_persist {
-                self.send_intent(nuo_protocol::AgentRequest::QueryInputHistory);
-            }
+        if id == DialogKind::HistorySearch && self.composer.input_history_persist {
+            self.send_intent(nuo_protocol::AgentRequest::QueryInputHistory);
         }
         let first = !self.surfaces.surface_store.is_open(id);
         self.surfaces.surface_store.open(id);
         self.surfaces.surfaces.present_dialog(id);
+        if id != DialogKind::Queue {
+            self.reconcile_queue_editor_hold();
+        }
         first
     }
 
@@ -1062,9 +1088,6 @@ impl App {
     }
 
     pub(crate) fn deactivate_scene(&mut self, scene: SceneKind) {
-        // A scene's sub-modes end with it, through their own close paths —
-        // before the router unwinds what is left (ADR-0288).
-        self.end_scene_surfaces();
         match scene {
             SceneKind::Dashboard => {
                 self.surfaces.host_prompting = false;
@@ -1080,24 +1103,6 @@ impl App {
             // has nothing to tear down.
             SceneKind::CommandLog | SceneKind::Diff | SceneKind::Help => {}
             SceneKind::Thread | SceneKind::Subagent => {}
-        }
-    }
-
-    /// End every scene-bound overlay through its own close path.
-    ///
-    /// The one scene surface, Ctrl-R history search, borrows the composer
-    /// line: the buffer holds its query and the user's draft waits in the
-    /// stash. Its close path hands the stash back. Ending it any other way —
-    /// structurally, from the router — leaves the query in the buffer, where
-    /// the next park or autosave takes it for the thread's draft. So the
-    /// scene's exit and the composer hand-off both end it here, *before* any
-    /// draft is parked (ADR-0288).
-    pub(crate) fn end_scene_surfaces(&mut self) {
-        for scene in SceneKind::ALL {
-            for kind in self.surfaces.surfaces.scene_dialogs(scene) {
-                self.deactivate_dialog(kind);
-                self.surfaces.surfaces.dismiss_dialog(kind);
-            }
         }
     }
 
@@ -1173,19 +1178,14 @@ impl App {
                 .dlg_mut::<crate::shell::surfaces::ContextPlanDialog>()
                 .body_open = false;
         }
-        if id == DialogKind::Queue {
-            self.release_queue_editor_hold();
-        }
         if id == DialogKind::HistorySearch {
-            self.restore_stashed_draft();
-            self.surfaces
+            let dlg = self
                 .surfaces
-                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                .index = 0;
-            self.surfaces
                 .surfaces
-                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-                .scroll = 0;
+                .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+            dlg.query.clear();
+            dlg.index = 0;
+            dlg.scroll = 0;
         }
     }
 
@@ -1195,6 +1195,7 @@ impl App {
         if let Some(id) = self.active_dialog() {
             self.deactivate_dialog(id);
             self.surfaces.surfaces.pop_overlay();
+            self.reconcile_queue_editor_hold();
             true
         } else {
             false

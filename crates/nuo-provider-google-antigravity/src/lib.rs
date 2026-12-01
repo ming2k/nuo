@@ -158,6 +158,7 @@ pub struct GoogleProvider {
     /// [`Self::note_thinking_rejected`].
     thinking_rejected: Arc<Mutex<bool>>,
     pub dialect: nuo_protocol::dialects::GoogleGenerateContentDialect,
+    pub retry_profile: nuo_protocol::RetryProfile,
 }
 
 /// Canonical alias for the Google Gemini protocol provider.
@@ -199,6 +200,7 @@ impl GoogleProvider {
             prompt_cache: PromptCacheConfig::default(),
             thinking_rejected: Arc::new(Mutex::new(false)),
             dialect: nuo_protocol::dialects::GoogleGenerateContentDialect::GenerativeLanguage,
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         }
     }
 
@@ -223,6 +225,7 @@ impl GoogleProvider {
             prompt_cache: PromptCacheConfig::default(),
             thinking_rejected: Arc::new(Mutex::new(false)),
             dialect: nuo_protocol::dialects::GoogleGenerateContentDialect::GenerativeLanguage,
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         }
     }
 
@@ -242,6 +245,11 @@ impl GoogleProvider {
     /// attributed to the logical model.
     pub fn with_id(mut self, id: String) -> Self {
         self.endpoint.set_id(id);
+        self
+    }
+
+    pub fn with_retry_profile(mut self, retry_profile: nuo_protocol::RetryProfile) -> Self {
+        self.retry_profile = retry_profile;
         self
     }
 
@@ -879,6 +887,10 @@ impl GoogleProvider {
 impl Provider for GoogleProvider {
     fn provider_id(&self) -> String {
         self.endpoint.id.clone()
+    }
+
+    fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.retry_profile
     }
 
     fn model(&self) -> String {

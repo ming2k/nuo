@@ -137,6 +137,31 @@ pub enum RetryDisposition {
     },
 }
 
+/// Declarative retry-sensitivity profile for a provider surface.
+///
+/// The retry *algorithm* (exponential backoff, jitter, `Retry-After` honoring,
+/// pool flushing, and per-error-kind budgeting) is universal and owned by the
+/// engine. Providers declare only *which sensitivity tier* their surface
+/// belongs to so anti-abuse-sensitive consumer OAuth channels do not hammer
+/// rate limits like an enterprise API-key endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryProfile {
+    /// Standard direct API-key provider (OpenAI, Anthropic, Google AI Studio,
+    /// DeepSeek, xAI, Kimi, GLM, Qianwen, user-declared custom endpoints).
+    #[default]
+    Standard,
+    /// Anti-abuse-sensitive consumer OAuth or strict rolling-window
+    /// subscription surface (Antigravity, ChatGPT Plan, GitHub Copilot, Qoder,
+    /// CodeBuddy, OpenCode Go). Strictly limits `429 RateLimited` retries and
+    /// enforces a higher minimum backoff floor to avoid account risk control.
+    Conservative,
+    /// Multi-provider aggregation gateway / relay (OpenRouter, CommandCode
+    /// Goat, OpenCode Zen, OpenDesign Go). Upstream 5xx failovers are slightly
+    /// more frequent while `429 RateLimited` remains tightly bounded.
+    Relay,
+}
+
 /// A machine-readable provider failure with a user-facing message.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderError {
@@ -171,6 +196,20 @@ impl ProviderError {
     pub fn retryable(mut self, retry_after_ms: Option<u64>) -> Self {
         self.retry = RetryDisposition::Retry { retry_after_ms };
         self
+    }
+
+    pub fn non_retryable(mut self) -> Self {
+        self.retry = RetryDisposition::Never;
+        self
+    }
+
+    pub fn with_kind(mut self, kind: ProviderErrorKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    pub fn quota_exhausted(provider: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::new(provider, ProviderErrorKind::QuotaExhausted, message)
     }
 
     pub fn authentication(provider: impl Into<String>, message: impl Into<String>) -> Self {

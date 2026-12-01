@@ -56,6 +56,8 @@ pub struct OpenAiChatCompletionsProvider {
     pub client: Client,
     /// Transport pipeline for request and stream transformation.
     pub pipeline: Arc<ProviderPipeline>,
+    /// Declarative retry-sensitivity profile for this surface.
+    pub retry_profile: nuo_protocol::RetryProfile,
 }
 
 /// Canonical alias for the Chat Completions protocol provider.
@@ -86,6 +88,7 @@ impl OpenAiChatCompletionsProvider {
             capabilities,
             dialect: nuo_protocol::OpenAiChatDialect::Standard,
             pipeline: Arc::new(ProviderPipeline::default()),
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         }
     }
 
@@ -104,6 +107,7 @@ impl OpenAiChatCompletionsProvider {
             capabilities,
             dialect: nuo_protocol::OpenAiChatDialect::Standard,
             pipeline: Arc::new(ProviderPipeline::default()),
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         }
     }
 
@@ -123,6 +127,11 @@ impl OpenAiChatCompletionsProvider {
     /// id). Returns `self` for chaining.
     pub fn with_id(mut self, id: String) -> Self {
         self.endpoint.set_id(id);
+        self
+    }
+
+    pub fn with_retry_profile(mut self, retry_profile: nuo_protocol::RetryProfile) -> Self {
+        self.retry_profile = retry_profile;
         self
     }
 
@@ -357,6 +366,10 @@ impl OpenAiChatCompletionsProvider {
 impl Provider for OpenAiChatCompletionsProvider {
     fn provider_id(&self) -> String {
         self.endpoint.id.clone()
+    }
+
+    fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.retry_profile
     }
 
     fn model(&self) -> String {

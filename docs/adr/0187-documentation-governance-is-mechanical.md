@@ -61,8 +61,11 @@ date.
 
 A line may still name a retired crate when it marks the reference as history
 (`former`, `retired`, `renamed`, `consolidated from`, `predecessor`, `replaced`,
-`deleted`, `pre-consolidation`). Two names are always current: `nuo-tests` (the
-root dev-only test host) and `target/nuo-dev` (the debug sandbox directory).
+`deleted`, `pre-consolidation`). One name is always current: `nuo-tests`, the
+root dev-only test host. (`target/nuo-dev`, the retired debug sandbox path, is
+*not* on the list: [ADR-0295](0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)
+moved dev state under the platform state directory, so the old path is now
+history and must be marked as such.)
 
 ### 4. The gate is native Rust
 

@@ -502,14 +502,13 @@ fn two_thread_router() -> SurfaceRouter {
     router.open_tab(ClientTab::thread("conv-b", Some("B")));
     router.open_tab(ClientTab::dashboard());
     router.select_tab(0);
-    router.take_lifecycle();
     router
 }
 
 #[test]
 fn a_thread_dialog_parks_with_its_thread_and_returns_with_it() {
-    // `[INV-SURFACE-12]`: leaving a tab does not dismiss its thread dialog —
-    // the entity, cursor and all, travels with the thread.
+    // `[INV-SURFACE-12]` / `[INV-SURFACE-13]`: leaving a tab does not dismiss
+    // its thread dialog — it stays in its own thread layer and returns intact.
     let mut router = two_thread_router();
     router.present_dialog(DialogKind::ContextPlan);
     router.dlg_mut::<ContextPlanDialog>().body_open = true;
@@ -520,10 +519,7 @@ fn a_thread_dialog_parks_with_its_thread_and_returns_with_it() {
         "thread B shows none of thread A's dialogs"
     );
     assert_eq!(router.parked_dialogs("conv-a"), [DialogKind::ContextPlan]);
-    assert_eq!(
-        router.take_lifecycle(),
-        [SurfaceLifecycle::Concealed(DialogKind::ContextPlan)]
-    );
+    assert!(router.visible_thread_dialogs().is_empty());
 
     router.present_dialog(DialogKind::Tools);
     router.select_tab(0);
@@ -532,18 +528,9 @@ fn a_thread_dialog_parks_with_its_thread_and_returns_with_it() {
         router.dlg::<ContextPlanDialog>().body_open,
         "the dialog comes back exactly as it was left"
     );
+    assert_eq!(router.visible_thread_dialogs(), [DialogKind::ContextPlan]);
     assert_eq!(router.parked_dialogs("conv-b"), [DialogKind::Tools]);
     assert!(router.parked_dialogs("conv-a").is_empty());
-    assert_eq!(
-        router.take_lifecycle(),
-        [
-            SurfaceLifecycle::Concealed(DialogKind::Tools),
-            SurfaceLifecycle::Revealed {
-                kind: DialogKind::ContextPlan,
-                thread_id: "conv-a".to_string(),
-            },
-        ]
-    );
 }
 
 #[test]
@@ -567,10 +554,10 @@ fn an_app_dialog_lives_across_tab_switches_and_stays_on_top() {
 
     router.select_tab(1);
     assert_eq!(router.active_dialog(), Some(DialogKind::Models));
-    assert_eq!(router.overlay_stack().len(), 1);
+    assert_eq!(router.live_overlays().count(), 1);
 
     router.select_tab(0);
-    let stack: Vec<_> = router.overlay_stack().iter().map(|e| e.overlay).collect();
+    let stack: Vec<_> = router.live_overlays().map(|e| e.overlay).collect();
     assert_eq!(
         stack,
         [
@@ -582,14 +569,14 @@ fn an_app_dialog_lives_across_tab_switches_and_stays_on_top() {
 }
 
 #[test]
-fn a_scene_dialog_is_left_to_the_composer_hand_off() {
-    // The router neither parks nor ends a scene surface on a tab switch: it
-    // borrows the composer line, so only the App's composer hand-off can end
-    // it at the right moment (`App::end_scene_surfaces`).
+fn a_scene_dialog_unwinds_structurally_on_tab_switch() {
+    // `[INV-INPUT-01]` / `[INV-SURFACE-13]`: HistorySearch owns its own query
+    // buffer and never borrows the composer line, so `scene_overlays` unwinds
+    // structurally whenever the active tab changes.
     let mut router = two_thread_router();
     router.present_dialog(DialogKind::HistorySearch);
     router.select_tab(1);
-    assert!(router.contains_dialog(DialogKind::HistorySearch));
+    assert!(!router.contains_dialog(DialogKind::HistorySearch));
     assert!(router.parked_dialogs("conv-a").is_empty());
 }
 
@@ -599,7 +586,7 @@ fn reselecting_the_active_tab_disturbs_nothing() {
     router.present_dialog(DialogKind::Tools);
     router.select_tab(0);
     assert_eq!(router.active_dialog(), Some(DialogKind::Tools));
-    assert!(router.take_lifecycle().is_empty());
+    assert_eq!(router.visible_thread_dialogs(), [DialogKind::Tools]);
 }
 
 #[test]
@@ -616,15 +603,10 @@ fn closing_a_tab_discards_its_parked_dialogs() {
     // Closing the *active* tab ends its live thread dialogs with it.
     router.present_dialog(DialogKind::SessionTree);
     let active = router.active_tab_index();
-    router.take_lifecycle();
     router.close_tab(active);
     assert!(!router.contains_dialog(DialogKind::SessionTree));
     assert!(router.parked_dialogs("conv-b").is_empty());
-    assert_eq!(
-        router.take_lifecycle(),
-        [SurfaceLifecycle::Concealed(DialogKind::SessionTree)],
-        "a discarded dialog still releases what it held"
-    );
+    assert!(router.visible_thread_dialogs().is_empty());
 }
 
 #[test]

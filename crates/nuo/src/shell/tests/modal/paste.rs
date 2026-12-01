@@ -60,28 +60,48 @@ fn modal_paste_inserts_at_cursor_not_at_end() {
 
 #[test]
 fn modal_paste_applies_to_provider_picker_and_history_search() {
-    // The inline paste path is shared by every free-text modal that borrows
-    // the input line, so the model picker filter and the history search
-    // query paste the same way as the editor.
+    // `[INV-INPUT-01]`: each dialog with its own embedded query field receives
+    // inline paste directly into its own `query` buffer without touching
+    // `app.composer.input`.
     for dialog in [
         crate::shell::surfaces::DialogKind::Models,
         crate::shell::surfaces::DialogKind::HistorySearch,
     ] {
         let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+        app.composer.input = "keep draft".to_string();
+        app.composer.cursor_position = 10;
         app.open_dialog(dialog);
-        app.composer.input = String::new();
-        app.composer.cursor_position = 0;
 
         clipboard_ops::apply_clipboard_paste(
             &mut app,
             crate::shell::clipboard::ClipboardRead::Text("query".to_string()),
         );
 
+        let (text, cursor) = match dialog {
+            crate::shell::surfaces::DialogKind::Models => {
+                let q = &app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::ModelsDialog>()
+                    .query;
+                (q.text.clone(), q.cursor)
+            }
+            crate::shell::surfaces::DialogKind::HistorySearch => {
+                let q = &app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+                    .query;
+                (q.text.clone(), q.cursor)
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(text, "query", "paste should inline into dialog's own query");
+        assert_eq!(cursor, "query".len());
         assert_eq!(
-            app.composer.input, "query",
-            "paste should inline into free-text modal"
+            app.composer.input, "keep draft",
+            "dialog paste must never corrupt the composer draft"
         );
-        assert_eq!(app.composer.cursor_position, "query".chars().count());
         assert!(app.composer.pending_text_pastes.is_empty());
     }
 }

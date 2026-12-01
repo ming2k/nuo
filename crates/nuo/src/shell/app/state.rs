@@ -325,6 +325,13 @@ pub struct HumanState {
     /// `bash` command, or `None`. Set when a `RoundEvent::InputRequest` arrives;
     /// the input-injection modal reads it for its prompt/command/secret.
     pub pending_input: Option<nuo_protocol::InputRequest>,
+    /// Dedicated input buffer for `SheetKind::InputInjection` (ADR-0294
+    /// `[INV-INPUT-01]`). Structurally isolated from `ComposerState::input` so
+    /// interactive stdin (including passwords) can never touch the thread's
+    /// draft or reach the draft ledger on disk.
+    pub stdin_input: String,
+    /// Caret byte offset into [`Self::stdin_input`].
+    pub stdin_cursor: usize,
     /// The open question (ask_user) modal's self-contained MVU state, or
     /// `None` when no question modal is open. Replaces the four separate
     /// `question_*` fields that previously scattered the modal's state across
@@ -429,10 +436,28 @@ impl HumanState {
             || self.pending_questions.owes(thread_id)
             || self.pending_inputs.owes(thread_id)
     }
+
+    /// Overwrite and clear the dedicated stdin input buffer (`[INV-INPUT-01]`).
+    pub fn clear_stdin_input(&mut self) {
+        let mut bytes = std::mem::take(&mut self.stdin_input).into_bytes();
+        bytes.fill(0);
+        self.stdin_cursor = 0;
+    }
+
+    /// Take the dedicated stdin input buffer and reset its caret (`[INV-INPUT-01]`).
+    pub fn take_stdin_input(&mut self) -> String {
+        self.stdin_cursor = 0;
+        std::mem::take(&mut self.stdin_input)
+    }
 }
 
 /// `surfaces` state.
 pub struct SurfacesState {
+    /// Last observed `(active_thread_id, visible_thread_dialogs)` pair for
+    /// declarative lease and stale-while-revalidate refresh reconciliation
+    /// (ADR-0294 `[INV-SURFACE-14]`).
+    pub(crate) last_visible_thread_dialogs:
+        (Option<String>, Vec<crate::shell::surfaces::DialogKind>),
     /// Selection cursor for the **sheet/scene** surfaces (permission and
     /// question sheets, the input-injection prompt, and the Dashboard's host
     /// list). Floating dialogs no longer share it: each dialog entity owns its

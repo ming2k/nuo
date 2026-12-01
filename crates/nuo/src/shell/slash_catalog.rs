@@ -473,7 +473,10 @@ mod tests {
         // than pointing at a refusal.
         assert!(spellings_for(CommandId::NewThread).is_empty());
         assert_eq!(primary_for(CommandId::OpenSessions), Some("/threads"));
-        assert_eq!(primary_for(CommandId::OpenPermissions), Some("/permissions"));
+        assert_eq!(
+            primary_for(CommandId::OpenPermissions),
+            Some("/permissions")
+        );
     }
 
     #[test]

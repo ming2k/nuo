@@ -546,11 +546,14 @@ fn adr_registry_has_unique_identity_and_valid_frontmatter() {
 /// drift that lands in `docs/reference/` is as misleading as one in the README.
 /// ADRs and RFCs are historical records and are out of scope by definition.
 ///
-/// Two things are always current and are removed before the scan:
+/// One thing is always current and is removed before the scan:
 ///
-/// - `nuo-tests`, the root dev-only test host;
-/// - `target/nuo-dev`, the debug sandbox directory, which is a path and not a
-///   crate.
+/// - `nuo-tests`, the root dev-only test host.
+///
+/// `target/nuo-dev`, the retired debug sandbox path, is deliberately **not** on
+/// that list: [ADR-0295] moved dev state under the platform state directory, so
+/// a living document that still points at `target/nuo-dev` is describing a
+/// directory that no longer exists and must mark the reference as history.
 ///
 /// Every library package carries the `nuo-` prefix (ADR-0269), so the
 /// unprefixed directory of each one (`crates/engine`, …) is retired: a document
@@ -590,7 +593,7 @@ fn living_docs_use_current_crate_names() {
             }
         }
     }
-    const ALWAYS_CURRENT: &[&str] = &["nuo-tests", "target/nuo-dev"];
+    const ALWAYS_CURRENT: &[&str] = &["nuo-tests"];
     const HISTORY_MARKERS: &[&str] = &[
         "former",
         "formerly",
@@ -1517,5 +1520,83 @@ fn fs_watcher_multiplexing_and_teardown_boundaries_hold() {
     assert!(
         violations.is_empty(),
         "filesystem watcher / session teardown governance violated ([INV-WATCH-01], [INV-WATCH-03], ADR-0278): {violations:#?}"
+    );
+}
+
+/// `[INV-DEV-03]` (ADR-0295): dev sandbox bootstrap is unconditional, first-line
+/// in `main()`, has no runtime `cargo build` fallback, and retires the legacy
+/// `shell::runner::ensure_dev_environment`.
+#[test]
+fn dev_sandbox_bootstrap_and_single_source_of_truth_hold() {
+    let root = workspace_root();
+
+    let main_src = fs::read_to_string(root.join("crates/nuo/src/main.rs"))
+        .expect("crates/nuo/src/main.rs must exist");
+    let dev_init_pos = main_src
+        .find("nuo::dev_env::init();")
+        .expect("main.rs must call `nuo::dev_env::init();` unconditionally");
+    let registry_init_pos = main_src
+        .find("nuo_server::api::provider_registry::init();")
+        .expect("main.rs must call `provider_registry::init()`");
+    assert!(
+        dev_init_pos < registry_init_pos,
+        "`nuo::dev_env::init()` must run before `provider_registry::init()` ([INV-DEV-03], ADR-0295)"
+    );
+    assert!(
+        !main_src.contains("ensure_dev_environment"),
+        "legacy `ensure_dev_environment` must not be called from main.rs (ADR-0295)"
+    );
+
+    let runner_src = fs::read_to_string(root.join("crates/nuo/src/shell/runner.rs"))
+        .expect("crates/nuo/src/shell/runner.rs must exist");
+    assert!(
+        !runner_src.contains("fn ensure_dev_environment"),
+        "legacy `shell::runner::ensure_dev_environment` is retired (ADR-0295)"
+    );
+
+    let dev_env_src = fs::read_to_string(root.join("crates/nuo/src/dev_env.rs"))
+        .expect("crates/nuo/src/dev_env.rs must exist");
+    let prod_dev_env = dev_env_src
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or(&dev_env_src);
+    assert!(
+        !prod_dev_env.contains("Command::new(\"cargo\")"),
+        "dev_env must never invoke `cargo build` at runtime ([INV-DEV-03], ADR-0295)"
+    );
+
+    let update_check_src = fs::read_to_string(root.join("crates/nuo/src/update/check.rs"))
+        .expect("crates/nuo/src/update/check.rs must exist");
+    let prod_update_check = update_check_src
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap_or(&update_check_src);
+    assert!(
+        prod_update_check.contains("crate::dev_env::is_active()"),
+        "update::check::enabled() must delegate dev detection to `crate::dev_env::is_active()` ([INV-DEV-03], ADR-0295)"
+    );
+
+    // One entrypoint: `shell::runner::run_main` was a second `main()` that
+    // re-ran bootstrap and had no callers. It is retired, not shimmed.
+    assert!(
+        !runner_src.contains("pub fn run_main"),
+        "`shell::runner::run_main` is retired; `crates/nuo/src/main.rs` is the sole entrypoint (ADR-0295)"
+    );
+
+    // The badge must reach every page renderer through the one shared
+    // projection, never be re-derived per scene.
+    let projection_src =
+        fs::read_to_string(root.join("crates/nuo/src/shell/event_loop/render/projection.rs"))
+            .expect("projection.rs must exist");
+    assert!(
+        projection_src.contains("dev_badge: crate::dev_env::is_active()"),
+        "the TabBar dev badge must come from the shared projection ([INV-DEV-04], ADR-0295)"
+    );
+
+    // Per-frame cost: `is_active()` must read a memoized `OnceLock`, not walk
+    // the filesystem on every repaint.
+    assert!(
+        prod_dev_env.contains("FALLBACK_SANDBOX"),
+        "`current()`/`is_active()` must memoize the fallback probe (ADR-0295)"
     );
 }

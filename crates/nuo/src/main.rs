@@ -46,9 +46,10 @@ fn run_init(dir: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // [INV-DEV-03]: Unconditional first-line sandbox bootstrap before any
+    // path, provider registry, tracing, or Tokio runtime initialization.
+    nuo::dev_env::init();
     nuo_server::api::provider_registry::init();
-    #[cfg(feature = "interactive")]
-    nuo::shell::runner::ensure_dev_environment();
     let is_server_mode = std::env::args().any(|arg| arg == "server");
     let _tracing_guard = if is_server_mode {
         transport::init_server_tracing()

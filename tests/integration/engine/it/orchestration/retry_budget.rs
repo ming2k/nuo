@@ -170,15 +170,16 @@ async fn mid_stream_failures_consume_only_the_restart_budget() {
 }
 
 #[test]
-fn retry_delay_honors_headers_and_stepped_bounds() {
-    // Stepped backoff: 1s -> 2s -> 5s -> 10s -> 10s -> continuously 10s
+fn retry_delay_honors_headers_and_exponential_bounds() {
+    // True truncated exponential backoff: 1s -> 2s -> 4s -> 8s -> 16s -> 30s (capped)
     assert_eq!(retry_delay_ms(1, None, 1_000, 30_000), 1_000);
     assert_eq!(retry_delay_ms(2, None, 1_000, 30_000), 2_000);
-    assert_eq!(retry_delay_ms(3, None, 1_000, 30_000), 5_000);
-    assert_eq!(retry_delay_ms(4, None, 1_000, 30_000), 10_000);
-    assert_eq!(retry_delay_ms(5, None, 1_000, 30_000), 10_000);
-    assert_eq!(retry_delay_ms(10, None, 1_000, 30_000), 10_000);
-    // Server retry-after header takes priority (bounded by base and max)
+    assert_eq!(retry_delay_ms(3, None, 1_000, 30_000), 4_000);
+    assert_eq!(retry_delay_ms(4, None, 1_000, 30_000), 8_000);
+    assert_eq!(retry_delay_ms(5, None, 1_000, 30_000), 16_000);
+    assert_eq!(retry_delay_ms(6, None, 1_000, 30_000), 30_000);
+    assert_eq!(retry_delay_ms(10, None, 1_000, 30_000), 30_000);
+    // Server retry-after header takes priority (bounded by base and max in raw helper)
     assert_eq!(retry_delay_ms(2, Some(45_000), 1_000, 30_000), 30_000);
     assert_eq!(retry_delay_ms(1, Some(0), 1_000, 30_000), 1_000);
     // Capped by max_ms
@@ -406,6 +407,269 @@ async fn retry_resumes_stopped_round_without_breaking_turn_sequence() {
         "a naturally completed round leaves no retry point"
     );
 
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// Configurable failing provider for verifying per-profile attempt ceilings,
+/// non-retryable `QuotaExhausted`, and `Retry-After` fast-fail.
+struct ProfiledErrorProvider {
+    profile: nuo_protocol::RetryProfile,
+    attempts: Arc<AtomicUsize>,
+    make_error: fn() -> nuo_protocol::ProviderError,
+}
+
+#[async_trait]
+impl Provider for ProfiledErrorProvider {
+    fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.profile
+    }
+
+    async fn chat(
+        &self,
+        _request: &nuo_protocol::ModelRequest,
+    ) -> Result<nuo_protocol::ProviderCompletion, nuo_protocol::ProviderError> {
+        Err((self.make_error)())
+    }
+
+    async fn stream_chat(
+        &self,
+        _request: &nuo_protocol::ModelRequest,
+        _telemetry: nuo_protocol::TransportTelemetry,
+    ) -> Result<
+        futures::stream::BoxStream<'static, Result<String, nuo_protocol::ProviderError>>,
+        nuo_protocol::ProviderError,
+    > {
+        Ok(Box::pin(stream::empty()))
+    }
+
+    async fn stream_chat_events(
+        &self,
+        _request: &nuo_protocol::ModelRequest,
+        _telemetry: nuo_protocol::TransportTelemetry,
+    ) -> Result<
+        futures::stream::BoxStream<
+            'static,
+            Result<ProviderStreamEvent, nuo_protocol::ProviderError>,
+        >,
+        nuo_protocol::ProviderError,
+    > {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
+        Err((self.make_error)())
+    }
+}
+
+#[tokio::test]
+async fn quota_exhausted_never_retries() {
+    let directory =
+        std::env::temp_dir().join(format!("nuo-quota-noretry-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&directory);
+    let session = Arc::new(ThreadSession::for_path(directory.join("session.json")));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let agent = Arc::new(Agent::new(
+        Arc::new(ProfiledErrorProvider {
+            profile: nuo_protocol::RetryProfile::Standard,
+            attempts: attempts.clone(),
+            make_error: || {
+                nuo_protocol::ProviderError::quota_exhausted(
+                    "OpenAI",
+                    "OpenAI HTTP 429: You exceeded your current quota (type: insufficient_quota)",
+                )
+                .with_status(429)
+            },
+        }),
+        Vec::new(),
+        nuo_engine::AgentIdentity::default(),
+    ));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    let err = execute_round(
+        RoundContext {
+            agent,
+            tx,
+            token: CancellationToken::new(),
+            session_id: session.id().await,
+            session,
+            projection: ContextProjectionSettings {
+                request_overhead_tokens: 0,
+                budget: nuo_protocol::CompactionPolicy::default().resolve(100_000),
+                preserve_rounds: 6,
+                summarize: false,
+                prune: false,
+                prune_protect_tokens: 0,
+            },
+            retry_max_attempts: 6,
+            stream_restart_max_attempts: 2,
+            retry_base_ms: 1,
+            retry_max_ms: 10,
+            emit_round_completed: false,
+        },
+        RoundInput {
+            prompt: "work".to_string(),
+            hidden: false,
+            display_prompt: None,
+            sent_at_ms: None,
+            images: Vec::new(),
+            driver: nuo_engine::orchestration::RoundDriver::Fresh,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        1,
+        "QuotaExhausted must fail immediately with zero retries"
+    );
+    assert!(err.to_string().contains("insufficient_quota"));
+    let scheduled = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|r| {
+            matches!(
+                r,
+                AgentResponse::Round { scope, .. }
+                    if matches!(scope.event(), RoundEvent::RetryScheduled { .. })
+            )
+        })
+        .count();
+    assert_eq!(scheduled, 0);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[tokio::test]
+async fn conservative_profile_strictly_bounds_rate_limit_retries() {
+    let directory =
+        std::env::temp_dir().join(format!("nuo-conservative-429-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&directory);
+    let session = Arc::new(ThreadSession::for_path(directory.join("session.json")));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let agent = Arc::new(Agent::new(
+        Arc::new(ProfiledErrorProvider {
+            profile: nuo_protocol::RetryProfile::Conservative,
+            attempts: attempts.clone(),
+            make_error: || {
+                nuo_protocol::ProviderError::new(
+                    "Antigravity",
+                    nuo_protocol::ProviderErrorKind::RateLimited,
+                    "Google HTTP 429 RESOURCE_EXHAUSTED",
+                )
+                .with_status(429)
+                .retryable(None)
+            },
+        }),
+        Vec::new(),
+        nuo_engine::AgentIdentity::default(),
+    ));
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    let _ = execute_round(
+        RoundContext {
+            agent,
+            tx,
+            token: CancellationToken::new(),
+            session_id: session.id().await,
+            session,
+            projection: ContextProjectionSettings {
+                request_overhead_tokens: 0,
+                budget: nuo_protocol::CompactionPolicy::default().resolve(100_000),
+                preserve_rounds: 6,
+                summarize: false,
+                prune: false,
+                prune_protect_tokens: 0,
+            },
+            retry_max_attempts: 10,
+            stream_restart_max_attempts: 2,
+            retry_base_ms: 1,
+            retry_max_ms: 10,
+            emit_round_completed: false,
+        },
+        RoundInput {
+            prompt: "work".to_string(),
+            hidden: false,
+            display_prompt: None,
+            sent_at_ms: None,
+            images: Vec::new(),
+            driver: nuo_engine::orchestration::RoundDriver::Fresh,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "Conservative profile must cap 429 RateLimited at 2 total attempts (1 retry)"
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[tokio::test]
+async fn overly_long_retry_after_fast_fails_immediately() {
+    let directory =
+        std::env::temp_dir().join(format!("nuo-long-retry-after-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&directory);
+    let session = Arc::new(ThreadSession::for_path(directory.join("session.json")));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let agent = Arc::new(Agent::new(
+        Arc::new(ProfiledErrorProvider {
+            profile: nuo_protocol::RetryProfile::Standard,
+            attempts: attempts.clone(),
+            make_error: || {
+                nuo_protocol::ProviderError::new(
+                    "Google",
+                    nuo_protocol::ProviderErrorKind::RateLimited,
+                    "Google HTTP 429 RESOURCE_EXHAUSTED",
+                )
+                .with_status(429)
+                .retryable(Some(300_000))
+            },
+        }),
+        Vec::new(),
+        nuo_engine::AgentIdentity::default(),
+    ));
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    let err = execute_round(
+        RoundContext {
+            agent,
+            tx,
+            token: CancellationToken::new(),
+            session_id: session.id().await,
+            session,
+            projection: ContextProjectionSettings {
+                request_overhead_tokens: 0,
+                budget: nuo_protocol::CompactionPolicy::default().resolve(100_000),
+                preserve_rounds: 6,
+                summarize: false,
+                prune: false,
+                prune_protect_tokens: 0,
+            },
+            retry_max_attempts: 6,
+            stream_restart_max_attempts: 2,
+            retry_base_ms: 1,
+            retry_max_ms: 10,
+            emit_round_completed: false,
+        },
+        RoundInput {
+            prompt: "work".to_string(),
+            hidden: false,
+            display_prompt: None,
+            sent_at_ms: None,
+            images: Vec::new(),
+            driver: nuo_engine::orchestration::RoundDriver::Fresh,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        1,
+        "a 5-minute Retry-After must fast-fail without sleeping or hammering"
+    );
+    let msg = err.to_string();
+    assert!(
+        msg.contains("5m 00s") && msg.contains("/retry"),
+        "error should report requested wait duration and /retry guidance: {msg}"
+    );
     let _ = std::fs::remove_dir_all(directory);
 }
 

@@ -277,4 +277,5 @@ pub const MODEL_PROVIDER_SPEC: ModelProviderSpec = ModelProviderSpec {
     quota: None,
     display_policy: nuo_provider::DisplayPolicy::Native,
     responses_state: nuo_protocol::ResponsesState::Stored,
+    retry_profile: nuo_protocol::RetryProfile::Standard,
 };

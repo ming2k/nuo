@@ -10,6 +10,8 @@ pub(crate) mod readline;
 mod router;
 
 pub use action::{InputAction, OauthCopyTarget};
+#[cfg(test)]
+pub(crate) use router::registered_global_action;
 pub use router::{Dispatch, event_family, resolve_block, route_event, route_event_motion};
 
 // The legacy input regression modules are children of this module and use

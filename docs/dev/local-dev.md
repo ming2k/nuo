@@ -34,28 +34,31 @@ in [Testing](testing.md) §8.
 
 ---
 
-## 2. The Debug Sandbox
+## 2. The Dev Sandbox (ADR-0295)
 
-Every interactive launch on a debug build runs `ensure_dev_environment()`
-(`crates/nuo/src/shell/runner.rs`, called from `crates/nuo/src/main.rs`) before
-any path or runtime is resolved:
+Every launch calls `nuo::dev_env::init()` (`crates/nuo/src/dev_env.rs`, called
+as the very first statement of `crates/nuo/src/main.rs` regardless of features)
+before any path, registry, tracing, or Tokio runtime is resolved:
 
 | Behavior | Mechanism |
 | :--- | :--- |
-| Instance root moves under `target/` | When `NUO_HOME` is unset, it is set to `<target>/nuo-dev`, so `cargo run` never touches your installed `~/.config/nuo` or `~/.local/state/nuo`. |
-| The server is the binary you just built | `NUO_BIN` is pinned to the sibling `nuo` beside the running executable. If that sibling is missing, the launcher runs `cargo build -p nuo` once. |
-| Opt out of the sandbox | `NUO_NO_DEV=1` |
-| Force the sandbox on a release build | `NUO_DEV=1` |
+| Build-mode-independent isolation (`[INV-DEV-01]`) | Debug builds, `cargo run` (both debug and `--release`), and binaries executed directly from a Cargo `target/` tree auto-isolate. Installed release binaries (e.g. `~/.cargo/bin/nuo`, Homebrew) target production. |
+| Checkout-scoped state directory (`[INV-DEV-02]`) | When `NUO_HOME` is unset, it is set to `<state_dir>/nuo-dev/<checkout>-<sha256_8>` (e.g. `~/.local/state/nuo-dev/nuo-dev-a1b2c3d4`), so `cargo run` never touches your installed `~/.config/nuo` or `~/.local/state/nuo`, survives `cargo clean`, and isolates linked worktrees even with a shared `CARGO_TARGET_DIR`. |
+| The server is the binary you just built (`[INV-DEV-03]`) | `NUO_BIN` is pinned to the running `nuo` executable (or an existing sibling `nuo`). Never spawns `cargo build` at runtime. |
+| First-class observability (`[INV-DEV-04]`) | The TUI Tier 1 TabBar paints a warning-toned `DEV` (`[DEV]` on framed terminals) badge, and `nuo status --diagnostic` reports `Sandbox: dev (...)`. |
+| Opt out of the sandbox (`[INV-DEV-05]`) | `NUO_NO_DEV=1` (or `NUO_DEV=0`) |
+| Force the sandbox on an installed release binary | `NUO_DEV=1` |
 
 Consequences worth knowing:
 
-- `cargo clean` deletes the sandbox along with `target/`; the next `cargo run`
-  starts from a fresh instance (no connections, no threads).
-- An explicit `NUO_HOME` always wins: `ensure_dev_environment` leaves it alone
-  and still pins `NUO_BIN`.
+- `cargo clean` does **not** delete your dev sandbox; connections, credentials,
+  and threads persist across clean rebuilds.
+- An explicit `NUO_HOME` always wins: `dev_env::init` leaves it alone and still
+  pins `NUO_BIN`.
 - `NUO_HOME` must be absolute. A relative value is ignored with a warning rather
   than half-applied (`crates/nuo-host/src/paths.rs`).
-- The sandbox lives at `<target>/nuo-dev/nuo/…`: config, state (including
+- The sandbox lives at `~/.local/state/nuo-dev/<checkout>-<hash>/nuo/…`
+  (Linux/macOS, respecting `$XDG_STATE_HOME`): config, state (including
   `connections.toml`, `credentials.toml`, `log/`), data, and instance files.
 
 For a sterile, disposable run that survives nothing:
@@ -121,7 +124,7 @@ make that cheap:
    cargo run -p nuo --example scene_gallery -- --dump --plain --scene all
    ```
 
-   The interactive workbench switches scenes with `1`–`8` / arrow keys, cycles
+   The interactive workbench switches scenes with `1`–`9` / arrow keys, cycles
    themes with `t`, simulates viewports with `v`, and quits with `q`
    ([ADR-0259](../adr/0259-production-path-scene-gallery-and-authentic-appearance-specimen.md)).
 

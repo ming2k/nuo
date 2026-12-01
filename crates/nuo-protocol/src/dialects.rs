@@ -895,6 +895,8 @@ pub struct Channel {
     pub prompt_cache: crate::PromptCacheCapabilities,
     /// User-selected cache intent for this route.
     pub prompt_cache_preference: crate::PromptCachePreference,
+    /// Declarative retry-sensitivity profile inherited from the provider spec.
+    pub retry_profile: crate::RetryProfile,
 }
 
 impl fmt::Debug for Channel {
@@ -909,6 +911,7 @@ impl fmt::Debug for Channel {
             .field("tunings", &self.tunings)
             .field("prompt_cache", &self.prompt_cache)
             .field("prompt_cache_preference", &self.prompt_cache_preference)
+            .field("retry_profile", &self.retry_profile)
             .finish()
     }
 }

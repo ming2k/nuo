@@ -26,7 +26,11 @@ fn history_rows_lists_newest_first_then_ranks_search() {
     ];
 
     // Empty query → newest-first by timestamp, score 0, no highlights.
-    app.composer.input.clear();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .clear();
     let rows = app.history_rows();
     let indices: Vec<usize> = rows.iter().map(|(i, _)| *i).collect();
     assert_eq!(indices, vec![3, 2, 1, 0], "newest first by timestamp");
@@ -39,7 +43,11 @@ fn history_rows_lists_newest_first_then_ranks_search() {
     // "cargo build" (no 't' after the 'ca'). Boundary matches outrank
     // scatter; among the tied boundary matches the newest-first order wins
     // (idx 3 "the cat sat" ts=40 before idx 1 "catalog" ts=20).
-    app.composer.input = "cat".to_string();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "cat".to_string();
     let rows = app.history_rows();
     let indices: Vec<usize> = rows.iter().map(|(i, _)| *i).collect();
     assert_eq!(
@@ -54,35 +62,48 @@ fn history_rows_lists_newest_first_then_ranks_search() {
 
     // Query with no subsequence match → empty list (the renderer turns this
     // into the "no matches" placeholder).
-    app.composer.input = "xyz".to_string();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "xyz".to_string();
     assert!(app.history_rows().is_empty());
 }
 
 #[test]
 fn history_modal_never_borrows_the_draft_and_resets_its_own_query() {
-    // `[INV-HIST-03]`: draft is stashed on open and restored on dismiss.
+    // `[INV-INPUT-01]`: HistorySearch owns its own query buffer and never
+    // borrows or stashes `composer.input`; dismissal clears its query.
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.composer.input = "my draft".to_string();
     app.composer.cursor_position = "my draft".chars().count();
     app.open_dialog(crate::shell::surfaces::DialogKind::HistorySearch);
     assert_eq!(
-        app.composer.input, "",
-        "composer input cleared for search query"
+        app.composer.input, "my draft",
+        "composer draft stays untouched when history search opens"
     );
-    assert_eq!(
-        app.composer.stashed_draft.text, "my draft",
-        "composer draft stashed in capsule"
-    );
-    app.composer.input = "git".to_string();
-    app.surfaces
-        .surfaces
-        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-        .index = 4;
+    assert!(app.composer.stashed_draft.is_empty());
+    {
+        let dlg = app
+            .surfaces
+            .surfaces
+            .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+        dlg.query.text = "git".to_string();
+        dlg.index = 4;
+    }
 
     assert!(app.dismiss_surface());
 
-    assert_eq!(app.composer.input, "my draft", "composer draft restored");
+    assert_eq!(app.composer.input, "my draft", "composer draft preserved");
     assert_eq!(app.composer.cursor_position, "my draft".chars().count());
+    assert!(
+        app.surfaces
+            .surfaces
+            .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+            .query
+            .is_empty(),
+        "dismissal resets the dialog's own query"
+    );
     assert!(app.surfaces.surfaces.active_overlay().is_none());
 }
 
@@ -172,7 +193,11 @@ fn test_history_ranking_prefers_exact_word_over_scattered_and_applies_recency() 
         ),
     ];
 
-    app.composer.input = "adr".to_string();
+    app.surfaces
+        .surfaces
+        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+        .query
+        .text = "adr".to_string();
     let rows = app.history_rows();
     assert_eq!(rows.len(), 4, "all 4 match the subsequence 'adr'");
 

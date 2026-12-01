@@ -16,7 +16,7 @@ negative_knowledge: true
 - **Status**: Accepted
 - **Date**: 2026-06-01
 - **Amends**: [ADR-0048](0048-cli-architecture-modernization-resource-symmetry-and-application-observability-topology.md)
-- **Related**: [ADR-0004](0004-federated-cluster-semver-and-release-topology.md), [ADR-0005](0005-unified-binary-and-concentric-runtime-architecture.md), [ADR-0021](0021-daemon-image-content-identity-and-idle-self-heal.md), [ADR-0034](0034-deterministic-lifecycle-governance-phased-draining-and-tiered-restart.md), [ADR-0085](0085-universal-outbound-egress-substrate-and-provider-decoupling.md), [ADR-0282](0282-entry-scoped-bench-continuity-and-resume-by-default.md), [ADR-0283](0283-protocol-compatibility-window-soft-image-drift-and-in-place-handoff-restart.md)
+- **Related**: [ADR-0004](0004-federated-cluster-semver-and-release-topology.md), [ADR-0005](0005-unified-binary-and-concentric-runtime-architecture.md), [ADR-0021](0021-daemon-image-content-identity-and-idle-self-heal.md), [ADR-0034](0034-deterministic-lifecycle-governance-phased-draining-and-tiered-restart.md), [ADR-0085](0085-universal-outbound-egress-substrate-and-provider-decoupling.md), [ADR-0282](0282-entry-scoped-bench-continuity-and-resume-by-default.md), [ADR-0283](0283-protocol-compatibility-window-soft-image-drift-and-in-place-handoff-restart.md), [ADR-0295](0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)
 
 ---
 
@@ -84,7 +84,7 @@ Before entering `Staged`, `nuo_host` inspects the canonicalized path of `std::en
 
 - Interactive TUI startup may perform an asynchronous, rate-limited (at most once per 24 hours) release check cached in `$XDG_STATE_HOME/nuo/update-check.json`.
 - **Zero startup blocking**: the check runs strictly off the attach/render critical path and fails silently on offline/timeout errors.
-- **Opt-out**: disabled automatically in headless/CI runs (`nuo run`, non-TTY), dev builds (`NUO_DEV=1`), or when `NUO_NO_UPDATE_CHECK=1` / `config.update.check = false` is set.
+- **Opt-out**: disabled automatically in headless/CI runs (`nuo run`, non-TTY), dev sandboxes (`nuo::dev_env::is_active()`, unified in [ADR-0295](0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)), or when `NUO_NO_UPDATE_CHECK=1` / `config.update.check = false` is set.
 - **No silent auto-install by default**: background checks only surface a dismissible notice; downloading and installing (`Staged -> Installed`) happen only on explicit `nuo update` or `/update`.
 
 ### Normative Invariants Established

@@ -368,6 +368,7 @@ mod tests {
             tunings: Default::default(),
             prompt_cache: PromptCacheCapabilities::unsupported(),
             prompt_cache_preference: Default::default(),
+            retry_profile: Default::default(),
         }
     }
 

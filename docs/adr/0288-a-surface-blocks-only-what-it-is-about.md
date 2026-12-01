@@ -10,7 +10,7 @@ negative_knowledge: true
 
 # 0288. A Surface Blocks Only What It Is About
 
-- **Status:** Accepted
+- **Status:** Accepted (amended by [ADR-0294](0294-scoped-surface-layers-unified-modal-barrier-and-zero-borrow-inputs.md))
 - **Date:** 2026-12-01
 - **Amends:** [ADR-0035](0035-domain-scoped-surface-architecture-and-encapsulated-dialog-lifecycle.md)
   `[INV-SURFACE-02]` (the three scopes are renamed after their subjects — `App`, `Thread`, `Scene` — and

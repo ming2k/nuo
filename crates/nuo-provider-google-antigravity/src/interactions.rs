@@ -29,6 +29,7 @@ pub struct GoogleInteractionsProvider {
     pub store: bool,
     pub prompt_cache: PromptCacheConfig,
     pub client: Client,
+    pub retry_profile: nuo_protocol::RetryProfile,
 }
 
 impl GoogleInteractionsProvider {
@@ -41,6 +42,7 @@ impl GoogleInteractionsProvider {
             store: true,
             prompt_cache: PromptCacheConfig::default(),
             client: Client::new(),
+            retry_profile: nuo_protocol::RetryProfile::Standard,
         }
     }
 
@@ -69,6 +71,11 @@ impl GoogleInteractionsProvider {
 
     pub fn with_id(mut self, id: impl Into<String>) -> Self {
         self.endpoint = self.endpoint.with_id(id.into());
+        self
+    }
+
+    pub fn with_retry_profile(mut self, retry_profile: nuo_protocol::RetryProfile) -> Self {
+        self.retry_profile = retry_profile;
         self
     }
 
@@ -254,6 +261,10 @@ impl Provider for GoogleInteractionsProvider {
 
     fn provider_id(&self) -> String {
         self.endpoint.id.clone()
+    }
+
+    fn retry_profile(&self) -> nuo_protocol::RetryProfile {
+        self.retry_profile
     }
 
     fn model_capabilities(&self) -> ModelCapabilities {

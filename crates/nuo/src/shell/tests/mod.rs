@@ -194,6 +194,8 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             pending_permission_depth: 0,
             pending_question_depth: 0,
             pending_input: None,
+            stdin_input: String::new(),
+            stdin_cursor: 0,
             question: None,
             question_scroll: 0,
             question_modal_follow: true,
@@ -203,6 +205,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             permission_max_scroll: 0,
         },
         surfaces: SurfacesState {
+            last_visible_thread_dialogs: (None, Vec::new()),
             surface_store: crate::shell::surfaces::SurfaceStore::new(),
             surfaces: crate::shell::surfaces::SurfaceRouter::new(),
             drafts: crate::shell::draft_store::DraftLedger::in_memory(),

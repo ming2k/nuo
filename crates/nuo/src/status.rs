@@ -142,7 +142,10 @@ pub(crate) fn format_diagnostics(diag: &ServerDiagnostics) -> String {
 
     // Instance scope first: every path below reads differently
     // once the reader knows whether this client resolves the host instance
-    // or an isolated `NUO_HOME` sandbox.
+    // or an isolated dev / `NUO_HOME` sandbox (ADR-0295 `[INV-DEV-04]`).
+    if !diag.sandbox.is_empty() {
+        out.push_str(&format!("  Sandbox:           {}\n", diag.sandbox));
+    }
     out.push_str(&format!(
         "  Instance:          {} (default port {})\n",
         diag.instance_dir.display(),

@@ -875,11 +875,13 @@ enum EditBuffer {
     Composer,
     Models,
     Connections,
+    HistorySearch,
+    InputInjection,
 }
 
-/// Pick the edit target: a picker's embedded search field while its search
-/// sub-layer is active, otherwise the composer's own buffer (ADR-0035,
-/// `[INV-SURFACE-01]`).
+/// Pick the edit target: a dialog's embedded search field while active, the
+/// dedicated stdin buffer while `InputInjection` is foreground
+/// (`[INV-INPUT-01]`), otherwise the composer's own buffer.
 fn edit_buffer(app: &mut App) -> EditBuffer {
     if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::Models)
         && app
@@ -897,6 +899,12 @@ fn edit_buffer(app: &mut App) -> EditBuffer {
             .search
     {
         EditBuffer::Connections
+    } else if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch) {
+        EditBuffer::HistorySearch
+    } else if app.surfaces.surfaces.active_overlay().is_none()
+        && app.active_sheet() == Some(crate::shell::sheet::SheetKind::InputInjection)
+    {
+        EditBuffer::InputInjection
     } else {
         EditBuffer::Composer
     }
@@ -908,6 +916,14 @@ fn edit_buffer(app: &mut App) -> EditBuffer {
 fn edit_buffer_state(app: &mut App, buffer: EditBuffer) -> (usize, usize) {
     match buffer {
         EditBuffer::Composer => (app.composer.input.len(), app.composer.cursor_position),
+        EditBuffer::InputInjection => (app.human.stdin_input.len(), app.human.stdin_cursor),
+        EditBuffer::HistorySearch => {
+            let d = app
+                .surfaces
+                .surfaces
+                .dlg::<crate::shell::surfaces::HistorySearchDialog>();
+            (d.query.text.len(), d.query.cursor)
+        }
         EditBuffer::Models => (
             app.surfaces
                 .surfaces
@@ -953,7 +969,14 @@ impl QuerySnapshots {
     fn capture(app: &App) -> Self {
         let history =
             if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch) {
-                Some(app.composer.input.clone())
+                Some(
+                    app.surfaces
+                        .surfaces
+                        .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+                        .query
+                        .text
+                        .clone(),
+                )
             } else {
                 None
             };
@@ -1004,7 +1027,13 @@ impl QuerySnapshots {
     fn reconcile(self, app: &mut App) {
         if let Some(before) = self.history
             && app.active_dialog() == Some(crate::shell::surfaces::DialogKind::HistorySearch)
-            && before != app.composer.input
+            && before
+                != app
+                    .surfaces
+                    .surfaces
+                    .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+                    .query
+                    .text
         {
             let d = &mut app
                 .surfaces
@@ -1292,7 +1321,6 @@ async fn process_one_event<W: io::Write>(
                         | crate::shell::ui::UiKey::ProviderDelete
                 )
             ),
-            notice_viewer_open: app.notice_viewer_open(),
             transcript_searching: app.threads.search.active,
         };
         let modal_keys = crate::shell::modal_keys::ModalKeys {
@@ -1345,6 +1373,20 @@ async fn process_one_event<W: io::Write>(
                 &scene_keys,
                 &mut app.viewport.drag,
             ),
+            EditBuffer::InputInjection => {
+                let mut motion = crate::shell::composer_grid::CaretMotion::default();
+                input::route_event_motion(
+                    event.clone(),
+                    &mut app.human.stdin_input,
+                    &mut app.human.stdin_cursor,
+                    &mut motion,
+                    dispatch,
+                    &modal_keys,
+                    &sheet_keys,
+                    &scene_keys,
+                    &mut app.viewport.drag,
+                )
+            }
             // The modal query fields are single-line: they have no visual row
             // to walk, so the arrow keys keep their list/edge meaning and the
             // motion memory stays local (and therefore untouched).
@@ -1372,6 +1414,24 @@ async fn process_one_event<W: io::Write>(
                     .surfaces
                     .surfaces
                     .dlg_mut::<crate::shell::surfaces::ConnectionsDialog>();
+                input::route_event_motion(
+                    event.clone(),
+                    &mut d.query.text,
+                    &mut d.query.cursor,
+                    &mut motion,
+                    dispatch,
+                    &modal_keys,
+                    &sheet_keys,
+                    &scene_keys,
+                    &mut app.viewport.drag,
+                )
+            }
+            EditBuffer::HistorySearch => {
+                let mut motion = crate::shell::composer_grid::CaretMotion::default();
+                let d = &mut app
+                    .surfaces
+                    .surfaces
+                    .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
                 input::route_event_motion(
                     event.clone(),
                     &mut d.query.text,

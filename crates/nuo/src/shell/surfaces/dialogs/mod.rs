@@ -241,6 +241,7 @@ pub fn dismiss_cleanup(view: &mut dyn DialogView) {
                 .as_any_mut()
                 .downcast_mut::<HistorySearchDialog>()
                 .expect("kind");
+            d.query.clear();
             d.index = 0;
             d.scroll = 0;
             d.follow = true;

@@ -318,12 +318,15 @@ async fn test_ctrl_c_in_history_search() {
     );
 
     // Case 1: Filter query is non-empty -> Ctrl+C clears the filter and resets cursor
-    app.composer.input = "my search query".to_string();
-    app.composer.cursor_position = 5;
-    app.surfaces
-        .surfaces
-        .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
-        .index = 2;
+    {
+        let dlg = app
+            .surfaces
+            .surfaces
+            .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>();
+        dlg.query.text = "my search query".to_string();
+        dlg.query.cursor = 5;
+        dlg.index = 2;
+    }
 
     let (copy_tx, _copy_rx) = mpsc::unbounded_channel();
     let copy_pending = Arc::new(AtomicUsize::new(0));
@@ -335,11 +338,18 @@ async fn test_ctrl_c_in_history_search() {
         app.active_dialog(),
         Some(crate::shell::surfaces::DialogKind::HistorySearch)
     );
-    assert_eq!(app.composer.input, "");
     assert_eq!(
         app.surfaces
             .surfaces
-            .dlg_mut::<crate::shell::surfaces::HistorySearchDialog>()
+            .dlg::<crate::shell::surfaces::HistorySearchDialog>()
+            .query
+            .text,
+        ""
+    );
+    assert_eq!(
+        app.surfaces
+            .surfaces
+            .dlg::<crate::shell::surfaces::HistorySearchDialog>()
             .index,
         0
     );

@@ -16,6 +16,7 @@
 )]
 
 pub mod continuity;
+pub mod dev_env;
 pub mod transport;
 pub mod update;
 

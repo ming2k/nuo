@@ -2,7 +2,7 @@
 //!
 //! The contextual `F1` card stays a `DialogKind::Help`; this scene is the
 //! complete catalog it opens. Both surfaces read the same pure row projection
-//! in [`super::help::build_help_lines`], so the card can never disagree with
+//! in `super::help::build_help_lines`, so the card can never disagree with
 //! the page about a chord or a label.
 
 use graticule::{Constraint, Direction, Frame, Layout, Rect, Style};

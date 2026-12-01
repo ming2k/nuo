@@ -21,7 +21,7 @@ negative_knowledge: true
 
 ## Context and Problem Statement
 
-During local development the daily loop is: edit source, `cargo build`, run `nuo`. The `nuo` binary is a unified coordinator (ADR-0005): the foreground client finds the long-lived per-user daemon through a discovery record (`daemon.json`) and, when no compatible daemon is live, spawns one. The spawn target is the sibling source-built binary, pointed at by `NUO_BIN` in the dev environment (`nuo-tui::runner::ensure_dev_environment`).
+During local development the daily loop is: edit source, `cargo build`, run `nuo`. The `nuo` binary is a unified coordinator (ADR-0005): the foreground client finds the long-lived per-user daemon through a discovery record (`daemon.json`) and, when no compatible daemon is live, spawns one. The spawn target is the sibling source-built binary, pointed at by `NUO_BIN`. (That pin was originally assigned by the retired `nuo-tui::runner::ensure_dev_environment`; the assignment now lives in `nuo::dev_env` per [ADR-0295](0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md).)
 
 Because the daemon is long-lived and detached, a rebuild replaces the on-disk binary **under a still-running daemon of the same version**. Version checks cannot see this: `CARGO_PKG_VERSION` is unchanged (a dev loop does not bump it), and the wire protocol number is unchanged (no protocol-affecting edit). Every coarse signal says "compatible", yet the client is about to talk to a process running a stale image. The pre-existing detection was a Linux-only inode comparison between `/proc/<pid>/exe` and the installed path — a signal that is correct on Linux but produces the recurring, confusing failure:
 

@@ -782,6 +782,10 @@ pub fn configure_server_detachment(command: &mut std::process::Command) {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ServerDiagnostics {
+    /// Active sandbox posture (`production`, `dev (...)`, or `isolated (NUO_HOME)`)
+    /// (ADR-0295 `[INV-DEV-04]`).
+    #[serde(default)]
+    pub sandbox: String,
     pub instance_dir: PathBuf,
     pub default_port: u16,
     pub discovery_path: PathBuf,
@@ -909,6 +913,7 @@ pub async fn diagnose_server() -> ServerDiagnostics {
         .is_none_or(server_image_is_current);
 
     ServerDiagnostics {
+        sandbox: crate::dev_env::current().diagnostic_label(),
         instance_dir: discovery::instance_dir(),
         default_port,
         discovery_path,

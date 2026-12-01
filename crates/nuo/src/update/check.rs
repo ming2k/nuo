@@ -75,17 +75,14 @@ pub fn store(path: &Path, record: &CheckRecord) {
 
 /// Whether this process should perform a background check at all.
 ///
-/// Disabled for dev builds (`NUO_DEV`), when the user opted out, and when
-/// stdout is not a terminal (headless runs and CI). A check is a courtesy, and
-/// a courtesy that runs in a pipeline is a nuisance.
+/// Disabled in dev sandboxes (`[INV-DEV-03]`, ADR-0295), when the user opted
+/// out, and when stdout is not a terminal (headless runs and CI). A check is a
+/// courtesy, and a courtesy that runs in a pipeline is a nuisance.
 pub fn enabled() -> bool {
     if std::env::var_os(DISABLE_ENV).is_some() {
         return false;
     }
-    if std::env::var("NUO_DEV").map(|v| v != "0").unwrap_or(false) {
-        return false;
-    }
-    if cfg!(debug_assertions) && std::env::var("NUO_DEV").is_err() {
+    if crate::dev_env::is_active() {
         return false;
     }
     use std::io::IsTerminal;

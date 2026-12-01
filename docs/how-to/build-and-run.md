@@ -167,7 +167,9 @@ Thread commands read or mutate server-owned state, so they need a live server (`
 
 | Variable | Effect |
 | :--- | :--- |
-| `NUO_HOME` | Instance root. Everything lives under `<dir>/nuo/{config,state,data,cache,instance}`. Must be absolute; a relative value is ignored with a warning. |
+| `NUO_HOME` | Instance root. Everything lives under `<dir>/nuo/{config,state,data,cache,instance}`. Must be absolute; a relative value is ignored with a warning. Always wins over the automatic dev sandbox ([ADR-0295](../adr/0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)). |
+| `NUO_DEV` | Force the isolated developer sandbox on any binary (`1`/`true`/`yes`/`on`); `0`/`false`/`no`/`off` disables it. A source build isolates automatically without this ([ADR-0295](../adr/0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)). |
+| `NUO_NO_DEV` | Opt out of the automatic developer sandbox so a source build targets your real instance (`1`/`true`/`yes`/`on`). |
 | `NUO_PORT` | Default server TCP port (default `9800`). An explicit `--port` still wins. |
 | `NUO_TOKEN` | Fallback bearer token for `--remote`. |
 | `RUST_LOG` | Per-target tracing filter, e.g. `RUST_LOG=nuo=debug`. Takes precedence over the built-in defaults. |
@@ -175,6 +177,8 @@ Thread commands read or mutate server-owned state, so they need a live server (`
 | `NUO_LOG_RETENTION` | Number of rotated log files kept. |
 
 Provider credentials are per connection, not a global environment contract — see [step 2](#2-connect-a-provider-on-first-run).
+
+Boolean flags are parsed case-insensitively and totally: unset or empty means *absent*, `0`/`false`/`no`/`off` mean *off*, and any other non-empty value means *on*.
 
 ---
 
@@ -188,6 +192,8 @@ NUO_HOME=/tmp/nuo-sandbox NUO_PORT=9900 nuo status
 ```
 
 This is the supported shape for a second account, a test workspace, or a throwaway run. Deleting the directory removes all of that instance's state.
+
+An installed release binary targets your real instance unless `NUO_HOME` says otherwise. A **source build never does**: `cargo run -p nuo`, `cargo run --release -p nuo`, and `./target/{debug,release}/nuo` all resolve an isolated per-checkout sandbox under the platform state directory, so a local build can never take over a running production daemon ([ADR-0295](../adr/0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)).
 
 ---
 

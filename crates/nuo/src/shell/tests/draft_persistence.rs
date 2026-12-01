@@ -296,29 +296,29 @@ fn sealing_parks_the_stashed_draft_not_a_recalled_history_row() {
     );
 }
 
-/// The input-injection sheet borrows the composer line through the same stash,
-/// so the user's staged attachments survive the borrow.
+/// The input-injection sheet owns its own dedicated `HumanState::stdin_input`
+/// buffer (ADR-0294 `[INV-INPUT-01]`) and never borrows, stashes, or touches
+/// `ComposerState::input` or its staged attachments.
 #[test]
-fn the_input_injection_sheet_borrows_the_line_without_dropping_attachments() {
+fn the_input_injection_sheet_never_touches_composer_draft_or_attachments() {
     let (mut app, _tmp) = thread_app();
     app.composer.input = "before the sheet".to_string();
     app.composer.cursor_position = 6;
     app.composer.pending_text_pastes = vec!["a large paste".to_string()];
 
-    app.park_input_draft();
-    assert_eq!(app.composer.input, "");
-    assert!(app.has_stashed_draft());
+    app.human.stdin_input = "secret-password".to_string();
+    app.human.stdin_cursor = 15;
+    app.human.clear_stdin_input();
 
-    // The sheet's own text, then dismissal.
-    app.composer.input = "the sheet's answer".to_string();
-    app.restore_input_draft();
-
+    assert!(app.human.stdin_input.is_empty());
+    assert_eq!(app.human.stdin_cursor, 0);
+    assert!(!app.has_stashed_draft());
     assert_eq!(app.composer.input, "before the sheet");
     assert_eq!(app.composer.cursor_position, 6);
     assert_eq!(
         app.composer.pending_text_pastes,
         vec!["a large paste".to_string()],
-        "the borrow must not discard staged payloads"
+        "stdin input must never touch staged composer payloads"
     );
 }
 
