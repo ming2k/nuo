@@ -139,7 +139,7 @@ fn inv_focus_01_shift_tab_is_the_only_explicit_crossing() {
     let declared: Vec<Key> = COMMAND_REGISTRY
         .iter()
         .filter(|spec| spec.id == CommandId::ToggleFocusPlane)
-        .flat_map(|spec| spec.bindings.iter().copied())
+        .flat_map(|spec| spec.bindings.iter().map(|binding| binding.first_key()))
         .collect();
     assert_eq!(
         declared,
@@ -150,9 +150,9 @@ fn inv_focus_01_shift_tab_is_the_only_explicit_crossing() {
         if spec.scope != Scope::Global || spec.id == CommandId::ToggleFocusPlane {
             continue;
         }
-        for key in spec.bindings {
+        for key in spec.bindings.iter().flat_map(|binding| binding.keys()) {
             assert_ne!(
-                *key,
+                key,
                 Key::BACKTAB,
                 "another global command ({:?}) claims the crossing chord",
                 spec.id

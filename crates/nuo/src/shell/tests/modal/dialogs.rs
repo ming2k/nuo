@@ -323,29 +323,9 @@ fn help_dialog_scroll_and_footer_click_lifecycle() {
         app.surfaces.surfaces.put_active_view(ent);
     }
 
-    // `→` points the card at the full All reference and resets scroll; `←`
-    // points it back at the contextual Now card (ADR-0272 §1).
-    app.surfaces
-        .surfaces
-        .dlg_mut::<crate::shell::surfaces::HelpDialog>()
-        .scroll = 4;
-    for (show_all, expected) in [(true, true), (false, false)] {
-        if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-            let outcome = ent.handle_input(
-                &crate::shell::input::InputAction::HelpSetAll { show_all },
-                &mut app,
-                "",
-            );
-            assert_eq!(outcome, crate::shell::surfaces::DialogOutcome::Consumed);
-            app.surfaces.surfaces.put_active_view(ent);
-        }
-        let help_dlg = app
-            .surfaces
-            .surfaces
-            .dlg::<crate::shell::surfaces::HelpDialog>();
-        assert_eq!(help_dlg.show_all, expected);
-        assert_eq!(help_dlg.scroll, 0);
-    }
+    // `→` opens the sovereign reference tab, which is a scene transition, not
+    // an in-dialog view flag (ADR-0288). Dialog-internal input therefore has no
+    // `HelpSetAll` verb left to test here.
 }
 
 /// ADR-0047 [INV-SURFACE-07]: DialogView entities autonomously handle spatial

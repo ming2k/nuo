@@ -1761,6 +1761,47 @@ fn draw_scene(
             app.surfaces.tab_shimmer_active = rects.tab_shimmer_active;
             Some(rects.area)
         }
+        SceneKind::Help => {
+            let rects = crate::shell::overlays::help_scene::draw_help_scene(
+                f,
+                crate::shell::overlays::help_scene::HelpSceneProps {
+                    state: &mut app.surfaces.help_reference,
+                    tab_bar: Some(render::TabBarProps {
+                        items: &tab_items,
+                        active_tab: app.surfaces.surfaces.active_tab_index(),
+                        unread_faults: scene_unread_faults,
+                        ..tab_hover
+                    }),
+                    lifecycle_status: server_lifecycle.as_deref(),
+                },
+                &app.surfaces.theme,
+            );
+            if let Some(rect) = rects.tab_bar_rect {
+                ui.mount(UiKey::TabBar, rect);
+            }
+            for (idx, tab_rect) in &rects.tab_rects {
+                ui.mount(UiKey::TabBarItem(*idx), *tab_rect);
+            }
+            mount_tab_lifecycle_rects(ui, &rects.tab_close_rects, rects.tab_add_rect);
+            if let Some(rect) = rects.tab_prev_rect {
+                ui.mount(UiKey::TabBarPrev, rect);
+            }
+            if let Some(rect) = rects.tab_next_rect {
+                ui.mount(UiKey::TabBarNext, rect);
+            }
+            if let Some(rect) = rects.tab_overflow_rect {
+                ui.mount(UiKey::TabBarOverview, rect);
+            }
+            if let Some(rect) = rects.tab_notices_rect {
+                ui.mount(UiKey::NoticesBadge, rect);
+            }
+            if let Some(rect) = rects.tab_help_rect {
+                ui.mount(UiKey::TabBarHelp, rect);
+            }
+            app.surfaces.tab_reveal_active = rects.tab_reveal_active;
+            app.surfaces.tab_shimmer_active = rects.tab_shimmer_active;
+            Some(rects.area)
+        }
         SceneKind::Thread | SceneKind::Subagent => None,
     };
 

@@ -242,7 +242,11 @@ pub(crate) fn enter_scene(
         }
         // The log scene reads state the transcript already holds; entering it
         // asks the backend for nothing.
-        SceneKind::CommandLog | SceneKind::Diff | SceneKind::Thread | SceneKind::Subagent => None,
+        SceneKind::CommandLog
+        | SceneKind::Diff
+        | SceneKind::Help
+        | SceneKind::Thread
+        | SceneKind::Subagent => None,
     };
     if let Some(request) = request
         && !app.send_intent(request)

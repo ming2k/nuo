@@ -365,7 +365,7 @@ fn composer_internals_and_dead_rows_are_not_offered() {
         "cmd.OpenModels",
         "cmd.OpenConnections",
         "cmd.Quit",
-        "cmd.NewTab",
+        "cmd.NewThread",
     ] {
         find(&p, key);
     }

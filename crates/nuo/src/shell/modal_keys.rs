@@ -213,10 +213,7 @@ pub(crate) fn resolve_modal_key(
                     // which way the card moves. `Tab` stays inert here: it is
                     // the composer's steer/follow-up verb, and the card prints it.
                     KeyCode::Right => {
-                        return Some(InputAction::HelpSetAll { show_all: true });
-                    }
-                    KeyCode::Left => {
-                        return Some(InputAction::HelpSetAll { show_all: false });
+                        return Some(InputAction::OpenHelpReference);
                     }
                     KeyCode::Up | KeyCode::Char('k') => return Some(InputAction::ScrollUp),
                     KeyCode::Down | KeyCode::Char('j') => return Some(InputAction::ScrollDown),

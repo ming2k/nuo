@@ -523,6 +523,59 @@ const DASHBOARD: &[Verb] = &[
     .keywords("terminate end"),
 ];
 
+const HELP: &[Verb] = &[
+    verb(
+        "help.filter",
+        "Filter help",
+        "Narrow the reference by label, chord, owner or detail",
+        Key::plain('/'),
+        InputAction::HelpFilterOpen,
+    )
+    .now()
+    .keywords("search find"),
+    verb(
+        "help.facet",
+        "Next section",
+        "Cycle All, Tabs, Global, Scene, Dialogs and Slash",
+        Key::TAB,
+        InputAction::HelpFacetNext,
+    )
+    .now()
+    .keywords("section cycle"),
+    verb(
+        "help.details",
+        "Toggle details",
+        "Expand the selected row's description and precondition",
+        Key::ENTER,
+        InputAction::HelpToggleDetail,
+    )
+    .now()
+    .keywords("expand inspect"),
+    verb(
+        "help.top",
+        "Jump to start",
+        "Move the selection to the first row",
+        Key::HOME,
+        InputAction::HelpSelectFirst,
+    ),
+    verb(
+        "help.bottom",
+        "Jump to end",
+        "Move the selection to the last row",
+        Key::END,
+        InputAction::HelpSelectLast,
+    ),
+    verb(
+        "help.close",
+        "Close help",
+        "Leave the reference and return to the previous tab",
+        Key::ESC,
+        InputAction::CloseHelpScene,
+    )
+    .now()
+    .keywords("close leave"),
+];
+
 const SETTINGS: &[Verb] = &[
     verb(
         "settings.activate",
@@ -560,6 +613,7 @@ pub(crate) fn scene_verbs(scene: SceneKind) -> &'static [&'static [Verb]] {
         SceneKind::Diff => &[DIFF],
         SceneKind::Dashboard => &[DASHBOARD],
         SceneKind::Settings => &[SETTINGS],
+        SceneKind::Help => &[HELP],
     }
 }
 

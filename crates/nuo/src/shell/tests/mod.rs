@@ -243,6 +243,7 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             color_scheme: "zen".to_string(),
             custom_color_scheme: nuo_ui_primitives::ColorSchemeConfig::default(),
             click_outside_dismiss: false,
+            help_reference: Default::default(),
             key_overrides: crate::shell::keymap::GlobalOverrides::default(),
             surface_overrides: crate::shell::keymap::SurfaceOverrides::default(),
             copy_toast_until: None,
@@ -486,3 +487,17 @@ mod trust_review;
 mod turn_header_time;
 mod verb_and_instance_baseline;
 mod view_state;
+
+#[test]
+fn keybinding_warnings_are_visible_as_a_startup_notice() {
+    let mut app = new_app_for_relay_tests();
+    crate::shell::record_keybinding_warnings(
+        &mut app,
+        &["keybinding `new_tab` ignored: use `new_thread`".to_string()],
+    );
+    assert!(
+        app.surfaces.notice_toast_message.contains("new_thread"),
+        "ignored keybindings must surface a notice, got {:?}",
+        app.surfaces.notice_toast_message
+    );
+}

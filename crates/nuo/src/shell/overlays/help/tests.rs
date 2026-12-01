@@ -60,11 +60,11 @@ fn ctx(scene: SceneKind) -> PaletteContext {
 }
 
 fn now_text(ctx: &PaletteContext) -> String {
-    lines_text(&build_help_lines(ctx, false, 60, &Theme::default()))
+    lines_text(&build_help_lines(ctx, 60, &Theme::default()))
 }
 
 fn all_text(ctx: &PaletteContext) -> String {
-    lines_text(&build_help_lines(ctx, true, 90, &Theme::default()))
+    lines_text(&build_reference_lines(ctx, 90, &Theme::default()))
 }
 
 // ------------------------------------------------------------------ [05] gating
@@ -201,9 +201,9 @@ fn all_lists_every_bound_registry_command() {
     for spec in all_commands() {
         let bound = probe
             .global_keys
-            .effective_binding(spec.id)
+            .effective_binding_display(spec.id)
             .or_else(|| spec.bindings.first().copied());
-        let Some(shown) = bound.and_then(chord) else {
+        let Some(shown) = bound.and_then(Binding::display) else {
             continue;
         };
         assert!(
@@ -214,14 +214,14 @@ fn all_lists_every_bound_registry_command() {
     }
 }
 
-/// Slash discoverability comes from the registry, so a new trigger is listed
-/// without anyone editing the card.
+/// Slash discoverability is the union of the routing table and the registry, so
+/// a new client route or command alias is listed without editing the card.
 #[test]
-fn all_lists_every_single_word_slash_trigger() {
+fn reference_lists_every_canonical_slash() {
     let text = all_text(&ctx(SceneKind::Thread));
-    for spec in all_commands() {
-        let Some(slash) = spec.slash else { continue };
-        if slash.contains(' ') {
+    for route in crate::shell::action_routes::ROUTES {
+        let slash = route.canonical();
+        if slash.is_empty() || slash.contains(' ') {
             continue;
         }
         assert!(
@@ -229,6 +229,32 @@ fn all_lists_every_single_word_slash_trigger() {
             "`{slash}` missing from the index:\n{text}"
         );
     }
+    // Multi-word spellings keep their arguments visible instead of being
+    // folded into a single-word index.
+    for slash in ["/queue block", "/queue clear", "/permissions clear"] {
+        assert!(
+            text.contains(slash),
+            "`{slash}` is routed but missing from the index:\n{text}"
+        );
+    }
+
+    // These are client-owned workspace routes with no `CommandSpec::slash`;
+    // they were exactly the spellings an index built from the registry missed.
+    for slash in ["/help", "/dashboard", "/settings", "/close"] {
+        assert!(
+            text.contains(slash),
+            "`{slash}` is routed but missing from the index:\n{text}"
+        );
+    }
+}
+
+/// The card can name itself: `F1` is a registry command too, so the reader can
+/// see how to get back here instead of only how to leave.
+#[test]
+fn all_lists_the_help_command_itself() {
+    let text = all_text(&ctx(SceneKind::Thread));
+    assert!(text.contains("F1"), "help chord missing:\n{text}");
+    assert!(text.contains("Help"), "help command missing:\n{text}");
 }
 
 /// A remap moves the painted chord, everywhere, with no second copy to update.
@@ -270,8 +296,12 @@ fn every_row_carries_exactly_one_canonical_chord() {
         SceneKind::Diff,
         SceneKind::Subagent,
     ] {
-        for show_all in [false, true] {
-            let lines = build_help_lines(&ctx(scene), show_all, 90, &Theme::default());
+        for reference in [false, true] {
+            let lines = if reference {
+                build_reference_lines(&ctx(scene), 90, &Theme::default())
+            } else {
+                build_help_lines(&ctx(scene), 90, &Theme::default())
+            };
             for line in &lines {
                 let raw = line_text(line);
                 let Some(cell) = key_cell(&raw) else { continue };
@@ -316,22 +346,26 @@ fn zero_indentation_and_zero_middle_dot_across_every_scene_and_view() {
         SceneKind::CommandLog,
         SceneKind::Diff,
     ] {
-        for show_all in [false, true] {
+        for reference in [false, true] {
             let probe = ctx(scene);
             // 44 forces `All` to stack, so every line is a first-column line
             // and "no leading indent" is checkable without the second column's
             // deliberate offset confusing it.
-            let lines = build_help_lines(&probe, show_all, 44, &theme);
+            let lines = if reference {
+                build_reference_lines(&probe, 44, &theme)
+            } else {
+                build_help_lines(&probe, 44, &theme)
+            };
             for line in &lines {
                 let raw = line_text(line);
                 assert!(
                     !raw.contains('\u{00B7}'),
-                    "prohibited separator glyph in {scene:?} (all={show_all}): {raw:?}"
+                    "prohibited separator glyph in {scene:?} (all={reference}): {raw:?}"
                 );
                 if !raw.is_empty() {
                     assert!(
                         !raw.starts_with(' '),
-                        "unexpected leading indent in {scene:?} (all={show_all}): {raw:?}"
+                        "unexpected leading indent in {scene:?} (all={reference}): {raw:?}"
                     );
                 }
             }
@@ -339,95 +373,36 @@ fn zero_indentation_and_zero_middle_dot_across_every_scene_and_view() {
     }
 }
 
-/// In the two-column layout only the *first* cell of a row starts at column 0;
-/// the second cell is padded by design. What must not happen is a body that is
-/// In the two-column layout only a row's *own* cell starts at column 0; a
-/// right-hand cell is padded by design. What must not happen is a body whose
-/// left column is globally indented — so the header and every row that has a
-/// left cell start at 0.
+/// The reference is one column, flush left at every width.
 #[test]
-fn the_two_column_layout_still_starts_flush_left() {
+fn reference_starts_flush_left_in_one_column() {
     let theme = Theme::default();
     for scene in [SceneKind::Thread, SceneKind::Subagent, SceneKind::Diff] {
         let probe = ctx(scene);
-        let (left, right) = build_all_columns(&probe);
-        let painted: Vec<String> = build_help_lines(&probe, true, 92, &theme)
+        let painted: Vec<String> = build_reference_lines(&probe, 92, &theme)
             .iter()
             .map(line_text)
             .collect();
-
-        let header_idx = painted
-            .iter()
-            .position(|raw| !raw.is_empty())
-            .expect("body");
-        assert!(
-            !painted[header_idx].starts_with(' '),
-            "{scene:?}: {:?}",
-            painted[header_idx]
-        );
-
-        // Rows begin after the header and the blank line that follows it.
-        let mut idx = header_idx + 1;
-        while painted.get(idx).is_some_and(|raw| raw.is_empty()) {
-            idx += 1;
-        }
-        for row in &left.rows {
-            let Some(raw) = painted.get(idx) else { break };
+        for raw in painted.iter().filter(|raw| !raw.is_empty()) {
             assert!(
-                raw.starts_with(&row.key),
-                "{scene:?} row `{}` must start at column 0: {raw:?}",
-                row.key
-            );
-            idx += 1;
-        }
-        // And the right column really is painted on the same rows.
-        if !right.rows.is_empty() && !left.rows.is_empty() {
-            assert!(
-                painted
-                    .get(header_idx + 1)
-                    .is_some_and(|raw| raw.contains(&right.rows[0].key)),
-                "{scene:?}: the second column must share the first row"
+                !raw.starts_with(' '),
+                "{scene:?}: a reference line is indented: {raw:?}"
             );
         }
     }
 }
 
 #[test]
-fn narrow_body_trim_keeps_the_keycap_whole_and_marks_the_loss() {
+fn reference_names_the_tab_global_and_slash_sections_at_every_width() {
     let theme = Theme::default();
     let probe = ctx(SceneKind::Thread);
-    for body_width in [30usize, 20] {
-        for show_all in [false, true] {
-            let lines = build_help_lines(&probe, show_all, body_width, &theme);
-            for line in &lines {
-                let raw = line_text(line);
-                assert!(
-                    line.width() <= body_width.max(1),
-                    "line exceeds the body at {body_width} ({show_all}): {raw:?}"
-                );
-            }
-            assert!(
-                lines_text(&lines).contains('…'),
-                "a trimmed label must end in an ellipsis ({show_all})"
-            );
-        }
+    for width in [44, 90, 120] {
+        let text = lines_text(&build_reference_lines(&probe, width, &theme));
+        assert!(text.contains("Tabs"), "{width}: {text}");
+        assert!(text.contains("Global"), "{width}: {text}");
+        assert!(text.contains("Slash"), "{width}: {text}");
+        assert!(text.contains("Alt-1..9"), "{width}: {text}");
     }
-}
-
-#[test]
-fn all_view_uses_two_columns_when_wide_and_stacks_when_narrow() {
-    let theme = Theme::default();
-    let probe = ctx(SceneKind::Thread);
-    let wide = build_help_lines(&probe, true, 90, &theme);
-    let narrow = build_help_lines(&probe, true, 44, &theme);
-    assert!(
-        wide.len() < narrow.len(),
-        "wide ({}) should take fewer rows than narrow ({})",
-        wide.len(),
-        narrow.len()
-    );
-    assert!(line_text(&wide[0]).contains("Thread"));
-    assert!(line_text(&wide[0]).contains("Workspace"));
 }
 
 // -------------------------------------------------------------- [07] chrome
@@ -436,8 +411,8 @@ fn all_view_uses_two_columns_when_wide_and_stacks_when_narrow() {
 fn footer_never_degrades_to_the_f1_overflow_token() {
     for width in 12u16..=120 {
         for overflows in [false, true] {
-            for show_all in [false, true] {
-                let hints = footer_hints(width as usize, overflows, show_all);
+            for can_open in [false, true] {
+                let hints = footer_hints(width as usize, overflows, can_open);
                 assert!(!hints.is_empty());
                 let painted =
                     nuo_ui_primitives::primitives::modal_footer_text(&hints, width as usize);
@@ -457,12 +432,12 @@ fn footer_never_degrades_to_the_f1_overflow_token() {
 #[test]
 fn narrow_terminal_paints_the_card_whole() {
     let probe = ctx(SceneKind::Thread);
-    for show_all in [false, true] {
+    for _ in [false, true] {
         let mut terminal =
             graticule::TestTerminal::new(nuo_ui_primitives::design::MIN_TERMINAL_COLS, 24);
         let mut scroll = 0;
         terminal.draw(|f| {
-            draw_help_modal(f, &probe, show_all, &mut scroll, &Theme::default());
+            draw_help_modal(f, &probe, &mut scroll, &Theme::default());
         });
         let screen = buffer_text(&terminal);
         assert!(!screen.contains("F1 more"), "{screen}");
@@ -472,14 +447,14 @@ fn narrow_terminal_paints_the_card_whole() {
 }
 
 #[test]
-fn footer_names_the_view_toggle_that_is_available() {
-    let now = footer_hints(60, false, false);
-    let all = footer_hints(60, false, true);
-    assert!(now.iter().any(|h| h.key == "→"));
-    assert!(all.iter().any(|h| h.key == "←"));
+fn footer_offers_the_reference_only_when_it_can_open() {
+    let closed = footer_hints(60, false, false);
+    let open = footer_hints(60, false, true);
+    assert!(open.iter().any(|h| h.key == "→" && h.label == "full help"));
+    assert!(!closed.iter().any(|h| h.key == "→"));
     // `Tab` is the composer's steer verb and is printed on the card, so it can
-    // never also be the view toggle.
-    assert!(!now.iter().chain(all.iter()).any(|h| h.key == "Tab"));
+    // never also be a card action.
+    assert!(!open.iter().chain(closed.iter()).any(|h| h.key == "Tab"));
 }
 
 #[test]
@@ -490,7 +465,7 @@ fn help_modal_renders_compactly_and_drops_the_retired_click_hint() {
     fresh.has_messages = false;
     let mut bounds = Rect::default();
     terminal.draw(|f| {
-        bounds = draw_help_modal(f, &fresh, false, &mut scroll, &Theme::default());
+        bounds = draw_help_modal(f, &fresh, &mut scroll, &Theme::default());
     });
     assert!(
         bounds.height <= 16,
@@ -499,7 +474,7 @@ fn help_modal_renders_compactly_and_drops_the_retired_click_hint() {
     );
     let screen = buffer_text(&terminal);
     assert!(!screen.contains("Key/Click"), "{screen}");
-    assert!(screen.contains("all shortcuts"), "{screen}");
+    assert!(screen.contains("full help"), "{screen}");
     // Nothing overflowed, so nothing may advertise scrolling.
     assert!(!screen.contains("scroll"), "{screen}");
 }
@@ -510,17 +485,49 @@ fn help_modal_renders_compactly_and_drops_the_retired_click_hint() {
 fn subtitle_uses_the_thread_title_or_the_scene_alone() {
     let mut titled = ctx(SceneKind::Thread);
     titled.thread_label = Some("fix auth retry".to_string());
-    assert_eq!(subtitle(&titled, false), "Thread  fix auth retry");
+    assert_eq!(subtitle(&titled), "Thread  fix auth retry");
 
     let mut untitled = ctx(SceneKind::Thread);
     untitled.thread_label = None;
-    assert_eq!(subtitle(&untitled, false), "Thread");
+    assert_eq!(subtitle(&untitled), "Thread");
 
     // A non-ASCII title must not be sliced by bytes anywhere on the path.
     let mut unicode = ctx(SceneKind::Thread);
     unicode.thread_label = Some("修复登录".to_string());
-    assert_eq!(subtitle(&unicode, false), "Thread  修复登录");
+    assert_eq!(subtitle(&unicode), "Thread  修复登录");
 
     // Sanity: no id tail survives in any shape.
-    assert!(!subtitle(&titled, false).contains('#'));
+    assert!(!subtitle(&titled).contains('#'));
+}
+
+/// Every dialog with a verb table reaches the reference, so the page is a
+/// catalog of the whole terminal, not only the scene the reader came from.
+#[test]
+fn reference_lists_every_dialog_with_verbs() {
+    let text = all_text(&ctx(SceneKind::Thread));
+    for dialog in crate::shell::surfaces::DialogKind::ALL {
+        let verbs = crate::shell::palette::verbs::dialog_verbs(dialog);
+        if verbs.is_empty() {
+            continue;
+        }
+        assert!(
+            text.contains(dialog.label()),
+            "dialog {:?} is missing from the reference:\n{text}",
+            dialog
+        );
+    }
+}
+
+/// The reference explains an unmet precondition instead of hiding the verb.
+#[test]
+fn reference_shows_the_reason_a_verb_cannot_act() {
+    let mut probe = ctx(SceneKind::Thread);
+    probe.focus = FocusPlane::Transcript;
+    probe.state.has_focused_entry = false;
+    let text = all_text(&probe);
+    assert!(text.contains("Copy entry"), "{text}");
+    assert!(
+        text.contains("highlight an entry first (Ctrl-p)"),
+        "the reference must explain the unmet precondition:\n{text}"
+    );
 }

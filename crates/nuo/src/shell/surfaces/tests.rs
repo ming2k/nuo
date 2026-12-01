@@ -124,11 +124,9 @@ fn ephemeral_switcher_resets_on_pop() {
 fn help_reopens_on_the_contextual_now_card() {
     let mut router = SurfaceRouter::new();
     router.present_dialog(DialogKind::Help);
-    router.dlg_mut::<HelpDialog>().show_all = true;
     router.dlg_mut::<HelpDialog>().scroll = 6;
     router.pop_overlay();
     router.present_dialog(DialogKind::Help);
-    assert!(!router.dlg::<HelpDialog>().show_all);
     assert_eq!(router.dlg::<HelpDialog>().scroll, 0);
 }
 
@@ -458,4 +456,32 @@ fn test_tab_mru_history_lifecycle_and_fallback() {
     assert_eq!(closed.unwrap().kind, TabKind::Dashboard);
     assert!(router.tabs().is_empty());
     assert_eq!(router.active_tab_index(), 0);
+}
+
+#[test]
+fn help_tab_is_a_singleton_peer_that_accepts_only_help() {
+    // ADR-0288 `[INV-TAB-21]`.
+    let mut router = SurfaceRouter::new();
+    router.open_tab(ClientTab::help());
+    router.open_tab(ClientTab::help());
+    assert_eq!(
+        router
+            .tabs()
+            .iter()
+            .filter(|t| matches!(t.kind, TabKind::Help))
+            .count(),
+        1,
+        "Help is a singleton peer"
+    );
+    assert!(ClientTab::help().accepts_scene(SceneKind::Help));
+    assert!(!ClientTab::help().accepts_scene(SceneKind::Thread));
+    assert!(!ClientTab::help().accepts_scene(SceneKind::Settings));
+    assert_eq!(ClientTab::help().current_scene(), SceneKind::Help);
+}
+
+#[test]
+fn thread_tabs_never_accept_the_help_scene() {
+    let mut thread = ClientTab::thread("t1", Some("fix auth"));
+    assert!(!thread.push_scene(SceneKind::Help));
+    assert_eq!(thread.current_scene(), SceneKind::Thread);
 }

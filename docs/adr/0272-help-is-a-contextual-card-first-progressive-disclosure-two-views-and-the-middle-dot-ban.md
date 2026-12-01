@@ -1,10 +1,10 @@
 ---
 id: ADR-0272
 title: "Help Is a Contextual Card First: Progressive Disclosure Two Views and the Middle-Dot Ban"
-status: accepted
+status: superseded
 date: 2026-12-01
 scope: tui/overlays, tui/surfaces, tui/input, ui-primitives, docs/reference
-superseded_by: null
+superseded_by: ADR-0288
 amends:
   - "[ADR-0151](0151-command-domain-orthogonality-sovereign-tab-navigation-and-help-modal-purification.md) (§2 `[INV-PLANE-02]`: the modal stays a pure read-only reference, now with an in-modal view toggle; §3 `[INV-PLANE-03]`: one canonical chord per action, now also rendered once per fact)"
   - "[ADR-0245](0245-tabbar-elastic-help-portal-and-in-situ-progressive-disclosure.md) (extends in-situ progressive disclosure from chrome into the dialog body itself)"
@@ -13,7 +13,9 @@ negative_knowledge: true
 
 # 0272. Help Is a Contextual Card First: Progressive Disclosure, Two Views, and the Middle-Dot Ban
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0288](0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)
+  (the contextual card stands; the in-modal two-view reference is retired in
+  favor of the sovereign Help reference tab)
 - **Date**: 2026-12-01
 - **Amends**: [ADR-0151](0151-command-domain-orthogonality-sovereign-tab-navigation-and-help-modal-purification.md),
   [ADR-0245](0245-tabbar-elastic-help-portal-and-in-situ-progressive-disclosure.md)

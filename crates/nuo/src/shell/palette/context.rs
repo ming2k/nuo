@@ -95,6 +95,7 @@ impl PaletteContext {
                     ),
                     TabKind::Dashboard => ("Dashboard".to_string(), "tab:dashboard".to_string()),
                     TabKind::Settings => ("Settings".to_string(), "tab:settings".to_string()),
+                    TabKind::Help => ("Help".to_string(), "tab:help".to_string()),
                 };
                 TabRef {
                     index,
@@ -119,6 +120,16 @@ impl PaletteContext {
                 queue_count: app.outbox_total(),
                 has_session: app.has_session(),
                 scene: app.current_scene(),
+                has_pending_interaction: app.surfaces.surfaces.overlay_stack().iter().any(
+                    |entry| {
+                        !matches!(
+                            entry.overlay,
+                            OverlaySurface::Dialog(DialogKind::Palette)
+                                | OverlaySurface::Dialog(DialogKind::Help)
+                        )
+                    },
+                ) || app.surfaces.surfaces.active_sheet().is_some()
+                    || app.trust_review_open(),
             },
             focus: app.threads.focus.plane(),
             settings_detail: app.surfaces.config_focus

@@ -51,6 +51,12 @@ const NOT_GALLERIED: &[(&str, &str)] = &[
          covered by the painted-row assertions in `overlays/help/tests.rs`",
     ),
     (
+        "draw_help_scene",
+        "input is the Help reference's captured `PaletteContext` snapshot plus the \
+         live TabBar projection; covered by the painted-row assertions in \
+         `overlays/help_scene.rs`",
+    ),
+    (
         "draw_command_log_scene",
         "input is a `CommandLog` decoded from a specific tool-step payload",
     ),

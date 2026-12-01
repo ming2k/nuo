@@ -20,6 +20,7 @@ pub mod dashboard;
 pub mod dialog_keys;
 pub mod diff_viewer;
 pub mod help;
+pub mod help_scene;
 pub mod history;
 pub mod mcp;
 pub mod notices;

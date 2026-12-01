@@ -270,8 +270,9 @@ impl ContentModalSpec {
     pub const CUSTOM_PROVIDER: Self = Self::new(72, 8, 80);
     pub const PERMISSIONS: Self = Self::new(72, 7, 80);
     pub const SKILLS: Self = Self::new(72, 7, 80);
-    /// Contextual Help card (`Now` view): compact width capped so a short
-    /// context-aware cheat sheet never sprawls across a wide viewport. The
+    /// Contextual Help card: compact width capped so a short context-aware
+    /// cheat sheet never sprawls across a wide viewport. The complete
+    /// reference is the sovereign `SceneKind::Help` tab (ADR-0288). The
     /// 40-column floor keeps the key column and its label legible at
     /// `MIN_TERMINAL_COLS`, where 58% would be 25 columns.
     pub const HELP: Self = Self {
@@ -286,21 +287,6 @@ impl ContentModalSpec {
         max_width_cols: Some(56),
         min_width_cols: Some(40),
     };
-    /// Expanded Help reference (`All` view): wide enough for two balanced
-    /// columns on wide terminals, stacking cleanly into one on narrow screens.
-    pub const HELP_ALL: Self = Self {
-        spec: ModalSpec {
-            width_percent: 80,
-            header: true,
-            footer: true,
-        },
-        min_rows: 9,
-        max_viewport_percent: 94,
-        max_height_rows: None,
-        max_width_cols: Some(92),
-        min_width_cols: Some(40),
-    };
-
     pub const fn modal_spec(self) -> ModalSpec {
         self.spec
     }

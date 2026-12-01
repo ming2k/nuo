@@ -20,21 +20,6 @@ pub(super) fn input_dialog(
 ) -> DialogOutcome {
     use InputAction as A;
 
-    // Point the Help card at the `Now` or `All` view (ADR-0272).
-    if let A::HelpSetAll { show_all } = action
-        && view.kind() == DialogKind::Help
-    {
-        let e = view
-            .as_any_mut()
-            .downcast_mut::<HelpDialog>()
-            .expect("kind");
-        if e.show_all != *show_all {
-            e.show_all = *show_all;
-            e.scroll = 0;
-        }
-        return DialogOutcome::Consumed;
-    }
-
     // Viewport scrolling and spatial wheel delegation (ADR-0047):
     if let Some(delta) = scroll_delta(action, app) {
         return handle_dialog_scroll(view, delta);

@@ -17,17 +17,27 @@ pub enum InputAction {
     Quit,
     /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h, ADR-0131).
     OpenHelp,
-    /// Point the Help modal at one of its two views: the contextual `Now` card
-    /// (`show_all: false`) or the full `All` reference (`true`).
-    ///
-    /// A set, not a flip: `→` always means "show everything" and `←` always
-    /// means "show what applies", so the gesture never depends on the state it
-    /// lands on. The `Tab` chord is left alone — it is the composer's
-    /// steer/follow-up verb, and a second meaning inside the card that
-    /// documents it would be a lie.
-    HelpSetAll {
-        show_all: bool,
-    },
+    /// Open or focus the sovereign Help reference tab (ADR-0288).
+    OpenHelpReference,
+    /// Enter the reference tab's filter line.
+    HelpFilterOpen,
+    /// Toggle the selected row's detail, or leave the filter line.
+    HelpToggleDetail,
+    /// Move the reference selection.
+    HelpSelectPrev,
+    HelpSelectNext,
+    HelpSelectPagePrev,
+    HelpSelectPageNext,
+    HelpSelectFirst,
+    HelpSelectLast,
+    /// Append one character to the reference filter.
+    HelpFilterChar(char),
+    /// Delete the last character of the reference filter.
+    HelpFilterBackspace,
+    /// Cycle the reference tab's facet.
+    HelpFacetNext,
+    /// Close the reference tab and return via tab MRU.
+    CloseHelpScene,
     /// Jump to tab by 0-based ordinal index (Alt+1..9, ADR-0040 [INV-KEY-01]).
     SelectTab(usize),
     /// Cycle to next tab.
@@ -254,6 +264,8 @@ pub enum InputAction {
     PermissionsActivate,
     /// Clear every cached "always allow" rule. Bound to `c` in the
     /// permissions manager modal.
+    QueueClear,
+    RedrawScreen,
     PermissionsClearAll,
     /// Activate or toggle the selected item in the Settings View. Bound to `Enter` / `Space`.
     ConfigActivate,

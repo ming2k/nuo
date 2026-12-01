@@ -327,6 +327,77 @@ pub struct HumanState {
     pub permission_max_scroll: usize,
 }
 
+/// Which slice of the Help reference is shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HelpFacet {
+    #[default]
+    All,
+    Tabs,
+    Global,
+    Scene,
+    Dialogs,
+    Slash,
+}
+
+impl HelpFacet {
+    pub const ALL: [Self; 6] = [
+        Self::All,
+        Self::Tabs,
+        Self::Global,
+        Self::Scene,
+        Self::Dialogs,
+        Self::Slash,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Tabs => "Tabs",
+            Self::Global => "Global",
+            Self::Scene => "Scene",
+            Self::Dialogs => "Dialogs",
+            Self::Slash => "Slash",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Tabs,
+            Self::Tabs => Self::Global,
+            Self::Global => Self::Scene,
+            Self::Scene => Self::Dialogs,
+            Self::Dialogs => Self::Slash,
+            Self::Slash => Self::All,
+        }
+    }
+}
+
+/// The Help reference tab's per-tab state (ADR-0288).
+///
+/// `snapshot` is the frame captured when the tab was opened; once the Help
+/// scene is active the live `PaletteContext` describes Help, so a snapshot is
+/// the only honest source for "where you were".
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HelpReferenceState {
+    pub snapshot: Option<crate::shell::palette::PaletteContext>,
+    pub query: String,
+    pub facet: HelpFacet,
+    pub scroll: usize,
+    pub filtering: bool,
+    /// Selected reference row (across the filtered sections).
+    pub selected: usize,
+    /// Whether the selected row's detail is expanded.
+    pub expanded: bool,
+    /// Number of selectable rows in the current filter, written by the renderer.
+    pub row_count: usize,
+    /// Whether the next paint should scroll the selected row into view. A wheel
+    /// scroll clears it so the reader can move away from the selection.
+    pub follow_selection: bool,
+    /// Painted body height, written by the renderer so PageUp/PageDown move by
+    /// one page without a second measurement.
+    pub body_height: u16,
+}
+
 /// `surfaces` state.
 pub struct SurfacesState {
     /// Selection cursor for the **sheet/scene** surfaces (permission and
@@ -495,6 +566,8 @@ pub struct SurfacesState {
     /// resume` startup picker's click-outside still quits. Esc / Ctrl+C always
     /// close/quit regardless of this flag.
     pub click_outside_dismiss: bool,
+    /// The Help reference tab state (ADR-0288).
+    pub(crate) help_reference: HelpReferenceState,
     /// User remaps of the global chords (`[keybindings]` config).
     /// Resolution and the visible keycaps both consult it, so a remapped
     /// binding fires and advertises consistently.

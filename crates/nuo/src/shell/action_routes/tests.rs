@@ -197,3 +197,23 @@ fn an_exact_only_route_rejects_arguments() {
         InputAction::SendSlash(text) if text == "/context --json"
     ));
 }
+
+/// A multi-word row wins over its single-word parent: `/queue block` is the
+/// pause verb, not "open the queue with the argument `block`".
+#[test]
+fn multi_word_rows_precede_their_parent_route() {
+    assert!(matches!(resolve("/queue"), InputAction::OpenQueue));
+    assert!(matches!(
+        resolve("/queue block"),
+        InputAction::QueueToggleBlock
+    ));
+    assert!(matches!(resolve("/queue clear"), InputAction::QueueClear));
+    assert!(matches!(
+        resolve("/permissions"),
+        InputAction::OpenPermissions
+    ));
+    assert!(matches!(
+        resolve("/permissions clear"),
+        InputAction::PermissionsClearAll
+    ));
+}

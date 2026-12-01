@@ -395,6 +395,45 @@ impl App {
         }
     }
 
+    /// Whether opening the Help reference tab is safe: no sheet, no trust
+    /// review, and no dialog other than the Palette or the Help card is in
+    /// front (ADR-0288). Opening a tab takes sheets and would otherwise discard
+    /// a pending decision.
+    pub(crate) fn can_open_help_reference(&self) -> bool {
+        !self.surfaces.surfaces.overlay_stack().iter().any(|entry| {
+            !matches!(
+                entry.overlay,
+                crate::shell::surfaces::OverlaySurface::Dialog(
+                    crate::shell::surfaces::DialogKind::Palette
+                ) | crate::shell::surfaces::OverlaySurface::Dialog(
+                    crate::shell::surfaces::DialogKind::Help
+                )
+            )
+        }) && self.surfaces.surfaces.active_sheet().is_none()
+            && !self.trust_review_open()
+    }
+
+    /// Open or focus the Help reference tab, capturing the frame the reader
+    /// came from (ADR-0288). Returns `false` when a pending interaction would
+    /// be discarded; the caller explains why.
+    pub(crate) fn open_help_reference(&mut self) -> bool {
+        if !self.can_open_help_reference() {
+            return false;
+        }
+        self.surfaces.help_reference.snapshot =
+            Some(crate::shell::palette::PaletteContext::capture(self));
+        self.surfaces.help_reference.query.clear();
+        self.surfaces.help_reference.facet = crate::shell::app::state::HelpFacet::All;
+        self.surfaces.help_reference.scroll = 0;
+        self.surfaces.help_reference.filtering = false;
+        self.surfaces.help_reference.selected = 0;
+        self.surfaces.help_reference.expanded = false;
+        self.surfaces.help_reference.row_count = 0;
+        self.surfaces.help_reference.follow_selection = true;
+        self.open_tab(crate::shell::surfaces::ClientTab::help());
+        true
+    }
+
     /// Open or focus a client tab, running each dropped sheet's teardown (ADR-0041 [INV-TAB-07]).
     pub(crate) fn open_tab(&mut self, tab: crate::shell::surfaces::ClientTab) -> usize {
         self.park_current_thread_draft();
@@ -973,7 +1012,7 @@ impl App {
             // The log view holds no interactive state of its own: its scroll
             // and scope live on the scene state the router keeps, so leaving it
             // has nothing to tear down.
-            SceneKind::CommandLog | SceneKind::Diff => {}
+            SceneKind::CommandLog | SceneKind::Diff | SceneKind::Help => {}
             SceneKind::Thread | SceneKind::Subagent => {}
         }
     }

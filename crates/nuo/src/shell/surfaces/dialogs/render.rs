@@ -421,7 +421,6 @@ pub(super) fn render_dialog(
             Some(crate::shell::overlays::draw_help_modal(
                 frame,
                 &help_ctx,
-                d.show_all,
                 &mut d.scroll,
                 ctx.theme,
             ))

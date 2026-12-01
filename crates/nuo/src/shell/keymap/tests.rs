@@ -39,15 +39,18 @@ fn every_global_binding_has_a_resolver_handler() {
     // "hint advertised but no handler" desync — e.g. the former dead
     // Ctrl+O / Ctrl+N / top-level Ctrl+P.
     for cmd in COMMAND_REGISTRY {
-        if cmd.scope == Scope::Global && !cmd.bindings.is_empty() {
-            assert!(
-                cmd.bindings
-                    .iter()
-                    .any(|&k| resolve_global_key(k) == Some(cmd.id)),
-                "global command {:?} binding(s) are not resolvable: {:?}",
-                cmd.id,
-                cmd.bindings
-            );
+        if cmd.scope != Scope::Global {
+            continue;
+        }
+        for binding in cmd.bindings {
+            for key in binding.keys() {
+                assert_eq!(
+                    resolve_global_key(key),
+                    Some(cmd.id),
+                    "global command {:?} advertises {binding:?} but {key:?} resolves elsewhere",
+                    cmd.id
+                );
+            }
         }
     }
 }
@@ -64,11 +67,16 @@ fn no_global_binding_is_shared_between_two_commands() {
         if cmd.scope != Scope::Global {
             continue;
         }
-        for &k in cmd.bindings {
-            if let Some((_, prev)) = seen.iter().find(|(sk, _)| *sk == k) {
-                panic!("global binding {k:?} shared by {:?} and {:?}", prev, cmd.id);
+        for binding in cmd.bindings {
+            for key in binding.keys() {
+                if let Some((_, prev)) = seen.iter().find(|(sk, _)| *sk == key) {
+                    panic!(
+                        "global binding {key:?} shared by {:?} and {:?}",
+                        prev, cmd.id
+                    );
+                }
+                seen.push((key, cmd.id));
             }
-            seen.push((k, cmd.id));
         }
     }
 }
@@ -223,16 +231,18 @@ fn every_advertised_global_binding_resolves_to_its_command() {
         if cmd.scope != Scope::Global {
             continue;
         }
-        for &key in cmd.bindings {
-            assert_eq!(
-                resolve_global_key(key),
-                Some(cmd.id),
-                "registry advertises {key:?} for {:?}, but dispatch resolves it elsewhere",
-                cmd.id
-            );
+        for binding in cmd.bindings {
+            for key in binding.keys() {
+                assert_eq!(
+                    resolve_global_key(key),
+                    Some(cmd.id),
+                    "registry advertises {key:?} for {:?}, but dispatch resolves it elsewhere",
+                    cmd.id
+                );
+            }
         }
         // The display path agrees with the dispatch path.
-        let display = GlobalOverrides::default().effective_binding(cmd.id);
+        let display = GlobalOverrides::default().effective_binding_display(cmd.id);
         if !cmd.bindings.is_empty() {
             assert_eq!(
                 display,
@@ -329,22 +339,143 @@ fn all_commands_have_valid_labels_and_descriptions() {
 }
 
 #[test]
-fn find_by_slash_resolves_all_slash_triggers() {
+fn remap_revokes_the_old_chord() {
+    use std::collections::HashMap;
+    let map = HashMap::from([
+        ("close_tab".to_string(), "alt-x".to_string()),
+        ("new_thread".to_string(), "alt-n".to_string()),
+        ("dashboard".to_string(), "alt-d".to_string()),
+        ("settings".to_string(), "alt-s".to_string()),
+        ("notices".to_string(), "alt-l".to_string()),
+    ]);
+    let o = GlobalOverrides::from_config(&map);
+
     assert_eq!(
-        find_by_slash("/models").map(|c| c.id),
-        Some(CommandId::OpenModels)
+        resolve_global_key_with(Key::alt('x'), &o),
+        Some(CommandId::CloseTab)
+    );
+    assert_ne!(
+        resolve_global_key_with(Key::ALT_W, &o),
+        Some(CommandId::CloseTab)
+    );
+
+    assert_eq!(
+        resolve_global_key_with(Key::alt('n'), &o),
+        Some(CommandId::NewThread)
+    );
+    assert_ne!(
+        resolve_global_key_with(Key::ALT_T, &o),
+        Some(CommandId::NewThread)
+    );
+
+    assert_eq!(
+        resolve_global_key_with(Key::alt('d'), &o),
+        Some(CommandId::NavigateDashboard)
+    );
+    assert_ne!(
+        resolve_global_key_with(Key::ALT_0, &o),
+        Some(CommandId::NavigateDashboard)
+    );
+
+    assert_eq!(
+        resolve_global_key_with(Key::alt('s'), &o),
+        Some(CommandId::NavigateSettings)
+    );
+    assert_ne!(
+        resolve_global_key_with(Key::ALT_COMMA, &o),
+        Some(CommandId::NavigateSettings)
+    );
+
+    assert_eq!(
+        resolve_global_key_with(Key::alt('l'), &o),
+        Some(CommandId::OpenNotices)
+    );
+    assert_ne!(
+        resolve_global_key_with(Key::ALT_O, &o),
+        Some(CommandId::OpenNotices)
+    );
+}
+
+#[test]
+fn switch_tab_is_one_range_binding_and_refuses_a_single_chord_remap() {
+    for digit in '1'..='9' {
+        assert_eq!(
+            resolve_global_key(Key::alt(digit)),
+            Some(CommandId::SwitchTab),
+            "Alt-{digit} must resolve to SwitchTab"
+        );
+    }
+    assert_eq!(
+        resolve_global_key(Key::alt('0')),
+        Some(CommandId::NavigateDashboard)
+    );
+
+    let map = std::collections::HashMap::from([("switch_tab".to_string(), "alt-x".to_string())]);
+    let o = GlobalOverrides::from_config(&map);
+    assert_eq!(
+        resolve_global_key_with(Key::alt('x'), &o),
+        None,
+        "a single chord cannot express the ordinal range"
     );
     assert_eq!(
-        find_by_slash("/tools").map(|c| c.id),
-        Some(CommandId::OpenTools)
+        resolve_global_key_with(Key::alt('4'), &o),
+        Some(CommandId::SwitchTab),
+        "the range survives a refused remap"
+    );
+}
+
+#[test]
+fn tab_history_chords_are_declared_globals() {
+    assert_eq!(
+        resolve_global_key(Key::ALT_BRACKET_LEFT),
+        Some(CommandId::TabHistoryBack)
     );
     assert_eq!(
-        find_by_slash("/stats").map(|c| c.id),
-        Some(CommandId::OpenThreadStats)
+        resolve_global_key(Key::ALT_BRACKET_RIGHT),
+        Some(CommandId::TabHistoryForward)
     );
-    // ADR-0151 [INV-PLANE-01]: Workspace operations carry no slash trigger.
-    assert!(find_by_slash("/settings").is_none());
-    assert!(find_by_slash("/dashboard").is_none());
-    assert!(find_by_slash("/close").is_none());
-    assert!(find_by_slash("/commands").is_none());
+    // Readline word-skip is not stolen.
+    let alt_left = Key {
+        modifiers: KeyModifiers::ALT,
+        code: KeyCode::Left,
+    };
+    let alt_right = Key {
+        modifiers: KeyModifiers::ALT,
+        code: KeyCode::Right,
+    };
+    assert_eq!(resolve_global_key(alt_left), None);
+    assert_eq!(resolve_global_key(alt_right), None);
+}
+
+#[test]
+fn command_labels_project_their_destination() {
+    for cmd in COMMAND_REGISTRY {
+        if let Some(target) = cmd.target {
+            assert_eq!(
+                cmd.label,
+                target.label(),
+                "{:?} authors a second name for {:?}",
+                cmd.id,
+                target
+            );
+            assert_eq!(cmd.title(), target.label());
+        }
+    }
+}
+
+#[test]
+fn retired_and_invalid_keybindings_produce_a_visible_diagnostic() {
+    let map = std::collections::HashMap::from([
+        ("new_tab".to_string(), "alt-z".to_string()),
+        ("switch_tab".to_string(), "alt-y".to_string()),
+        ("close_tab".to_string(), "not-a-chord".to_string()),
+    ]);
+    let o = GlobalOverrides::from_config(&map);
+    assert!(o.is_empty());
+    let warnings = o.warnings().join("\n");
+    assert!(warnings.contains("new_thread"), "{warnings}");
+    assert!(warnings.contains("Alt-1..9"), "{warnings}");
+    assert!(warnings.contains("not a valid chord"), "{warnings}");
+    assert_eq!(resolve_global_key_with(Key::alt('z'), &o), None);
+    assert_eq!(resolve_global_key_with(Key::alt('y'), &o), None);
 }

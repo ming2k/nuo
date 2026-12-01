@@ -727,10 +727,10 @@ fn carousel_keys_reflect_live_keymap_overrides() {
         Some(crate::shell::keymap::Key::CTRL_SHIFT_P.display())
     );
 
-    // Remap command palette, steal Alt-h for NewTab, and remap OpenHistory.
+    // Remap command palette, steal Alt-h for NewThread, and remap OpenHistory.
     let global = crate::shell::keymap::GlobalOverrides::from_config(&HashMap::from([
         ("palette".to_string(), "ctrl-k".to_string()),
-        ("new_tab".to_string(), "alt-h".to_string()),
+        ("new_thread".to_string(), "alt-h".to_string()),
     ]));
     let surface = crate::shell::keymap::SurfaceOverrides::from_config(&HashMap::from([(
         "open_history".to_string(),

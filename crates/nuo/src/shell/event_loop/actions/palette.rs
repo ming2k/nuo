@@ -71,7 +71,7 @@ fn handle_tab_command(
             ActionFlow::Exit
         }
         CommandId::CloseTab => handle_close_tab(app, runtime, viewed_session_id),
-        CommandId::NewTab => {
+        CommandId::NewThread => {
             super::tabs::start_fresh_thread_bare(app);
             ActionFlow::Handled
         }
@@ -110,7 +110,7 @@ pub(crate) async fn execute_command_by_id(
             handle_esc_interrupt_with_runtime(app, runtime, commands::InterruptTarget::Primary)
                 .await;
         }
-        CommandId::Quit | CommandId::CloseTab | CommandId::NewTab => {
+        CommandId::Quit | CommandId::CloseTab | CommandId::NewThread => {
             return handle_tab_command(app, runtime, viewed_session_id, cmd_id);
         }
         CommandId::KillThread => {
@@ -180,7 +180,7 @@ pub(crate) async fn execute_command_by_id(
                 viewed_session_id,
             );
         }
-        CommandId::NavigateSession => {
+        CommandId::NavigateThread => {
             enter_scene(app, crate::shell::surfaces::SceneKind::Thread, runtime);
         }
         CommandId::NavigateDashboard => {
@@ -343,51 +343,7 @@ pub(crate) async fn execute_command_by_id(
                 std::time::Duration::from_millis(2000),
             );
         }
-        CommandId::ClearQueue => {
-            // Scoped to the viewed session and mirrored to the server:
-            // `pending_dispatch.clear()` was global (dropping every other
-            // session's local rows) *and* invisible to the driver, which kept
-            // the messages queued and sent them at the next round boundary —
-            // then restored the rows with the next snapshot.
-            //
-            // The two row classes need two verbs. `QueueClear` empties the
-            // driver's follow-up queue; a live `Steering` row is not in that
-            // queue at all, so clearing the list without cancelling it would
-            // leave the steer to land *after* the user emptied the queue — the
-            // one outcome "clear" most obviously promises not to happen. Its
-            // restore is suppressed: a clear consumes the drafts, it does not
-            // hand them back.
-            let sid = viewed_session_id.to_string();
-            let steers: Vec<String> = app
-                .composer
-                .pending_dispatch
-                .iter()
-                .filter(|item| {
-                    item.session_id == sid
-                        && item.state == crate::shell::app::QueuedDispatchState::Steering
-                })
-                .map(|item| item.id.clone())
-                .collect();
-            for input_id in steers {
-                app.send_intent(AgentRequest::CancelSteer {
-                    thread_id: sid.clone(),
-                    input_id: input_id.clone(),
-                });
-                app.composer
-                    .suppress_steer_restore
-                    .insert((sid.clone(), input_id));
-            }
-            app.composer
-                .pending_dispatch
-                .retain(|item| item.session_id != sid);
-            app.send_intent(AgentRequest::QueueClear { thread_id: sid });
-            show_local_toast(
-                app,
-                "Queue cleared",
-                false,
-                std::time::Duration::from_millis(2000),
-            );
-        }
+        CommandId::ClearQueue => clear_queue(app, viewed_session_id),
         CommandId::PermissionsClearAll => {
             let revocations = match app.threads.session_context.as_ref() {
                 Some(ctx) => ctx
@@ -421,7 +377,77 @@ pub(crate) async fn execute_command_by_id(
                 std::time::Duration::from_millis(1000),
             );
         }
+        // The palette is another entrance to the card the `F1` chord opens, so
+        // selecting the row must do what the chord does instead of falling into
+        // the no-op arm.
+        CommandId::OpenHelp => {
+            if app.active_dialog() == Some(crate::shell::surfaces::DialogKind::Help) {
+                app.dismiss_surface();
+            } else {
+                app.open_dialog(crate::shell::surfaces::DialogKind::Help);
+            }
+        }
+        CommandId::OpenHelpReference => {
+            if app.open_help_reference() {
+                return ActionFlow::Handled;
+            }
+            show_local_toast(
+                app,
+                "Finish or dismiss the pending prompt before opening the reference.",
+                true,
+                std::time::Duration::from_millis(2800),
+            );
+        }
         _ => {}
     }
     ActionFlow::Handled
+}
+
+/// Clear the viewed session's outbox (the `Ctrl-q` / palette verb).
+///
+/// Shared by the palette command and the `/queue clear` client route so the two
+/// triggers cannot diverge ([INV-VERB-02]).
+pub(crate) fn clear_queue(app: &mut App, viewed_session_id: &str) {
+    // Scoped to the viewed session and mirrored to the server:
+    // `pending_dispatch.clear()` was global (dropping every other
+    // session's local rows) *and* invisible to the driver, which kept
+    // the messages queued and sent them at the next round boundary —
+    // then restored the rows with the next snapshot.
+    //
+    // The two row classes need two verbs. `QueueClear` empties the
+    // driver's follow-up queue; a live `Steering` row is not in that
+    // queue at all, so clearing the list without cancelling it would
+    // leave the steer to land *after* the user emptied the queue — the
+    // one outcome "clear" most obviously promises not to happen. Its
+    // restore is suppressed: a clear consumes the drafts, it does not
+    // hand them back.
+    let sid = viewed_session_id.to_string();
+    let steers: Vec<String> = app
+        .composer
+        .pending_dispatch
+        .iter()
+        .filter(|item| {
+            item.session_id == sid && item.state == crate::shell::app::QueuedDispatchState::Steering
+        })
+        .map(|item| item.id.clone())
+        .collect();
+    for input_id in steers {
+        app.send_intent(AgentRequest::CancelSteer {
+            thread_id: sid.clone(),
+            input_id: input_id.clone(),
+        });
+        app.composer
+            .suppress_steer_restore
+            .insert((sid.clone(), input_id));
+    }
+    app.composer
+        .pending_dispatch
+        .retain(|item| item.session_id != sid);
+    app.send_intent(AgentRequest::QueueClear { thread_id: sid });
+    show_local_toast(
+        app,
+        "Queue cleared",
+        false,
+        std::time::Duration::from_millis(2000),
+    );
 }

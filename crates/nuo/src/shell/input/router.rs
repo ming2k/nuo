@@ -330,35 +330,11 @@ fn route_key_event(router: &mut MotionRouter<'_>, key: KeyEvent) -> InputAction 
 
     let physical_key = crate::shell::keymap::key_from_event(key);
 
-    // F1 / Alt-h opens the sovereign Help dialog (ADR-0131 [INV-HELP-03]).
-    // When an overlay is active, F1 flows down to modal dispatch for in-dialog key guidance.
-    //
-    // Help stays sovereign over the trust review for the same reason it is
-    // sovereign over every other surface: it is a read-only reference dialog that
-    // renders *above* whatever it was opened from, and nothing in it can answer a
-    // decision. Its own modal policy takes the keyboard while it is up, so the
-    // review resumes untouched when it closes.
-    if (physical_key == crate::shell::keymap::Key::F1
-        || physical_key == crate::shell::keymap::Key::ALT_H)
-        && router.dispatch.overlay.is_none()
-    {
-        return InputAction::OpenHelp;
-    }
-
     // The notice viewer owns its keys while it is open. It is painted
     // above every overlay and is not an `OverlaySurface`, so without
     // this arm its arrow keys would scroll the transcript behind it.
     if router.dispatch.notice_viewer_open {
         return notice_viewer_action(physical_key);
-    }
-
-    // Stage 5: Global Hard-Bound Shortcuts
-    // Alt+1..9 tab jump (ADR-0040 [INV-KEY-01])
-    // Alt+[ / Alt+] symmetric tab navigation history (ADR-0092 [INV-NAV-03])
-    // Alt+0 dashboard tab (ADR-0151 [INV-PLANE-04])
-    // Alt+w close tab, Alt+t new tab, Alt+o notices, Alt+, settings
-    if let Some(action) = hard_bound_global_action(key) {
-        return action;
     }
 
     // Ctrl+Q (queue), Ctrl+C (Interrupt/Quit),
@@ -486,27 +462,6 @@ fn notice_viewer_action(physical_key: crate::shell::keymap::Key) -> InputAction 
     }
 }
 
-/// Hard-bound `Alt` chords that resolve before any surface scheme.
-fn hard_bound_global_action(key: KeyEvent) -> Option<InputAction> {
-    if key.modifiers != KeyModifiers::ALT {
-        return None;
-    }
-    match key.code {
-        KeyCode::Char('[') => Some(InputAction::TabHistoryBack),
-        KeyCode::Char(']') => Some(InputAction::TabHistoryForward),
-        KeyCode::Char('0') => Some(InputAction::NavigateDashboard),
-        KeyCode::Char(c) if ('1'..='9').contains(&c) => {
-            let idx = (c as usize) - ('1' as usize);
-            Some(InputAction::SelectTab(idx))
-        }
-        KeyCode::Char('w') | KeyCode::Char('W') => Some(InputAction::CloseTab),
-        KeyCode::Char('t') | KeyCode::Char('T') => Some(InputAction::CreateNewSession),
-        KeyCode::Char('o') | KeyCode::Char('O') => Some(InputAction::OpenNotices),
-        KeyCode::Char(',') => Some(InputAction::NavigateSettings),
-        _ => None,
-    }
-}
-
 /// Registry-backed global chords, including user remaps. Some commands are
 /// top-level only; behind an overlay their guard declines and the key falls
 /// through to the modal layer.
@@ -514,10 +469,16 @@ fn registered_global_action(
     physical_key: crate::shell::keymap::Key,
     dispatch: &Dispatch,
 ) -> Option<InputAction> {
-    let cmd_id =
-        crate::shell::keymap::resolve_global_key_with(physical_key, &dispatch.key_overrides)?;
-    match cmd_id {
+    let resolved =
+        crate::shell::keymap::resolve_global_command_with(physical_key, &dispatch.key_overrides)?;
+    match resolved.id {
         crate::shell::keymap::CommandId::CommandPalette => Some(InputAction::PaletteToggle),
+        crate::shell::keymap::CommandId::OpenHelp
+            if dispatch.overlay.is_none()
+                && dispatch.scene != crate::shell::surfaces::SceneKind::Help =>
+        {
+            Some(InputAction::OpenHelp)
+        }
         crate::shell::keymap::CommandId::ToggleFocusPlane => {
             // `Shift-Tab` crosses the chat scene's peer focus planes.
             // Top level only: an overlay traps the keyboard, and
@@ -533,7 +494,15 @@ fn registered_global_action(
                 None
             }
         }
-        crate::shell::keymap::CommandId::NewTab => Some(InputAction::CreateNewSession),
+        crate::shell::keymap::CommandId::NewThread => Some(InputAction::CreateNewSession),
+        crate::shell::keymap::CommandId::SwitchTab => match resolved.key.code {
+            crate::shell::keymap::KeyCode::Char(c) if ('1'..='9').contains(&c) => {
+                Some(InputAction::SelectTab((c as usize) - ('1' as usize)))
+            }
+            _ => None,
+        },
+        crate::shell::keymap::CommandId::TabHistoryBack => Some(InputAction::TabHistoryBack),
+        crate::shell::keymap::CommandId::TabHistoryForward => Some(InputAction::TabHistoryForward),
         crate::shell::keymap::CommandId::NavigateDashboard => Some(InputAction::NavigateDashboard),
         crate::shell::keymap::CommandId::NavigateSettings => Some(InputAction::NavigateSettings),
         crate::shell::keymap::CommandId::OpenThreadStats if dispatch.overlay.is_none() => {
@@ -610,10 +579,50 @@ fn trust_review_action(code: KeyCode) -> InputAction {
 /// arbitration rule): the modal renders above it (visual order),
 /// so with both up the modal's own scheme is consulted first and
 /// the sheet's verbs are suspended until the modal closes.
+/// The Help reference tab's own key scheme (ADR-0288).
+///
+/// The page is a reading surface, so arrows/Page/Home/End scroll, `/` focuses
+/// the filter, printable characters type into it, `Tab` cycles the facet, and
+/// `Esc` steps back out (query, facet, tab). Global `Alt` chords resolve before
+/// this scheme, so `Alt-w` still closes the tab.
+fn help_scene_action(key: crate::shell::keymap::Key) -> Option<InputAction> {
+    use crate::shell::keymap::KeyCode;
+    match key.code {
+        KeyCode::Esc => Some(InputAction::CloseHelpScene),
+        KeyCode::Up => Some(InputAction::HelpSelectPrev),
+        KeyCode::Down => Some(InputAction::HelpSelectNext),
+        KeyCode::PageUp => Some(InputAction::HelpSelectPagePrev),
+        KeyCode::PageDown => Some(InputAction::HelpSelectPageNext),
+        KeyCode::Home => Some(InputAction::HelpSelectFirst),
+        KeyCode::End => Some(InputAction::HelpSelectLast),
+        KeyCode::Tab => Some(InputAction::HelpFacetNext),
+        KeyCode::Backspace => Some(InputAction::HelpFilterBackspace),
+        KeyCode::Enter => Some(InputAction::HelpToggleDetail),
+        KeyCode::Char('/') => Some(InputAction::HelpFilterOpen),
+        KeyCode::Char(c)
+            if !key
+                .modifiers
+                .contains(crate::shell::keymap::KeyModifiers::CONTROL)
+                && !key
+                    .modifiers
+                    .contains(crate::shell::keymap::KeyModifiers::ALT) =>
+        {
+            Some(InputAction::HelpFilterChar(c))
+        }
+        KeyCode::F(1) => None,
+        _ => None,
+    }
+}
+
 fn resolve_surface_action(
     router: &mut MotionRouter<'_>,
     physical_key: crate::shell::keymap::Key,
 ) -> Option<InputAction> {
+    if router.dispatch.scene == crate::shell::surfaces::SceneKind::Help
+        && router.dispatch.overlay.is_none()
+    {
+        return help_scene_action(physical_key);
+    }
     if bare_chat_surface(&router.dispatch)
         && let Some(action) = crate::shell::session::resolve_scene_key_motion(
             router.dispatch.scene,

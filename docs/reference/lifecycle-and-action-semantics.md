@@ -47,10 +47,11 @@ These actions govern the client's local tab container and apply uniformly across
 
 | Action | Shortcuts / Triggers | Semantics | Side Effects |
 | :--- | :--- | :--- | :--- |
-| **`OpenTab`** | `Alt-t` | Mounts a fresh thread in a new tab. | Client-local; requests data stream from Server. |
+| **`NewThread`** | `Alt-t` | Creates a fresh thread and mounts it in a new tab. | Client-local; requests data stream from Server. |
 | **`CloseTab`** | `Alt-w` | Closes the active tab view (**pure Detach**). | If closed tab was a thread, it continues in Autonomous Mode. Closing last tab exits client process cleanly. |
 | **`DashboardTab`** | `Alt-0` | Mounts or focuses the singleton dashboard tab. | Hub telemetry stream; zero conflict with Readline (ADR-0151). |
 | **`SettingsTab`** | `Alt-,` | Mounts or focuses the singleton settings tab. | Client configuration and appearance inspector. |
+| **`HelpTab`** | `F1` card `→`, palette “Help” | Mounts or focuses the singleton Help reference tab. | Read-only catalog; no thread state, never the sole tab. |
 | **`FocusTab`** | `Alt-1` .. `Alt-9` | Jumps directly to tab at ordinal index. | Repoints Layer 3 content projection instantly. |
 | **`TabHistory`** | `Alt-[` / `Alt-]` | Symmetric intra-tab back / forward navigation. | Navigates tab activation stack. |
 

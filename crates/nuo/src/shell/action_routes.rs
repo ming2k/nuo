@@ -162,6 +162,28 @@ fn to_quit(_text: String) -> InputAction {
     InputAction::Quit
 }
 
+fn to_focus(_text: String) -> InputAction {
+    InputAction::ToggleFocusPlane
+}
+fn to_history(_text: String) -> InputAction {
+    InputAction::OpenHistory
+}
+fn to_queue(_text: String) -> InputAction {
+    InputAction::OpenQueue
+}
+fn to_queue_block(_text: String) -> InputAction {
+    InputAction::QueueToggleBlock
+}
+fn to_permissions_clear(_text: String) -> InputAction {
+    InputAction::PermissionsClearAll
+}
+fn to_queue_clear(_text: String) -> InputAction {
+    InputAction::QueueClear
+}
+fn to_redraw(_text: String) -> InputAction {
+    InputAction::RedrawScreen
+}
+
 /// A row the client owns because it is workspace navigation, not a thread action.
 const fn client(
     spellings: &'static [&'static str],
@@ -226,6 +248,42 @@ pub static ROUTES: &[Route] = &[
         to_close_tab,
         "viewport action: closing a tab is a detach, not a thread operation (ADR-0038)",
     ),
+    client(
+        &["/focus"],
+        to_focus,
+        "focus crossing is client state; the server has no focus plane (ADR-0145)",
+    ),
+    client(
+        &["/history"],
+        to_history,
+        "prompt history is client-resident; the server never sees the draft (ADR-0247)",
+    ),
+    Route {
+        spellings: &["/queue block"],
+        target: RouteTarget::Fixed(to_queue_block),
+        args: ArgsPolicy::ExactOnly,
+        source: RouteSource::ClientOnly {
+            reason: "the pause latch is a client command mirrored to the server",
+        },
+    },
+    Route {
+        spellings: &["/queue clear"],
+        target: RouteTarget::Fixed(to_queue_clear),
+        args: ArgsPolicy::ExactOnly,
+        source: RouteSource::ClientOnly {
+            reason: "the outbox is a client surface; clearing it is a client command",
+        },
+    },
+    client(
+        &["/queue"],
+        to_queue,
+        "the outbox is a client surface over a server-held queue",
+    ),
+    client(
+        &["/redraw"],
+        to_redraw,
+        "a full repaint is client presentation state; the server has no terminal",
+    ),
     // ── Client surfaces over server-held state ────────────────────────────────────
     client(
         &["/threads", "/sessions"],
@@ -242,6 +300,14 @@ pub static ROUTES: &[Route] = &[
         to_connections,
         "the server owns the state, the client owns the surface",
     ),
+    Route {
+        spellings: &["/permissions clear"],
+        target: RouteTarget::Fixed(to_permissions_clear),
+        args: ArgsPolicy::ExactOnly,
+        source: RouteSource::ClientOnly {
+            reason: "a bulk revocation is a client management surface",
+        },
+    },
     client(
         &["/permissions"],
         to_permissions,
@@ -258,7 +324,7 @@ pub static ROUTES: &[Route] = &[
         "a reading projected into a client overlay (ADR-0140)",
     ),
     client(
-        &["/quota", "/quotas"],
+        &["/quotas", "/quota"],
         to_quotas,
         "a reading projected into a client overlay",
     ),
@@ -326,9 +392,21 @@ pub static ROUTES: &[Route] = &[
 /// one because [`ArgsPolicy::ExactOnly`] compares them, and deriving `cmd` here would make
 /// the caller's own split and this one able to disagree.
 pub fn route_for(cmd: &str, whole_draft: &str) -> Option<&'static Route> {
-    ROUTES
-        .iter()
-        .find(|route| route.spellings.contains(&cmd) && accepts(route, whole_draft))
+    ROUTES.iter().find(|route| {
+        route.spellings.iter().any(|spelling| {
+            if spelling.contains(' ') {
+                // A multi-word spelling is matched as a prefix of the whole
+                // draft, never as the first token: `/queue block` is one verb,
+                // not `/queue` with the argument `block`.
+                whole_draft
+                    .strip_prefix(spelling)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                    && accepts(route, whole_draft)
+            } else {
+                *spelling == cmd && accepts(route, whole_draft)
+            }
+        })
+    })
 }
 
 fn accepts(route: &Route, whole_draft: &str) -> bool {

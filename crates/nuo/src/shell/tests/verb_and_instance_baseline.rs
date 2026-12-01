@@ -14,7 +14,7 @@ enum Trigger {
     TabBar,
     /// `InputAction::CreateNewSession` — `Alt-t`.
     AltT,
-    /// `actions::palette::execute_command_by_id(..., CommandId::NewTab)`.
+    /// `actions::palette::execute_command_by_id(..., CommandId::NewThread)`.
     Palette,
     /// `handle_send_slash("/new")` — the composer.
     Composer,
@@ -27,7 +27,7 @@ impl Trigger {
         match self {
             Self::TabBar => "TabBar +",
             Self::AltT => "Alt-t",
-            Self::Palette => "Palette NewTab",
+            Self::Palette => "Palette NewThread",
             Self::Composer => "composer /new",
         }
     }
@@ -127,7 +127,7 @@ async fn drive(app: &mut App, trigger: Trigger, session_id: &str) -> Outcome {
             crate::shell::event_loop::actions::palette::execute_command_by_id(
                 app,
                 &ctx,
-                crate::shell::keymap::CommandId::NewTab,
+                crate::shell::keymap::CommandId::NewThread,
             )
             .await;
         }

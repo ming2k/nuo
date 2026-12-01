@@ -151,11 +151,23 @@ pub enum ConsoleVerb {
 }
 
 impl ConsoleVerb {
+    /// Every console verb, for the slash catalog's console projection.
+    pub const ALL: [Self; 3] = [Self::Kill, Self::Interrupt, Self::Suspend];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Kill => "kill",
             Self::Interrupt => "interrupt",
             Self::Suspend => "suspend",
+        }
+    }
+
+    /// The slash spelling this verb accepts (the console's own `/kill` form).
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Kill => "/kill",
+            Self::Interrupt => "/interrupt",
+            Self::Suspend => "/suspend",
         }
     }
 

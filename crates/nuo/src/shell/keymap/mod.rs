@@ -1,7 +1,9 @@
 //! Authoritative Action & Command Registry — Single Source of Truth (SSOT).
 //!
-//! Every global and session command, with its shortcut, slash alias and
-//! footer hint, is declared here as a [`CommandSpec`]. Verbs that belong to one
+//! Every global and session command, with its shortcut, availability and
+//! footer hint, is declared here as a [`CommandSpec`]. Slash spellings are a
+//! separate discovery projection (`crate::shell::slash_catalog`, ADR-0287);
+//! the registry does not author them. Verbs that belong to one
 //! scene or dialog are declared beside their resolvers' contract in
 //! `palette::verbs`, as the exact `InputAction` their key produces.
 //!
@@ -120,7 +122,17 @@ pub enum CommandId {
     Quit,
     KillThread,
     CloseTab,
-    NewTab,
+    /// Create a fresh **thread** and mount it in a new tab.
+    ///
+    /// The verb names the entity, not the container: `Alt-w` closes a tab
+    /// (detach), `Alt-t` creates a thread (ADR-0287).
+    NewThread,
+    /// Jump to a tab by ordinal (`Alt-1..9`), a declared range binding.
+    SwitchTab,
+    /// Step back through the active tab's scene history (`Alt-[`).
+    TabHistoryBack,
+    /// Step forward through the active tab's scene history (`Alt-]`).
+    TabHistoryForward,
     CopySelection,
     CopyRecentDiagnostics,
     /// Open the notice log viewer: every disclosure this client surfaced,
@@ -128,6 +140,8 @@ pub enum CommandId {
     OpenNotices,
     /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h, ADR-0131).
     OpenHelp,
+    /// Open or focus the sovereign Help reference tab (ADR-0288).
+    OpenHelpReference,
 
     // Session & Composer
     SendPrompt,
@@ -137,7 +151,7 @@ pub enum CommandId {
     HistorySearch,
 
     // Surface Navigation
-    NavigateSession,
+    NavigateThread,
     NavigateDashboard,
     NavigateSettings,
     OpenQueue,
@@ -251,6 +265,118 @@ pub struct AppContext {
     pub has_session: bool,
     /// The active root scene (ADR-0035 precondition gating).
     pub scene: SceneKind,
+    /// A sheet, the trust review, or a dialog other than Palette/Help is in
+    /// front. Opening the Help reference tab would dismiss it, so the entry
+    /// must be unavailable (ADR-0288).
+    pub has_pending_interaction: bool,
+}
+
+/// One declared chord family for a command.
+///
+/// A command may be bound to an exact chord (`Alt-w`) or to a contiguous
+/// ordinal range (`Alt-1..9`). The range is deliberately narrow: it exists for
+/// the tab ordinal family, not as a general key-pattern language. One range is
+/// one command, one Help row, and one canonical token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binding {
+    /// One chord, one command.
+    Exact(Key),
+    /// One command, a contiguous ordinal range (`Alt-1..9`).
+    OrdinalRange { first: Key, last: Key },
+}
+
+impl Binding {
+    /// The key that represents this binding when one concrete chord is needed
+    /// (palette projection, config remap target). A range yields its first key;
+    /// display code must use [`Binding::display`] instead.
+    pub const fn first_key(self) -> Key {
+        match self {
+            Self::Exact(key) => key,
+            Self::OrdinalRange { first, .. } => first,
+        }
+    }
+
+    /// Whether `key` fires this binding.
+    pub fn contains(self, key: Key) -> bool {
+        match self {
+            Self::Exact(bound) => bound == key,
+            Self::OrdinalRange { first, last } => {
+                if key.modifiers != first.modifiers || key.modifiers != last.modifiers {
+                    return false;
+                }
+                match (first.code, last.code, key.code) {
+                    (KeyCode::Char(start), KeyCode::Char(end), KeyCode::Char(pressed)) => {
+                        start <= pressed && pressed <= end
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    /// Every concrete chord this binding covers, in order. Used by the
+    /// completeness gates; display code uses [`Binding::display`].
+    pub fn keys(self) -> Vec<Key> {
+        match self {
+            Self::Exact(key) => vec![key],
+            Self::OrdinalRange { first, last } => match (first.code, last.code) {
+                (KeyCode::Char(start), KeyCode::Char(end)) => (start..=end)
+                    .map(|c| Key {
+                        modifiers: first.modifiers,
+                        code: KeyCode::Char(c),
+                    })
+                    .collect(),
+                _ => vec![first],
+            },
+        }
+    }
+
+    /// The canonical token a surface paints: `Alt-w`, or `Alt-1..9`.
+    ///
+    /// `None` when the chord has no legend (`?`); a surface must not invent a
+    /// plausible keycap for a chord the key vocabulary cannot name
+    /// (`[INV-AFFORDANCE-08]`).
+    pub fn display(self) -> Option<String> {
+        match self {
+            Self::Exact(key) => {
+                let shown = key.display();
+                (shown != "?").then(|| shown.to_string())
+            }
+            Self::OrdinalRange { first, last } => {
+                let start = first.display();
+                let end = last.display();
+                if start == "?" || end == "?" {
+                    return None;
+                }
+                if let (KeyCode::Char(start_ch), KeyCode::Char(end_ch)) = (first.code, last.code)
+                    && let Some(prefix) = start.strip_suffix(start_ch)
+                {
+                    return Some(format!("{prefix}{start_ch}..{end_ch}"));
+                }
+                Some(format!("{start}..{end}"))
+            }
+        }
+    }
+}
+
+/// The surface a command opens, when it opens one.
+///
+/// A destination owns its name; a command with a target projects
+/// [`SurfaceTarget::label`] instead of authoring a second string (ADR-0287).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceTarget {
+    Scene(SceneKind),
+    Dialog(DialogKind),
+}
+
+impl SurfaceTarget {
+    /// The destination's canonical label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scene(scene) => scene.label(),
+            Self::Dialog(dialog) => dialog.label(),
+        }
+    }
 }
 
 /// Authoritative declaration of a single application command.
@@ -261,12 +387,23 @@ pub struct CommandSpec {
     pub hint: &'static str,
     pub category: CommandCategory,
     pub scope: Scope,
-    pub bindings: &'static [Key],
-    pub slash: Option<&'static str>,
+    pub bindings: &'static [Binding],
+    /// The surface this command opens, when it opens one. When `Some`, the
+    /// displayed label is `target.label()`; `label` stays as the command-owned
+    /// fallback and is checked equal by the label gate.
+    pub target: Option<SurfaceTarget>,
     pub availability: fn(&AppContext) -> Availability,
     pub disclosure: DisclosurePriority,
     pub danger: DangerLevel,
     pub description: &'static str,
+}
+
+impl CommandSpec {
+    /// The label a surface paints: the destination's own name when this
+    /// command opens one, else the command-owned label.
+    pub fn title(&self) -> &'static str {
+        self.target.map(SurfaceTarget::label).unwrap_or(self.label)
+    }
 }
 
 // Availability Predicates
@@ -337,6 +474,16 @@ fn avail_has_notices(ctx: &AppContext) -> Availability {
     }
 }
 
+/// The complete Help reference may only open when doing so cannot discard a
+/// pending sheet, trust decision, or dialog (ADR-0288).
+fn avail_help_reference(ctx: &AppContext) -> Availability {
+    if ctx.has_pending_interaction {
+        Availability::Unavailable("finish or dismiss the pending prompt first")
+    } else {
+        Availability::Available
+    }
+}
+
 fn avail_queue_nonempty(ctx: &AppContext) -> Availability {
     if ctx.queue_count > 0 {
         Availability::Available
@@ -361,16 +508,6 @@ pub fn all_commands() -> &'static [CommandSpec] {
 /// Look up a command by its unique identifier.
 pub fn find_command(id: CommandId) -> Option<&'static CommandSpec> {
     COMMAND_REGISTRY.iter().find(|cmd| cmd.id == id)
-}
-
-/// Look up a command by its slash trigger.
-pub fn find_by_slash(slash: &str) -> Option<&'static CommandSpec> {
-    let clean = slash.trim().to_ascii_lowercase();
-    COMMAND_REGISTRY.iter().find(|cmd| {
-        cmd.slash
-            .map(|s| s.eq_ignore_ascii_case(&clean))
-            .unwrap_or(false)
-    })
 }
 
 /// Which side of a hint row a chord is advertised on: navigation (left) or the
@@ -440,71 +577,27 @@ impl LiveHint {
     }
 }
 
-/// The canonical global chords a user may remap via the `[keybindings]` config.
-fn canonical_global_chord(cmd: CommandId) -> Option<Key> {
-    match cmd {
-        CommandId::CommandPalette => Some(Key::CTRL_SHIFT_P),
-        CommandId::Quit => Some(Key::CTRL_C),
-        CommandId::CloseTab => Some(Key::ALT_W),
-        CommandId::NewTab => Some(Key::ALT_T),
-        CommandId::NavigateDashboard => Some(Key::ALT_0),
-        CommandId::NavigateSettings => Some(Key::ALT_COMMA),
-        CommandId::KillThread => None,
-        CommandId::CopySelection => Some(Key::CTRL_SHIFT_C),
-        CommandId::OpenThreadStats => None,
-        CommandId::OpenSessionTrace => None,
-        CommandId::OpenContextPlan => None,
-        CommandId::OpenActiveConnectionDetail => None,
-        CommandId::CancelOrBack => Some(Key::ESC),
-        // The chord exists (so chrome, the Help dialog, and the registry table
-        // all read one value), but `GlobalOverrides::from_config` refuses to
-        // reassign it: it is the remove half of the `Tab` pair, and a remap
-        // would let the pair drift apart (ADR-0145 `[INV-FOCUS-01]`).
-        CommandId::ToggleFocusPlane => Some(Key::BACKTAB),
-        CommandId::OpenQueue => Some(Key::CTRL_Q),
-        CommandId::OpenNotices => Some(Key::ALT_O),
-        CommandId::OpenHelp => Some(Key::F1),
-        _ => None,
-    }
+/// The canonical binding a user may remap via the `[keybindings]` config.
+///
+/// This is a projection of the registry, not a second table: a command's first
+/// declared binding is its canonical family. A range command keeps its range,
+/// and the config parser refuses a single-chord replacement for it.
+fn canonical_binding(cmd: CommandId) -> Option<Binding> {
+    find_command(cmd).and_then(|spec| spec.bindings.first().copied())
 }
 
-/// The canonical resolution table (the hard-bound globals + the bar chords:
-/// Ctrl+Q queue, Esc dismiss/step-back, Ctrl+C quit,
-/// Ctrl+Shift+C copy), ignoring user overrides. Esc resolves to
-/// [`CommandId::CancelOrBack`], which never navigates between Scenes.
-/// The Command Palette is accessible via `Ctrl-Shift-P` and user remaps.
+/// The canonical resolution table, derived from the registry. Only
+/// `Scope::Global` commands participate: `Enter`, `Tab`, and `Ctrl-r` belong to
+/// the composer/session surfaces and must never resolve as global chords.
+///
+/// This replaces the old hand-written if-chain and, with it, the shadow
+/// `hard_bound_global_action` table in `input::router` ([INV-KEY-03]).
 fn canonical_global_key(key: Key) -> Option<CommandId> {
-    if key == Key::F1 || key == Key::ALT_H {
-        Some(CommandId::OpenHelp)
-    } else if key == Key::BACKTAB {
-        // `Shift-Tab` crosses the chat scene's peer focus planes. Not remappable
-        // (`canonical_global_chord` returns `None` for the command): it is the
-        // remove half of the `Tab` pair, and a remap would break the pairing
-        // (ADR-0145 `[INV-FOCUS-01]`).
-        Some(CommandId::ToggleFocusPlane)
-    } else if key == Key::CTRL_Q {
-        Some(CommandId::OpenQueue)
-    } else if key == Key::ALT_O {
-        Some(CommandId::OpenNotices)
-    } else if key == Key::ESC {
-        Some(CommandId::CancelOrBack)
-    } else if key == Key::CTRL_C {
-        Some(CommandId::Quit)
-    } else if key == Key::ALT_W {
-        Some(CommandId::CloseTab)
-    } else if key == Key::ALT_T {
-        Some(CommandId::NewTab)
-    } else if key == Key::ALT_0 {
-        Some(CommandId::NavigateDashboard)
-    } else if key == Key::ALT_COMMA {
-        Some(CommandId::NavigateSettings)
-    } else if key == Key::CTRL_SHIFT_P {
-        Some(CommandId::CommandPalette)
-    } else if key == Key::CTRL_SHIFT_C || key == Key::CMD_C {
-        Some(CommandId::CopySelection)
-    } else {
-        None
-    }
+    COMMAND_REGISTRY
+        .iter()
+        .filter(|spec| spec.scope == Scope::Global)
+        .find(|spec| spec.bindings.iter().any(|binding| binding.contains(key)))
+        .map(|spec| spec.id)
 }
 
 /// Map a config table key (snake_case command name) to its [`CommandId`].
@@ -517,13 +610,24 @@ pub fn command_id_from_name(name: &str) -> Option<CommandId> {
         "interrupt" | "interrupt_task" | "interrupt-task" => CommandId::InterruptTask,
         "quit" | "quit_nuo" | "quit-nuo" => CommandId::Quit,
         "close_tab" | "close-tab" | "close" => CommandId::CloseTab,
-        "new_tab" | "new-tab" | "new_thread" | "new" => CommandId::NewTab,
+        // The verb names the created entity. `new_tab` and `new-tab` are
+        // deliberately absent: the config parser must fail closed and name
+        // `new_thread`, not silently preserve the wrong noun (ADR-0287).
+        "new_thread" | "new-thread" | "new" => CommandId::NewThread,
+        "switch_tab" | "switch-tab" | "select_tab" | "select-tab" => CommandId::SwitchTab,
+        "tab_history_back" | "tab-history-back" | "previous_scene" | "previous-scene" => {
+            CommandId::TabHistoryBack
+        }
+        "tab_history_forward" | "tab-history-forward" | "next_scene" | "next-scene" => {
+            CommandId::TabHistoryForward
+        }
         "dashboard" | "navigate_dashboard" => CommandId::NavigateDashboard,
         "settings" | "config" | "navigate_settings" => CommandId::NavigateSettings,
         "kill" | "kill_thread" | "kill-thread" | "kill_conversation" | "kill-conversation" => {
             CommandId::KillThread
         }
         "copy" | "copy_selection" | "copy-selection" => CommandId::CopySelection,
+        "notices" | "open_notices" | "open-notices" => CommandId::OpenNotices,
         "stats" | "thread_stats" | "thread-stats" | "open_thread_stats" | "open-thread-stats" => {
             CommandId::OpenThreadStats
         }
@@ -631,22 +735,61 @@ pub fn parse_key(spec: &str) -> Option<Key> {
 pub struct GlobalOverrides {
     assigned: HashMap<Key, CommandId>,
     remapped: HashSet<CommandId>,
+    /// Configuration diagnostics collected while building the table. The app
+    /// surfaces these as a startup notice instead of silently dropping a
+    /// binding (ADR-0287).
+    warnings: Vec<String>,
 }
 
 impl GlobalOverrides {
     /// Build from a `[keybindings]` table (`command-id → chord spec`).
     /// Unknown command ids and unparseable chords are skipped; `Esc`/Back and
     /// `Shift-Tab`/SwitchFocus are deliberately not remappable (the universal escape
-    /// hatch, and the remove half of the `Tab` grammar pair).
+    /// hatch, and the remove half of the `Tab` grammar pair). A range command
+    /// (`SwitchTab`) is not remappable to a single chord: a single chord cannot
+    /// express nine destinations, so the attempt is refused and logged rather
+    /// than silently collapsing the range.
     pub fn from_config(map: &HashMap<String, String>) -> Self {
         let mut o = Self::default();
         for (id, spec) in map {
-            if let (Some(cmd), Some(key)) = (command_id_from_name(id), parse_key(spec))
-                && !matches!(cmd, CommandId::CancelOrBack | CommandId::ToggleFocusPlane)
-            {
-                o.assigned.insert(key, cmd);
-                o.remapped.insert(cmd);
+            let Some(cmd) = command_id_from_name(id) else {
+                let hint = if id.eq_ignore_ascii_case("new_tab")
+                    || id.eq_ignore_ascii_case("new-tab")
+                {
+                    " (use `new_thread`; `new_tab` was retired because the verb creates a thread)"
+                } else {
+                    ""
+                };
+                let message =
+                    format!("keybinding `{id}` ignored: unknown or retired command{hint}");
+                tracing::warn!(command = id.as_str(), "{message}");
+                o.warnings.push(message);
+                continue;
+            };
+            let Some(key) = parse_key(spec) else {
+                let message = format!("keybinding `{id}` ignored: `{spec}` is not a valid chord");
+                tracing::warn!("{message}");
+                o.warnings.push(message);
+                continue;
+            };
+            if matches!(cmd, CommandId::CancelOrBack | CommandId::ToggleFocusPlane) {
+                let message = format!(
+                    "keybinding `{id}` ignored: this chord is grammar, not a remappable shortcut"
+                );
+                tracing::warn!("{message}");
+                o.warnings.push(message);
+                continue;
             }
+            if cmd == CommandId::SwitchTab {
+                let message = format!(
+                    "keybinding `{id}` ignored: `switch_tab` is the Alt-1..9 range and cannot be one chord"
+                );
+                tracing::warn!(command = id.as_str(), "{message}");
+                o.warnings.push(message);
+                continue;
+            }
+            o.assigned.insert(key, cmd);
+            o.remapped.insert(cmd);
         }
         o
     }
@@ -656,29 +799,61 @@ impl GlobalOverrides {
         self.assigned.is_empty()
     }
 
-    /// The chord that should *display* for a command: the user's override
-    /// when one is configured, else the canonical chord — and `None` when the
-    /// command has no chord at all.
+    /// Configuration diagnostics collected by [`GlobalOverrides::from_config`].
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// The binding that should *display* for a command: the user's override
+    /// when one is configured, else the declared canonical binding — and
+    /// `None` when the command has no chord at all.
     ///
     /// Chrome must render the binding that actually fires, and nothing when
     /// none does: a keycap is a promise, so there is no fallback
     /// value here. Returning a placeholder chord for an unbound command is
     /// exactly how the queue bar came to advertise a `Ctrl-q` that resolved to
     /// nothing.
-    pub fn effective_binding(&self, cmd: CommandId) -> Option<Key> {
+    pub fn effective_binding_display(&self, cmd: CommandId) -> Option<Binding> {
         if let Some((key, _)) = self.assigned.iter().find(|(_, c)| **c == cmd) {
-            return Some(*key);
+            return Some(Binding::Exact(*key));
         }
-        canonical_global_chord(cmd)
+        canonical_binding(cmd)
+    }
+
+    /// The concrete key that should display for a command. A range yields its
+    /// first key; surfaces that can paint a range must use
+    /// [`GlobalOverrides::effective_binding_display`].
+    pub fn effective_binding(&self, cmd: CommandId) -> Option<Key> {
+        self.effective_binding_display(cmd).map(Binding::first_key)
     }
 }
 
+/// One resolved global chord: the command and the exact chord that fired.
+///
+/// A range command (`SwitchTab`) needs the chord to derive its argument; a
+/// command id alone would collapse nine destinations into one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedCommand {
+    pub id: CommandId,
+    pub key: Key,
+}
+
 /// Resolve a key against the canonical global chords plus any user overrides.
-pub fn resolve_global_key_with(key: Key, overrides: &GlobalOverrides) -> Option<CommandId> {
+pub fn resolve_global_command_with(
+    key: Key,
+    overrides: &GlobalOverrides,
+) -> Option<ResolvedCommand> {
     if let Some(cmd) = overrides.assigned.get(&key) {
-        return Some(*cmd);
+        return Some(ResolvedCommand { id: *cmd, key });
     }
-    canonical_global_key(key).filter(|cmd| !overrides.remapped.contains(cmd))
+    canonical_global_key(key)
+        .filter(|cmd| !overrides.remapped.contains(cmd))
+        .map(|id| ResolvedCommand { id, key })
+}
+
+/// Resolve a key to its command id, discarding the matched chord.
+pub fn resolve_global_key_with(key: Key, overrides: &GlobalOverrides) -> Option<CommandId> {
+    resolve_global_command_with(key, overrides).map(|resolved| resolved.id)
 }
 
 /// A user-remappable **surface verb** — a single-purpose chord the full-screen

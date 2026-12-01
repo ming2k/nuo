@@ -25,6 +25,7 @@ use super::sync::show_local_toast;
 pub(crate) mod commands;
 mod composer;
 pub(crate) mod config;
+mod help;
 mod host;
 mod modals;
 pub(crate) mod mouse;
@@ -118,6 +119,11 @@ pub(super) async fn dispatch_action<W: std::io::Write>(
 ) -> ActionFlow {
     if action == input::InputAction::PaletteRun {
         return palette::run_selected(app, terminal, ctx).await;
+    }
+    if app.current_scene() == SceneKind::Help
+        && (help::apply_help_scroll(app, &action) || help::handle_help_action(app, &action))
+    {
+        return ActionFlow::Handled;
     }
     let ActionContext {
         runtime,
@@ -261,7 +267,22 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::PrevTab
         | input::InputAction::CloseTab
         | input::InputAction::TabHistoryBack
-        | input::InputAction::TabHistoryForward => ActionFamily::Terminal,
+        | input::InputAction::TabHistoryForward
+        | input::InputAction::OpenHelpReference
+        | input::InputAction::HelpFilterOpen
+        | input::InputAction::HelpToggleDetail
+        | input::InputAction::HelpSelectPrev
+        | input::InputAction::HelpSelectNext
+        | input::InputAction::HelpSelectPagePrev
+        | input::InputAction::HelpSelectPageNext
+        | input::InputAction::HelpSelectFirst
+        | input::InputAction::HelpSelectLast
+        | input::InputAction::HelpFilterChar(_)
+        | input::InputAction::HelpFilterBackspace
+        | input::InputAction::HelpFacetNext
+        | input::InputAction::CloseHelpScene
+        | input::InputAction::QueueClear
+        | input::InputAction::RedrawScreen => ActionFamily::Terminal,
         input::InputAction::SendChat(_)
         | input::InputAction::SteerImmediate(_)
         | input::InputAction::QueueFollowUp(_)
@@ -384,7 +405,6 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::FocusedTargetKey(_) => ActionFamily::Navigation,
         input::InputAction::CloseModal
         | input::InputAction::OpenHelp
-        | input::InputAction::HelpSetAll { .. }
         | input::InputAction::ToggleDialogKeys
         | input::InputAction::DialogKeysScroll { .. }
         | input::InputAction::ModalUp
@@ -1182,6 +1202,17 @@ fn handle_navigation_focus_action(
         input::InputAction::FocusedTargetKey(key) => {
             app.dispatch_focused_target_key(key);
         }
+        input::InputAction::QueueClear => {
+            palette::clear_queue(app, viewed_session_id);
+        }
+        input::InputAction::RedrawScreen => {
+            show_local_toast(
+                app,
+                "Screen redrawn",
+                false,
+                std::time::Duration::from_millis(1000),
+            );
+        }
         _ => {}
     }
     ActionFlow::Handled
@@ -1204,14 +1235,17 @@ async fn handle_overlay_modal_action(
                 app.open_dialog(DialogKind::Help);
             }
         }
-        input::InputAction::HelpSetAll { show_all } => {
-            if let Some(mut ent) = app.surfaces.surfaces.take_active_view() {
-                let _ = ent.handle_input(
-                    &input::InputAction::HelpSetAll { show_all },
+        input::InputAction::OpenHelpReference => {
+            // Drop the card first so the captured snapshot describes the frame
+            // the reader came from, not Help itself.
+            app.dismiss_surface();
+            if !app.open_help_reference() {
+                show_local_toast(
                     app,
-                    viewed_session_id,
+                    "Finish or dismiss the pending prompt before opening the reference.",
+                    true,
+                    std::time::Duration::from_millis(2800),
                 );
-                app.surfaces.surfaces.put_active_view(ent);
             }
         }
         input::InputAction::ToggleDialogKeys => {

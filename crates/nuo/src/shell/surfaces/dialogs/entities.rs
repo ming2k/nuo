@@ -267,11 +267,7 @@ impl PortShareDialog {
     }
 }
 
-dialog_entity!(HelpDialog, Help, {
-    /// Whether the full (`All shortcuts`) two-column reference is shown instead
-    /// of the contextual (`Now`) quick-reference card.
-    show_all: bool = false,
-});
+dialog_entity!(HelpDialog, Help, {});
 
 dialog_entity!(NoticesDialog, Notices, {
     /// Whether the focused notice's detail view is expanded.

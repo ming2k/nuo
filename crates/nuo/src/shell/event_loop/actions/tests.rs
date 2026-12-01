@@ -1163,3 +1163,46 @@ mod tab_lifecycle_tests {
         );
     }
 }
+
+#[test]
+fn help_reference_is_a_singleton_and_captures_the_originating_frame() {
+    use crate::shell::surfaces::{SceneKind, TabKind};
+    let mut app = crate::shell::tests::new_app_for_relay_tests();
+    assert!(app.open_help_reference());
+    assert_eq!(app.current_scene(), SceneKind::Help);
+    assert!(app.surfaces.help_reference.snapshot.is_some());
+    let help_tabs = |app: &App| {
+        app.surfaces
+            .surfaces
+            .tabs()
+            .iter()
+            .filter(|tab| matches!(tab.kind, TabKind::Help))
+            .count()
+    };
+    assert_eq!(help_tabs(&app), 1);
+
+    // A second open focuses the existing tab instead of allocating another.
+    assert!(app.open_help_reference());
+    assert_eq!(help_tabs(&app), 1);
+    assert_eq!(app.current_scene(), SceneKind::Help);
+}
+
+#[test]
+fn help_scroll_actions_move_the_reference_not_the_transcript() {
+    use crate::shell::input::InputAction;
+    let mut app = crate::shell::tests::new_app_for_relay_tests();
+    assert!(app.open_help_reference());
+    app.surfaces.help_reference.scroll = 5;
+    app.threads.scroll = 42;
+    assert!(super::help::apply_help_scroll(
+        &mut app,
+        &InputAction::ScrollDown
+    ));
+    assert_eq!(app.surfaces.help_reference.scroll, 6);
+    assert_eq!(app.threads.scroll, 42, "the transcript must not move");
+    assert!(super::help::apply_help_scroll(
+        &mut app,
+        &InputAction::ScrollTop
+    ));
+    assert_eq!(app.surfaces.help_reference.scroll, 0);
+}

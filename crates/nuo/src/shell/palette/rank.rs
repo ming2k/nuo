@@ -126,12 +126,16 @@ fn search(
             let (mut score, positions) = match fuzzy_match(&entry.title, needle) {
                 Some(hit) => (hit.score, hit.positions),
                 None => {
-                    let secondary = [entry.keywords, entry.alias.unwrap_or(""), entry.detail]
-                        .into_iter()
-                        .filter(|text| !text.is_empty())
-                        .filter_map(|text| fuzzy_match(text, needle))
-                        .map(|hit| hit.score)
-                        .max()?;
+                    let secondary = [
+                        entry.keywords.as_ref(),
+                        entry.alias.unwrap_or(""),
+                        entry.detail,
+                    ]
+                    .into_iter()
+                    .filter(|text| !text.is_empty())
+                    .filter_map(|text| fuzzy_match(text, needle))
+                    .map(|hit| hit.score)
+                    .max()?;
                     (secondary - SECONDARY_PENALTY, Vec::new())
                 }
             };

@@ -589,25 +589,37 @@ impl BuiltinCmd {
     /// its target at dispatch time. They remain absent from
     /// [`BuiltinCmd::ALL`] so `/help` keeps listing canonical names only.
     fn from_alias(input: &str) -> Option<Self> {
-        match input {
-            // `/resume`, `/session`, and `/sessions` map to `/threads` for seamless
-            // backward compatibility (ADR-0043).
-            "/resume" | "/session" | "/sessions" => Some(BuiltinCmd::Threads),
-            // `/unattended`, `/auto`, `/delegate`, `/autopilot`, `/yolo` are aliases for `/auto-approve`.
-            "/unattended" | "/auto" | "/delegate" | "/autopilot" | "/yolo" => {
-                Some(BuiltinCmd::AutoApprove)
-            }
-            // `/unconfine`, `/unconfined`, `/jail`, `/escape` are aliases for `/confinement`.
-            "/unconfine" | "/unconfined" | "/jail" | "/escape" => Some(BuiltinCmd::Confinement),
-            // `/setup` was documented and completed for as long as the TUI kept
-            // its own catalog copy, but never resolved here — so it completed,
-            // then dead-ended. The catalog has one owner now, and this is the
-            // owner that decides admission, so the alias is declared where it
-            // takes effect.
-            "/setup" => Some(BuiltinCmd::Init),
-            _ => None,
-        }
+        Self::ALIASES
+            .iter()
+            .find(|(alias, _)| *alias == input)
+            .map(|(_, cmd)| *cmd)
     }
+
+    /// Every backward-compatible alias, in one table.
+    ///
+    /// The discovery catalog reads this table so an alias cannot be visible in
+    /// one surface and missing in another. Aliases are never canonical rows.
+    pub const ALIASES: &'static [(&'static str, BuiltinCmd)] = &[
+        // `/resume`, `/session`, and `/sessions` map to `/threads` (ADR-0043).
+        ("/resume", BuiltinCmd::Threads),
+        ("/session", BuiltinCmd::Threads),
+        ("/sessions", BuiltinCmd::Threads),
+        // `/unattended`, `/auto`, `/delegate`, `/autopilot`, `/yolo` map to `/auto-approve`.
+        ("/unattended", BuiltinCmd::AutoApprove),
+        ("/auto", BuiltinCmd::AutoApprove),
+        ("/delegate", BuiltinCmd::AutoApprove),
+        ("/autopilot", BuiltinCmd::AutoApprove),
+        ("/yolo", BuiltinCmd::AutoApprove),
+        // `/unconfine`, `/unconfined`, `/jail`, `/escape` map to `/confinement`.
+        ("/unconfine", BuiltinCmd::Confinement),
+        ("/unconfined", BuiltinCmd::Confinement),
+        ("/jail", BuiltinCmd::Confinement),
+        ("/escape", BuiltinCmd::Confinement),
+        // `/setup` was documented and completed while the TUI kept its own
+        // catalog copy, but never resolved here. The catalog has one owner now,
+        // and this is the owner that decides admission.
+        ("/setup", BuiltinCmd::Init),
+    ];
 }
 
 /// Trigger-word → command suggestions ("did you mean …"), the

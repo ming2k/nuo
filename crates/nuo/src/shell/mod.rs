@@ -55,6 +55,7 @@ pub mod render;
 pub mod runner;
 pub mod session;
 pub mod sheet;
+pub mod slash_catalog;
 pub mod step_interaction;
 pub mod supervisor;
 pub mod surfaces;
@@ -517,6 +518,9 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let theme_files = crate::shell::config::load_all_theme_files();
 
+    let global_key_overrides = crate::shell::config::global_key_overrides(&boot.tui_config);
+    let key_warnings = global_key_overrides.warnings().to_vec();
+
     let mut app = App {
         session: SessionState {
             queue_exit_session: None,
@@ -699,7 +703,8 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             color_scheme: Theme::normalize_color_scheme(&boot.tui_config.color_scheme).to_string(),
             custom_color_scheme: boot.tui_config.custom_color_scheme.clone(),
             click_outside_dismiss: boot.tui_config.click_outside_dismiss,
-            key_overrides: crate::shell::config::global_key_overrides(&boot.tui_config),
+            help_reference: Default::default(),
+            key_overrides: global_key_overrides,
             surface_overrides: crate::shell::config::surface_key_overrides(&boot.tui_config),
             copy_toast_until: None,
             copy_toast_message: String::new(),
@@ -791,7 +796,23 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
         },
     };
     install_trust_review_fixture(&mut app);
+    record_keybinding_warnings(&mut app, &key_warnings);
     app
+}
+
+/// Surface ignored `[keybindings]` entries as a real notice, not only a log
+/// line (ADR-0287): a binding that silently stopped working is a fault the
+/// user must see.
+pub(crate) fn record_keybinding_warnings(app: &mut App, warnings: &[String]) {
+    if warnings.is_empty() {
+        return;
+    }
+    app.record_client_notice(
+        crate::shell::app::notice_catalog::ClientNotice::LocalFault {
+            topic: crate::shell::app::notice_catalog::ClientTopic::Command,
+            message: warnings.join("; "),
+        },
+    );
 }
 
 pub(crate) async fn run_tui_with_input(

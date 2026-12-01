@@ -976,3 +976,64 @@ fn arrows_walk_soft_wrapped_rows_not_logical_lines() {
         "down restores the sticky column on the row below"
     );
 }
+
+#[test]
+fn help_scene_owns_its_reading_scheme_and_does_not_reopen_the_card() {
+    use crate::shell::surfaces::SceneKind;
+    let cases = [
+        (KeyCode::Char('/'), InputAction::HelpFilterOpen),
+        (KeyCode::Tab, InputAction::HelpFacetNext),
+        (KeyCode::Esc, InputAction::CloseHelpScene),
+        (KeyCode::Char('a'), InputAction::HelpFilterChar('a')),
+        (KeyCode::Up, InputAction::HelpSelectPrev),
+        (KeyCode::Down, InputAction::HelpSelectNext),
+        (KeyCode::Enter, InputAction::HelpToggleDetail),
+        (KeyCode::F(1), InputAction::None),
+    ];
+    for (code, expected) in cases {
+        let mut input = String::new();
+        let mut cursor = 0;
+        let mut drag = SelectionDrag::default();
+        let action = route_event(
+            Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+            &mut input,
+            &mut cursor,
+            Dispatch {
+                scene: SceneKind::Help,
+                ..Default::default()
+            },
+            &ModalKeys::default(),
+            &SheetKeys::default(),
+            &SceneKeys::default(),
+            &mut drag,
+        );
+        assert_eq!(action, expected, "{code:?}");
+    }
+}
+
+#[test]
+fn a_remap_can_retire_the_alt_h_help_alias() {
+    // `[keybindings] new_thread = "alt-h"` must actually take Alt-h away from
+    // Help. The old early F1/Alt-h shortcut ran before the registry and made
+    // that remap a lie (ADR-0286, ADR-0287).
+    let overrides = crate::shell::keymap::GlobalOverrides::from_config(
+        &std::collections::HashMap::from([("new_thread".to_string(), "alt-h".to_string())]),
+    );
+    let mut input = String::new();
+    let mut cursor = 0;
+    let mut drag = SelectionDrag::default();
+    let action = route_event(
+        Event::Key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::ALT)),
+        &mut input,
+        &mut cursor,
+        Dispatch {
+            key_overrides: overrides,
+            ..Default::default()
+        },
+        &ModalKeys::default(),
+        &SheetKeys::default(),
+        &SceneKeys::default(),
+        &mut drag,
+    );
+    assert_eq!(action, InputAction::CreateNewSession);
+}

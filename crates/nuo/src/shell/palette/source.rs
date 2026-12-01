@@ -37,7 +37,7 @@ fn verb_entry(verb: &'static Verb, section: Section, ctx: &PaletteContext) -> En
         key: Cow::Borrowed(verb.key),
         title: Cow::Borrowed(verb.title),
         detail: verb.detail,
-        keywords: verb.keywords,
+        keywords: Cow::Borrowed(verb.keywords),
         section,
         keycap: verb.effective_keycap(ctx),
         alias: None,
@@ -89,7 +89,7 @@ fn tabs(ctx: &PaletteContext, out: &mut Vec<Entry>) {
             key: Cow::Owned(tab.key.clone()),
             title: Cow::Owned(tab.label.clone()),
             detail: "Switch to this tab",
-            keywords: "tab switch",
+            keywords: Cow::Borrowed("tab switch"),
             section: Section::Tabs,
             keycap,
             alias: None,
@@ -120,15 +120,15 @@ fn registry(ctx: &PaletteContext, out: &mut Vec<Entry>) {
         };
         out.push(Entry {
             key: Cow::Owned(format!("cmd.{:?}", spec.id)),
-            title: Cow::Borrowed(spec.label),
+            title: Cow::Borrowed(spec.title()),
             detail: spec.description,
-            keywords: spec.slash.unwrap_or(""),
+            keywords: Cow::Owned(crate::shell::slash_catalog::spellings_for(spec.id).join(" ")),
             section,
             keycap: ctx
                 .global_keys
                 .effective_binding(spec.id)
-                .or_else(|| spec.bindings.first().copied()),
-            alias: spec.slash,
+                .or_else(|| spec.bindings.first().map(|b| b.first_key())),
+            alias: crate::shell::slash_catalog::primary_for(spec.id),
             danger: spec.danger,
             availability,
             effect: Effect::Command(spec.id),
@@ -140,9 +140,10 @@ fn registry(ctx: &PaletteContext, out: &mut Vec<Entry>) {
 /// can say so instead of doing nothing.
 fn here(id: CommandId) -> Option<SceneKind> {
     match id {
-        CommandId::NavigateSession => Some(SceneKind::Thread),
+        CommandId::NavigateThread => Some(SceneKind::Thread),
         CommandId::NavigateDashboard => Some(SceneKind::Dashboard),
         CommandId::NavigateSettings => Some(SceneKind::Settings),
+        CommandId::OpenHelpReference => Some(SceneKind::Help),
         _ => None,
     }
 }

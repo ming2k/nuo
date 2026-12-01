@@ -509,6 +509,11 @@ fn project_settings_scene_tab() -> TabBarItem<'static> {
     TabBarItem::with_status("settings", TabStatus::Idle)
 }
 
+/// Help reference scene projector: owns its own TabBar slot representation.
+fn project_help_scene_tab() -> TabBarItem<'static> {
+    TabBarItem::with_status("help", TabStatus::Idle)
+}
+
 fn project_tab_item_with_ordinal(
     app: &App,
     tab: &ClientTab,
@@ -528,6 +533,7 @@ fn project_tab_item_with_ordinal(
         SceneKind::Diff => project_diff_scene_tab(app, tab, viewed_session_id, untitled_ordinal),
         SceneKind::Dashboard => project_dashboard_scene_tab(),
         SceneKind::Settings => project_settings_scene_tab(),
+        SceneKind::Help => project_help_scene_tab(),
     }
 }
 

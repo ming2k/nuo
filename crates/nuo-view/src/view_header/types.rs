@@ -19,6 +19,10 @@ pub enum SceneKind {
     CommandLog,
     /// Fullscreen diff viewer for session file changes.
     Diff,
+    /// The sovereign, read-only Help reference page (ADR-0288). The contextual
+    /// `F1` card remains a `DialogKind::Help`; this scene is the complete
+    /// catalog the card's `→ full help` opens.
+    Help,
 }
 
 impl SceneKind {
@@ -27,13 +31,14 @@ impl SceneKind {
     /// The enumeration every exhaustive claim about scenes iterates, so "does
     /// this property hold for all of them?" is a loop rather than a literal list
     /// a seventh scene can be absent from.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Thread,
         Self::Dashboard,
         Self::Settings,
         Self::Subagent,
         Self::CommandLog,
         Self::Diff,
+        Self::Help,
     ];
 
     /// Human label: palette section titles and context headers.
@@ -45,6 +50,7 @@ impl SceneKind {
             Self::Subagent => "Subagent",
             Self::CommandLog => "Command log",
             Self::Diff => "Diff viewer",
+            Self::Help => "Help",
         }
     }
 
@@ -57,6 +63,7 @@ impl SceneKind {
             Self::Subagent => "subagent",
             Self::CommandLog => "log",
             Self::Diff => "diff",
+            Self::Help => "help",
         }
     }
 
@@ -101,6 +108,8 @@ pub enum TabKind {
     Thread(String),
     Dashboard,
     Settings,
+    /// The singleton Help reference page (ADR-0288).
+    Help,
 }
 
 /// One client-owned tab in the viewport strip (ADR-0039 `[INV-TAB-01]`).
@@ -147,11 +156,22 @@ impl ClientTab {
         }
     }
 
+    /// The sovereign Help reference tab (ADR-0288).
+    pub fn help() -> Self {
+        Self {
+            kind: TabKind::Help,
+            title: Some("Help".to_string()),
+            history: vec![SceneKind::Help],
+            cursor: 0,
+        }
+    }
+
     pub fn label(&self) -> &str {
         match &self.kind {
             TabKind::Thread(_) => self.title.as_deref().unwrap_or("thread"),
             TabKind::Dashboard => "Dashboard",
             TabKind::Settings => "Settings",
+            TabKind::Help => "Help",
         }
     }
 
@@ -161,6 +181,7 @@ impl ClientTab {
             TabKind::Thread(_) => self.title.as_deref(),
             TabKind::Dashboard => Some("dashboard"),
             TabKind::Settings => Some("settings"),
+            TabKind::Help => Some("help"),
         }
     }
 
@@ -183,6 +204,7 @@ impl ClientTab {
                 TabKind::Thread(_) => SceneKind::Thread,
                 TabKind::Dashboard => SceneKind::Dashboard,
                 TabKind::Settings => SceneKind::Settings,
+                TabKind::Help => SceneKind::Help,
             })
     }
 
@@ -203,6 +225,7 @@ impl ClientTab {
             ),
             TabKind::Dashboard => matches!(scene, SceneKind::Dashboard),
             TabKind::Settings => matches!(scene, SceneKind::Settings),
+            TabKind::Help => matches!(scene, SceneKind::Help),
         }
     }
 

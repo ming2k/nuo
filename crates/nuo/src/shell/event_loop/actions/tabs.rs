@@ -56,6 +56,9 @@ pub(crate) fn activate_tab_at_index(
             crate::shell::surfaces::TabKind::Settings => {
                 enter_scene(app, crate::shell::surfaces::SceneKind::Settings, runtime);
             }
+            crate::shell::surfaces::TabKind::Help => {
+                enter_scene(app, crate::shell::surfaces::SceneKind::Help, runtime);
+            }
         }
     }
 
@@ -117,6 +120,9 @@ pub(crate) fn handle_close_tab_at(
             crate::shell::surfaces::TabKind::Settings => {
                 enter_scene(app, crate::shell::surfaces::SceneKind::Settings, runtime);
             }
+            crate::shell::surfaces::TabKind::Help => {
+                enter_scene(app, crate::shell::surfaces::SceneKind::Help, runtime);
+            }
         }
     }
 
@@ -140,7 +146,7 @@ pub(crate) fn handle_close_tab(
 /// (`[INV-VERB-02]`, ADR-0252 §5).
 ///
 /// Every zero-argument "create a thread" trigger (`TabBar +`, `Alt-t`, Palette
-/// `NewTab`, Help portal `NewTab`, and bare composer `/new`) funnels here so they
+/// `NewThread`, Help portal `NewThread`, and bare composer `/new`) funnels here so they
 /// cannot diverge:
 /// - Empty foreground thread (ADR-0253 §5): send `SlashCommand("/new")` in place
 ///   with no staged row.

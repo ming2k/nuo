@@ -8,7 +8,13 @@
 //! - `crate::shell::palette::verbs` (`scene_verbs`) for the scene's own verbs,
 //!   each carrying the `Requires` predicate that says when it can act;
 //! - [`crate::shell::keymap::COMMAND_REGISTRY`] for client commands and their
-//!   slash triggers.
+//!   chords;
+//! - [`crate::shell::action_routes::ROUTES`] for the slash vocabulary the
+//!   composer actually routes. The registry's `slash` field is a command's own
+//!   alias, not the routing table — `/dashboard`, `/settings`, `/close` and
+//!   `/help` are client-owned workspace routes and live only here, while
+//!   `/interrupt` and `/fork` live only in the registry. The index prints the
+//!   union.
 //!
 //! That is why the card cannot drift from what the keys do: a remap moves the
 //! painted chord, a new verb appears in `All` without anyone editing this file,
@@ -31,9 +37,9 @@
 use graticule::{Frame, Line, Modifier, Rect, Span, Style};
 use unicode_width::UnicodeWidthStr;
 
-use crate::shell::keymap::{CommandId, Key, all_commands, find_command};
+use crate::shell::keymap::{Binding, CommandId, Key, all_commands, find_command};
 use crate::shell::palette::PaletteContext;
-use crate::shell::palette::verbs::{Verb, scene_verbs};
+use crate::shell::palette::verbs::{Verb, dialog_verbs, scene_verbs};
 use crate::shell::render::Theme;
 use nuo_ui_primitives::components::footer::FooterPriority;
 use nuo_ui_primitives::components::modal::modal_body_width;
@@ -48,9 +54,6 @@ use nuo_ui_primitives::primitives::{
 /// rhythm beside their labels.
 const MIN_KEY_COL_WIDTH: usize = 8;
 
-/// Whitespace gutter between the two columns of the expanded view.
-const TWO_COL_GUTTER: usize = 4;
-
 /// The client commands `Now` offers when they are runnable.
 ///
 /// Deliberately a list of *ids*, never of chords or labels: both come from
@@ -58,7 +61,7 @@ const TWO_COL_GUTTER: usize = 4;
 /// list itself is editorial — which destinations deserve a row on a card that
 /// must stay short — and `All` lists the rest.
 const NOW_WORKSPACE: &[CommandId] = &[
-    CommandId::NewTab,
+    CommandId::NewThread,
     CommandId::CloseTab,
     CommandId::NavigateDashboard,
     CommandId::NavigateSettings,
@@ -69,18 +72,29 @@ const NOW_WORKSPACE: &[CommandId] = &[
 // ---------------------------------------------------------------- row model
 
 #[derive(Debug, Clone)]
-struct HelpRow {
-    key: String,
-    desc: String,
-    warn: bool,
+pub(crate) struct HelpRow {
+    pub key: String,
+    pub desc: String,
+    pub warn: bool,
+    /// One-line explanation shown when the reference row is expanded.
+    pub detail: &'static str,
+    /// The declared reason this row cannot act, when it cannot.
+    pub reason: Option<&'static str>,
 }
 
 impl HelpRow {
-    fn new(key: impl Into<String>, desc: impl Into<String>) -> Self {
+    fn detailed(
+        key: impl Into<String>,
+        desc: impl Into<String>,
+        detail: &'static str,
+        reason: Option<&'static str>,
+    ) -> Self {
         Self {
             key: key.into(),
             desc: desc.into(),
             warn: false,
+            detail,
+            reason,
         }
     }
 
@@ -89,14 +103,16 @@ impl HelpRow {
             key: key.into(),
             desc: desc.into(),
             warn: true,
+            detail: "",
+            reason: None,
         }
     }
 }
 
 #[derive(Debug, Clone)]
-struct HelpSection {
-    title: &'static str,
-    rows: Vec<HelpRow>,
+pub(crate) struct HelpSection {
+    pub title: &'static str,
+    pub rows: Vec<HelpRow>,
 }
 
 /// The chord a key paints, or `None` when the chord has no legend.
@@ -108,7 +124,13 @@ fn chord(key: Key) -> Option<String> {
 /// One verb as a card row, under the user's remaps.
 fn verb_row(verb: &Verb, ctx: &PaletteContext) -> Option<HelpRow> {
     let key = chord(verb.effective_keycap(ctx)?)?;
-    Some(HelpRow::new(key, verb.title))
+    let (desc, reason) = match verb.requires.check(ctx) {
+        crate::shell::keymap::Availability::Unavailable(reason) => {
+            (format!("{} ({reason})", verb.title), Some(reason))
+        }
+        crate::shell::keymap::Availability::Available => (verb.title.to_string(), None),
+    };
+    Some(HelpRow::detailed(key, desc, verb.detail, reason))
 }
 
 /// Scene verbs that belong in the contextual card and can act right now.
@@ -133,7 +155,7 @@ fn now_scene_rows(ctx: &PaletteContext) -> Vec<HelpRow> {
 
 /// Registry commands that are bound, runnable, and belong on the card.
 ///
-/// `CloseTab` joins only once a second tab exists, and `NewTab` is listed once:
+/// `CloseTab` joins only once a second tab exists, and `NewThread` is listed once:
 /// tab commands *are* workspace commands, so a separate `Tabs` section would
 /// print `Alt-t` twice on a single-tab card.
 fn now_workspace_rows(ctx: &PaletteContext) -> Vec<HelpRow> {
@@ -162,9 +184,9 @@ fn registry_row(id: CommandId, ctx: &PaletteContext) -> Option<HelpRow> {
                 format!("Notices ({} unread)", ctx.unread_faults),
             ));
         }
-        _ => spec.label.to_string(),
+        _ => spec.title().to_string(),
     };
-    Some(HelpRow::new(key, desc))
+    Some(HelpRow::detailed(key, desc, spec.description, None))
 }
 
 /// The contextual card: only what can act right now.
@@ -206,8 +228,10 @@ fn scene_title(ctx: &PaletteContext) -> &'static str {
 
 // ------------------------------------------------------------------ all view
 
-/// Everything: every keycap-bearing scene verb, then every bound command.
-fn build_all_columns(ctx: &PaletteContext) -> (HelpSection, HelpSection) {
+/// Everything: the scene's own verbs, then the tab verbs, then the rest of
+/// the global commands. One column; the tab is a reading surface, not a dialog
+/// that has to compress two columns into 92 cells (ADR-0288).
+pub(crate) fn reference_sections(ctx: &PaletteContext) -> Vec<HelpSection> {
     let mut scene_rows = Vec::new();
     for group in scene_verbs(ctx.scene()) {
         for verb in group.iter() {
@@ -217,37 +241,82 @@ fn build_all_columns(ctx: &PaletteContext) -> (HelpSection, HelpSection) {
         }
     }
 
-    let mut command_rows = Vec::new();
+    let mut tab_rows = Vec::new();
+    let mut global_rows = Vec::new();
     for spec in all_commands() {
         let bound = ctx
             .global_keys
-            .effective_binding(spec.id)
+            .effective_binding_display(spec.id)
             .or_else(|| spec.bindings.first().copied());
-        let Some(key) = bound.and_then(chord) else {
+        let Some(key) = bound.and_then(Binding::display) else {
             continue;
         };
-        // One chord per row: a command bound twice keeps its primary.
-        command_rows.push(HelpRow::new(key, spec.label));
+        // One chord per row: a command bound twice keeps its primary. The
+        // reference explains an unmet precondition instead of hiding the row.
+        let (desc, reason) = match (spec.availability)(&ctx.state) {
+            crate::shell::keymap::Availability::Unavailable(reason) => {
+                (format!("{} ({reason})", spec.title()), Some(reason))
+            }
+            crate::shell::keymap::Availability::Available => (spec.title().to_string(), None),
+        };
+        let row = HelpRow::detailed(key, desc, spec.description, reason);
+        if is_tab_command(spec.id) {
+            tab_rows.push(row);
+        } else {
+            global_rows.push(row);
+        }
     }
 
-    (
+    let mut sections = vec![
         HelpSection {
             title: scene_title(ctx),
             rows: scene_rows,
         },
         HelpSection {
-            title: "Workspace",
-            rows: command_rows,
+            title: "Tabs",
+            rows: tab_rows,
         },
+        HelpSection {
+            title: "Global",
+            rows: global_rows,
+        },
+    ];
+    for dialog in crate::shell::surfaces::DialogKind::ALL {
+        let rows: Vec<HelpRow> = dialog_verbs(dialog)
+            .iter()
+            .filter_map(|verb| verb_row(verb, ctx))
+            .collect();
+        if !rows.is_empty() {
+            sections.push(HelpSection {
+                title: dialog.label(),
+                rows,
+            });
+        }
+    }
+    sections
+}
+
+fn is_tab_command(id: CommandId) -> bool {
+    matches!(
+        id,
+        CommandId::CloseTab
+            | CommandId::NewThread
+            | CommandId::SwitchTab
+            | CommandId::TabHistoryBack
+            | CommandId::TabHistoryForward
     )
 }
 
-/// Every single-word slash trigger the registry declares, as a wrapped index.
+/// Every canonical single-word slash spelling the client knows, as an index.
+///
+/// [`crate::shell::slash_catalog`] is the one discovery projection over the
+/// client routes, the manifest, the server built-ins, and the console. The
+/// registry no longer carries a `slash` field, so a dead spelling cannot be
+/// printed here (ADR-0287).
 fn slash_triggers() -> Vec<&'static str> {
-    all_commands()
-        .iter()
-        .filter_map(|spec| spec.slash)
-        .filter(|slash| !slash.contains(' '))
+    crate::shell::slash_catalog::canonical_spellings()
+        .into_iter()
+        .filter(|slash| !slash.is_empty())
         .collect()
 }
 
@@ -355,16 +424,6 @@ fn section_key_width(sections: &[HelpSection]) -> usize {
         .max(MIN_KEY_COL_WIDTH)
 }
 
-fn section_natural_width(section: &HelpSection, key_col_w: usize) -> usize {
-    let rows_w = section
-        .rows
-        .iter()
-        .map(|r| key_col_w + JOIN_ENUMERATE_COLS + r.desc.width())
-        .max()
-        .unwrap_or(0);
-    rows_w.max(section.title.width())
-}
-
 fn render_sections_single_column(
     sections: &[HelpSection],
     body_width: usize,
@@ -385,7 +444,7 @@ fn render_sections_single_column(
     lines
 }
 
-fn slash_lines(body_width: usize, theme: &Theme) -> Vec<Line<'static>> {
+pub(crate) fn slash_lines(body_width: usize, theme: &Theme) -> Vec<Line<'static>> {
     let style = Style::default()
         .fg(theme.keycap_accent())
         .add_modifier(Modifier::BOLD);
@@ -404,81 +463,91 @@ fn slash_lines(body_width: usize, theme: &Theme) -> Vec<Line<'static>> {
     lines
 }
 
-fn render_all_lines(ctx: &PaletteContext, body_width: usize, theme: &Theme) -> Vec<Line<'static>> {
-    let (left, right) = build_all_columns(ctx);
-    let left_key_w = section_key_width(std::slice::from_ref(&left));
-    let right_key_w = section_key_width(std::slice::from_ref(&right));
-    let left_w = section_natural_width(&left, left_key_w);
-    let right_w = section_natural_width(&right, right_key_w);
-
-    let mut lines = if body_width >= left_w + TWO_COL_GUTTER + right_w {
-        let mut out = Vec::new();
-        let header_pad = left_w.saturating_sub(left.title.width()) + TWO_COL_GUTTER;
-        out.push(Line::from(vec![
-            section_title_span(left.title, theme),
-            Span::raw(" ".repeat(header_pad)),
-            section_title_span(right.title, theme),
-        ]));
-
-        for i in 0..left.rows.len().max(right.rows.len()) {
-            let mut spans = Vec::new();
-            let left_used = match left.rows.get(i) {
-                Some(row) => {
-                    let budget = desc_budget(left_w, left_key_w);
-                    spans.extend(binding_spans(row, left_key_w, budget, theme));
-                    // Measure what was actually painted, so a trimmed label
-                    // cannot push the right column out of alignment.
-                    left_key_w + JOIN_ENUMERATE_COLS + row.desc.width().min(budget)
-                }
-                None => 0,
-            };
-            if let Some(row) = right.rows.get(i) {
-                spans.push(Span::raw(
-                    " ".repeat(left_w.saturating_sub(left_used) + TWO_COL_GUTTER),
-                ));
-                spans.extend(binding_spans(
-                    row,
-                    right_key_w,
-                    desc_budget(right_w, right_key_w),
-                    theme,
-                ));
-            }
-            out.push(Line::from(spans));
+pub(crate) fn render_reference_view(
+    sections: &[HelpSection],
+    body_width: usize,
+    theme: &Theme,
+    selected: Option<usize>,
+    expanded: bool,
+) -> (Vec<Line<'static>>, Option<usize>) {
+    let key_col_w = section_key_width(sections);
+    let budget = desc_budget(body_width, key_col_w);
+    let mut lines = Vec::new();
+    let mut row_index = 0usize;
+    let mut selected_line = None;
+    let mut first = true;
+    for section in sections.iter().filter(|section| !section.rows.is_empty()) {
+        if !first {
+            lines.push(Line::from(""));
         }
-        out
-    } else {
-        render_sections_single_column(&[left, right], body_width, theme)
-    };
+        first = false;
+        lines.push(Line::from(section_title_span(section.title, theme)));
+        for row in &section.rows {
+            let is_selected = selected == Some(row_index);
+            if is_selected {
+                selected_line = Some(lines.len());
+            }
+            let line = Line::from(binding_spans(row, key_col_w, budget, theme));
+            lines.push(if is_selected {
+                line.style(Style::default().bg(theme.selected_bg))
+            } else {
+                line
+            });
+            if is_selected && expanded {
+                if !row.detail.is_empty() {
+                    lines.push(detail_line(row.detail, body_width, theme.muted()));
+                }
+                if let Some(reason) = row.reason {
+                    lines.push(detail_line(reason, body_width, theme.warn()));
+                }
+            }
+            row_index += 1;
+        }
+    }
+    (lines, selected_line)
+}
 
+fn detail_line(text: &str, body_width: usize, color: graticule::Color) -> Line<'static> {
+    let indent = " ".repeat(JOIN_ENUMERATE_COLS * 2);
+    let budget = body_width.saturating_sub(indent.width()).max(1);
+    Line::from(vec![
+        Span::raw(indent),
+        Span::styled(fit_desc(text, budget), Style::default().fg(color)),
+    ])
+}
+
+#[cfg(test)]
+pub(crate) fn build_reference_lines(
+    ctx: &PaletteContext,
+    body_width: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let sections = reference_sections(ctx);
+    let (mut lines, _) = render_reference_view(&sections, body_width, theme, None, false);
     lines.push(Line::from(""));
     lines.extend(slash_lines(body_width, theme));
     lines
 }
 
-/// Build the rendered body lines (shared by paint and tests).
+/// Build the contextual card's body lines (shared by paint and tests).
+///
+/// Only the `Now` rows: the card is a filter, not a catalog (ADR-0288). The
+/// complete reference is [`build_reference_lines`], painted by the Help tab.
 pub(crate) fn build_help_lines(
     ctx: &PaletteContext,
-    show_all: bool,
     body_width: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
-    if show_all {
-        render_all_lines(ctx, body_width, theme)
-    } else {
-        let sections = build_now_sections(ctx);
-        render_sections_single_column(&sections, body_width, theme)
-    }
+    let sections = build_now_sections(ctx);
+    render_sections_single_column(&sections, body_width, theme)
 }
 
 /// The header subtitle: the scene (and thread, when it has a title).
 ///
 /// ADR-0268 forbids UUID tails in chrome, so this reads the thread's authentic
 /// title or says nothing extra — never a random id fragment.
-fn subtitle(ctx: &PaletteContext, show_all: bool) -> String {
+fn subtitle(ctx: &PaletteContext) -> String {
     let scene = scene_title(ctx);
-    if show_all {
-        return format!("{scene}  all shortcuts");
-    }
     match &ctx.thread_label {
         Some(title) if ctx.scene() == crate::shell::surfaces::SceneKind::Thread => {
             format!("{scene}  {title}")
@@ -491,17 +560,12 @@ fn subtitle(ctx: &PaletteContext, show_all: bool) -> String {
 pub(crate) fn draw_help_modal(
     frame: &mut Frame,
     ctx: &PaletteContext,
-    show_all: bool,
     scroll: &mut usize,
     theme: &Theme,
 ) -> Rect {
-    let geometry = if show_all {
-        ContentModalSpec::HELP_ALL
-    } else {
-        ContentModalSpec::HELP
-    };
+    let geometry = ContentModalSpec::HELP;
     let body_width = modal_body_width(frame, geometry);
-    let body_lines = build_help_lines(ctx, show_all, body_width, theme);
+    let body_lines = build_help_lines(ctx, body_width, theme);
 
     let chrome = modal_chrome_rows(geometry.modal_spec());
     let desired_rows = (body_lines.len() as u16).saturating_add(chrome);
@@ -509,7 +573,7 @@ pub(crate) fn draw_help_modal(
     let f = modal_frame(frame, bounds, theme, true, true);
 
     let gap = " ".repeat(JOIN_ENUMERATE_COLS);
-    let subtitle = subtitle(ctx, show_all);
+    let subtitle = subtitle(ctx);
     modal_header_parts(
         frame,
         f.header,
@@ -538,7 +602,11 @@ pub(crate) fn draw_help_modal(
     );
 
     if let Some(fo) = f.footer {
-        let hints = footer_hints(fo.width as usize, overflows, show_all);
+        let hints = footer_hints(
+            fo.width as usize,
+            overflows,
+            !ctx.state.has_pending_interaction,
+        );
         render_modal_footer(frame, fo, &hints, theme);
     }
 
@@ -552,19 +620,14 @@ pub(crate) fn draw_help_modal(
 /// contradictory promise beside the dismissal it already documents. The cadence
 /// is asked directly (`layout_affordances` reports `has_overflow`); nothing here
 /// sniffs the painted text.
-fn footer_hints(width: usize, overflows: bool, show_all: bool) -> Vec<FooterHint> {
+fn footer_hints(width: usize, overflows: bool, can_open_reference: bool) -> Vec<FooterHint> {
     let mut hints = Vec::with_capacity(3);
     if overflows {
         hints.push(FooterHint::secondary("↑↓", "scroll"));
     }
-    hints.push(FooterHint::primary(
-        if show_all { "←" } else { "→" },
-        if show_all {
-            "relevant"
-        } else {
-            "all shortcuts"
-        },
-    ));
+    if can_open_reference {
+        hints.push(FooterHint::primary("→", "full help"));
+    }
     hints.push(FooterHint::always("Esc/F1", "close"));
 
     // `Esc/F1 close` is the last thing to go: a card that does not say how to

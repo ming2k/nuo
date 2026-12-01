@@ -48,12 +48,12 @@ Content-sized modals (`ContentModalSpec::new(width_percent, min_rows, max_viewpo
 | `PERMISSIONS` | 72 | 7 | 80 |
 | `SKILLS` | 72 | 7 | 80 |
 | `HELP` | 58 | 7 | 90 |
-| `HELP_ALL` | 80 | 9 | 94 |
 
-`HELP` and `HELP_ALL` are the two views of the single `F1` modal: the compact
-contextual card and the expanded full reference. Both are width-capped
-(`max_width_cols` 56 / 92) so a short cheat sheet never sprawls across a wide
-terminal, and both carry a `min_width_cols` floor of 40 — a percentage-only
+`HELP` is the contextual `F1` card. The complete reference is no longer a
+second modal view: it is the sovereign `SceneKind::Help` reference tab, painted
+at the full viewport with its own filter and facet state (ADR-0288). The card is
+width-capped (`max_width_cols` 56) so a short cheat sheet never sprawls across a
+wide terminal, and it carries a `min_width_cols` floor of 40 — a percentage-only
 width collapses at `MIN_TERMINAL_COLS` (58% of 44 is 25 columns) while a key
 column plus its label does not shrink with it. The declared `width_percent` is
 therefore a *preference* that both the floor and the ceiling clamp.

@@ -6,6 +6,32 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/), and
 the project adheres to the federated SemVer model described in
 [ADR-0004](docs/adr/0004-federated-cluster-semver-and-release-topology.md).
 
+## [Unreleased]
+
+### Changed
+
+- **Help is two surfaces, one reference ([ADR-0288](docs/adr/0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)).**
+  `F1` remains the contextual, state-gated card; its `→` opens the sovereign
+  `Help` reference tab, a singleton peer of Settings/Dashboard with a total,
+  filterable catalog of every declared chord, scene/dialog verb, precondition
+  reason, and slash spelling. The reference is keyboard-selectable
+  (`↑↓`/Page/Home/End), `Enter` expands the selected row's detail, `/` filters,
+  and `Tab` cycles facets. The in-modal `Now`/`All` toggle, `HelpSetAll`, and
+  `ContentModalSpec::HELP_ALL` are retired.
+- **One declared chord, one name per surface, one slash catalog
+  ([ADR-0286](docs/adr/0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
+  [ADR-0287](docs/adr/0287-one-name-per-surface-and-one-slash-catalog.md)).**
+  The hard-bound shadow key table is deleted; `Alt-1..9`, `Alt-[`, and `Alt-]`
+  are declared bindings, and a remap now retires the old chord. `Alt-t` is
+  `New Thread` (the tab is only its container), destination labels project from
+  their own surface, and slash spellings live in one provenance-carrying
+  catalog. Dead composer spellings (`/send`, `/steer`, and the retired
+  registry-only aliases) are no longer advertised; `/focus`, `/history`,
+  `/queue`, `/queue block`, `/queue clear`, `/permissions clear`, and `/redraw`
+  are real client routes. Ignored or retired `[keybindings]` entries
+  (`new_tab`, a single-chord `switch_tab`, an invalid chord) now raise a
+  startup notice instead of only a log line.
+
 ## [0.0.109] - 2026-11-30
 
 ### Added

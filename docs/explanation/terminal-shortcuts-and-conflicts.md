@@ -113,7 +113,7 @@ To resolve these contradictions without degrading either text editing or applica
 │ Layer 2: Viewport & Workspace Navigation (Alt & Function Keys)  │
 │   Alt-0 (dashboard), Alt-1..9 (jump tab), Alt-, (settings)      │
 │   Alt-[ / Alt-] (history back/forward), Alt-w (close tab)       │
-│   Alt-t (new tab), F1 (keybindings), Shift-Tab (peer plane)     │
+│   Alt-t (new thread), F1 (keybindings), Shift-Tab (peer plane)  │
 │   Ctrl-Shift-P (command palette)                                │
 ├─────────────────────────────────────────────────────────────────┤
 │ Layer 3: Universal Fallback (Thread Commands & Guardrails)      │
@@ -141,7 +141,7 @@ To resolve these contradictions without degrading either text editing or applica
 | **`Ctrl-C`** | Interrupt running turn / cancel | Kernel `SIGINT` standard | Universal terminal convention across 50 years. Never reassigned. |
 | **`Esc`** | Dismiss modal / interrupt / step back | Top-level cancellation | Universal escape hatch. Never used for destructive scene leaves (`[INV-TUI-CLEAN-02]`) and never used to cross focus planes (ADR-0145). |
 | **`Shift-Tab`** | Cross composer ⇄ transcript | Symmetric peer-plane crossing | A dedicated CSI sequence (no Kitty requirement, no POSIX line-discipline key, no macOS Option composition); pairs with `Tab`, which acts *inside* the composer plane. |
-| **`F1` / `Alt-h`** | Sovereign Help Dialog | Composer collision | `F1` provides zero-conflict discovery; `Alt-h` provides home-row ergonomics (ADR-0131). |
+| **`F1` / `Alt-h`** | Contextual Help card; `→` opens the Help reference tab | Composer collision | `F1` provides zero-conflict discovery; `Alt-h` provides home-row ergonomics (ADR-0131, ADR-0288). |
 | **`Alt-w`** | Close active tab | Avoids `Ctrl-W` word-kill | Keeps `Ctrl-W` intact for backward word deletion in prompts. |
 | **`Alt-t`** | New thread tab | Avoids `Ctrl-T` transpose | Tab creation in workspace. |
 | **`Alt-0`** | Open / switch to Dashboard | Avoids `Alt-D` Readline word-kill | Number-row workspace hub access without stealing `kill-word` (ADR-0151). |
@@ -190,8 +190,9 @@ return config
 
 ### Remote SSH & Mobile Environments
 When accessing Nuo over constrained environments (e.g., Mosh, web terminals, tablet keyboards):
-- Use **Workspace Chords** (`Alt-0` for dashboard, `Alt-,` for settings, `Alt-w` for close tab, `Alt-t` for new tab, `Alt-1..9` for direct tab switching).
+- Use **Workspace Chords** (`Alt-0` for dashboard, `Alt-,` for settings, `Alt-w` for close tab, `Alt-t` for new thread, `Alt-1..9` for direct tab switching).
 - Press **`Ctrl-Shift-P`** to access the full Command Palette.
 - Press **`F1`** at any time for the contextual shortcut card: it lists only the
-  bindings that can act right now. Press **`→`** inside it for the complete
-  reference, **`←`** to come back, and **`Esc`** to close.
+  bindings that can act right now. Press **`→`** inside it to open the complete
+  Help reference tab, **`Alt-w`** to close that tab, and **`Esc`** to close the
+  card.

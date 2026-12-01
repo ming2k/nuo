@@ -107,7 +107,7 @@ impl DialogKind {
             DialogKind::SessionTree => "Session tree",
             DialogKind::Palette => "Command palette",
             DialogKind::PortShare => "Port & sharing",
-            DialogKind::Help => "Help & Shortcuts",
+            DialogKind::Help => "Help",
             DialogKind::Notices => "Notices",
         }
     }
@@ -466,6 +466,7 @@ impl SurfaceRouter {
             (TabKind::Thread(a), TabKind::Thread(b)) => a == b,
             (TabKind::Dashboard, TabKind::Dashboard) => true,
             (TabKind::Settings, TabKind::Settings) => true,
+            (TabKind::Help, TabKind::Help) => true,
             _ => false,
         }) {
             self.active_tab = pos;
@@ -927,6 +928,10 @@ impl SurfaceRouter {
                 self.open_tab(ClientTab::settings());
                 return;
             }
+            SceneKind::Help => {
+                self.open_tab(ClientTab::help());
+                return;
+            }
             // The log view is a thread-tab scene: it is a reading of one
             // transcript step, so it belongs to the tab that owns that step and
             // pushes onto that tab's own stack (peer of `Subagent`). A
@@ -953,6 +958,7 @@ impl SurfaceRouter {
                 TabKind::Thread(_) => SceneKind::Thread,
                 TabKind::Dashboard => SceneKind::Dashboard,
                 TabKind::Settings => SceneKind::Settings,
+                TabKind::Help => SceneKind::Help,
             })
         } else {
             SceneKind::Thread

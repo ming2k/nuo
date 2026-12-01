@@ -86,7 +86,7 @@ pub(crate) struct Entry {
     /// One line of guidance shown for the selected entry.
     pub detail: &'static str,
     /// Extra match terms (synonyms, slash forms); never highlighted.
-    pub keywords: &'static str,
+    pub keywords: Cow<'static, str>,
     pub section: Section,
     /// The effective chord that runs this entry outside the palette.
     pub keycap: Option<Key>,
