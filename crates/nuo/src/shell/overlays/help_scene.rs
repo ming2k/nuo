@@ -1,4 +1,4 @@
-//! The sovereign Help reference tab (ADR-0288).
+//! The sovereign Help reference tab (ADR-0293).
 //!
 //! The contextual `F1` card stays a `DialogKind::Help`; this scene is the
 //! complete catalog it opens. Both surfaces read the same pure row projection
@@ -345,7 +345,11 @@ mod tests {
 
         let slash = text(&slash_lines(80, &theme));
         assert!(slash.contains("Slash"), "{slash}");
-        assert!(slash.contains("/help"), "{slash}");
+        assert!(slash.contains("/threads"), "{slash}");
+        assert!(
+            !slash.contains("/help"),
+            "a refused spelling is not a discovered one: {slash}"
+        );
     }
 
     #[test]

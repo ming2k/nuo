@@ -1,5 +1,5 @@
 ---
-id: ADR-0286
+id: ADR-0291
 title: "Retire the Shadow Key Table: Every Executable Chord Is Declared Once"
 status: accepted
 date: 2026-12-01
@@ -11,7 +11,7 @@ amends:
 negative_knowledge: true
 ---
 
-# 0286. Retire the Shadow Key Table: Every Executable Chord Is Declared Once
+# 0291. Retire the Shadow Key Table: Every Executable Chord Is Declared Once
 
 - **Status**: Accepted
 - **Date**: 2026-12-01
@@ -19,8 +19,8 @@ negative_knowledge: true
   [ADR-0151](0151-command-domain-orthogonality-sovereign-tab-navigation-and-help-modal-purification.md)
 - **Related**: [ADR-0092](0092-uncompromising-scenebar-breadcrumb-topology-bidirectional-navigation-and-symmetric-keybindings.md),
   [ADR-0131](0131-help-dialog-architecture-tabbar-status-cluster-and-model-bar-purification.md),
-  [ADR-0287](0287-one-name-per-surface-and-one-slash-catalog.md),
-  [ADR-0288](0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)
+  [ADR-0292](0292-one-name-per-surface-and-one-slash-catalog.md),
+  [ADR-0293](0293-help-is-a-contextual-card-and-a-peer-reference-tab.md)
 
 ---
 
@@ -88,8 +88,8 @@ not the one that runs first.
   everywhere, including the chords that used to be “hard-bound”.
 - **The reference must be generated, not copied.** The Help card and the Help
   reference tab must read the same table the router reads
-  ([ADR-0287](0287-one-name-per-surface-and-one-slash-catalog.md),
-  [ADR-0288](0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)).
+  ([ADR-0292](0292-one-name-per-surface-and-one-slash-catalog.md),
+  [ADR-0293](0293-help-is-a-contextual-card-and-a-peer-reference-tab.md)).
 - **Ranges are first-class.** `Alt-1..9` is a range binding, not nine
   near-identical commands and not a string literal in a renderer.
 - **Break clean.** Delete the shadow table; do not mirror it into the

@@ -408,7 +408,7 @@ impl ThreadData {
     /// is still an empty record in the picker), the **provider selection**
     /// (pinning `/models` must not surface a never-used session), and the
     /// **commands ledger** (navigational / informational slash commands like
-    /// `/sessions`, `/models`, `/dashboard`, `/help` executed before any dialogue
+    /// `/threads`, `/models`, `/dashboard`, `/help` executed before any dialogue
     /// must not materialize an empty session). All of these ride along once
     /// substantive dialogue or state makes the session real.
     ///

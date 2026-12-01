@@ -1,4 +1,4 @@
-//! Help reference scene actions (ADR-0288).
+//! Help reference scene actions (ADR-0293).
 //!
 //! The reference tab is a reading surface: arrows move a selected row, Enter
 //! expands its detail, `/` filters, Tab cycles facets, and a wheel scrolls
@@ -114,7 +114,7 @@ pub(super) fn handle_help_action(app: &mut App, action: &input::InputAction) -> 
         }
         input::InputAction::CloseHelpScene => {
             // Esc is staged: clear a non-empty query, then a non-All facet,
-            // then close the tab (ADR-0288). The borrow of `state` ends before
+            // then close the tab (ADR-0293). The borrow of `state` ends before
             // the tab close.
             if !state.query.is_empty() {
                 state.query.clear();

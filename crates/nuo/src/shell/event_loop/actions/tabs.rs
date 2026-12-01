@@ -143,23 +143,34 @@ pub(crate) fn handle_close_tab(
 }
 
 /// Single canonical client entry point for bare `thread.start_fresh`
-/// (`[INV-VERB-02]`, ADR-0252 §5).
+/// (`[INV-VERB-02]`, ADR-0252 §5; ADR-0286 §4).
 ///
 /// Every zero-argument "create a thread" trigger (`TabBar +`, `Alt-t`, Palette
-/// `NewThread`, Help portal `NewThread`, and bare composer `/new`) funnels here so they
-/// cannot diverge:
-/// - Empty foreground thread (ADR-0253 §5): send `SlashCommand("/new")` in place
-///   with no staged row.
-/// - Non-empty foreground thread: mount a fresh thread in a new tab over the live
-///   multiplexed connection (ADR-0251) without tearing down `App`.
+/// `NewThread`, Help portal `NewThread`) funnels here so they cannot diverge. The
+/// composer used to be a fourth trigger; ADR-0286 retired its spelling.
+///
+/// One mechanism, not two: the fresh thread is always mounted as a resident tab over the
+/// live multiplexed connection (ADR-0251), and an **empty** foreground thread is *recycled*
+/// rather than left behind (ADR-0253 §5). The recycle is the client's job now — the server
+/// no longer offers a bare "reset in place" (`/role <id> --new` is the one survivor, and
+/// there the reset is a consequence of re-staffing) — so the empty id is parked on
+/// [`App::session.replace_empty_thread`](crate::shell::app::state::SessionState) and consumed
+/// when the server confirms the subscription. Deleting it first would risk a refused
+/// subscribe leaving the operator with no thread at all.
 pub(crate) fn start_fresh_thread_bare(app: &mut App) {
     app.surfaces.startup_overlay = crate::shell::StartupOverlay::None;
     app.dismiss_active_dialog();
-    if app.is_current_thread_empty() {
-        app.send_intent(nuo_protocol::AgentRequest::SlashCommand("/new".to_string()));
-    } else {
-        let cwd = app.session.cwd.clone();
-        app.subscribe_thread(nuo_protocol::ThreadTarget::New { options: None }, Some(cwd));
+    app.session.replace_empty_thread =
+        if app.is_current_thread_empty() && !app.session.current_session_id.is_empty() {
+            Some(app.session.current_session_id.clone())
+        } else {
+            None
+        };
+    let cwd = app.session.cwd.clone();
+    let sent = app.subscribe_thread(nuo_protocol::ThreadTarget::New { options: None }, Some(cwd));
+    if !sent {
+        // Nothing is in flight, so nothing will replace the empty thread: keep it.
+        app.session.replace_empty_thread = None;
     }
 }
 

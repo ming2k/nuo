@@ -2,7 +2,7 @@
 //!
 //! Every global and session command, with its shortcut, availability and
 //! footer hint, is declared here as a [`CommandSpec`]. Slash spellings are a
-//! separate discovery projection (`crate::shell::slash_catalog`, ADR-0287);
+//! separate discovery projection (`crate::shell::slash_catalog`, ADR-0292);
 //! the registry does not author them. Verbs that belong to one
 //! scene or dialog are declared beside their resolvers' contract in
 //! `palette::verbs`, as the exact `InputAction` their key produces.
@@ -125,7 +125,7 @@ pub enum CommandId {
     /// Create a fresh **thread** and mount it in a new tab.
     ///
     /// The verb names the entity, not the container: `Alt-w` closes a tab
-    /// (detach), `Alt-t` creates a thread (ADR-0287).
+    /// (detach), `Alt-t` creates a thread (ADR-0292).
     NewThread,
     /// Jump to a tab by ordinal (`Alt-1..9`), a declared range binding.
     SwitchTab,
@@ -140,7 +140,7 @@ pub enum CommandId {
     OpenNotices,
     /// Open the sovereign Help & Keybindings modal dialog (F1 / Alt-h, ADR-0131).
     OpenHelp,
-    /// Open or focus the sovereign Help reference tab (ADR-0288).
+    /// Open or focus the sovereign Help reference tab (ADR-0293).
     OpenHelpReference,
 
     // Session & Composer
@@ -267,7 +267,7 @@ pub struct AppContext {
     pub scene: SceneKind,
     /// A sheet, the trust review, or a dialog other than Palette/Help is in
     /// front. Opening the Help reference tab would dismiss it, so the entry
-    /// must be unavailable (ADR-0288).
+    /// must be unavailable (ADR-0293).
     pub has_pending_interaction: bool,
 }
 
@@ -362,7 +362,7 @@ impl Binding {
 /// The surface a command opens, when it opens one.
 ///
 /// A destination owns its name; a command with a target projects
-/// [`SurfaceTarget::label`] instead of authoring a second string (ADR-0287).
+/// [`SurfaceTarget::label`] instead of authoring a second string (ADR-0292).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceTarget {
     Scene(SceneKind),
@@ -475,7 +475,7 @@ fn avail_has_notices(ctx: &AppContext) -> Availability {
 }
 
 /// The complete Help reference may only open when doing so cannot discard a
-/// pending sheet, trust decision, or dialog (ADR-0288).
+/// pending sheet, trust decision, or dialog (ADR-0293).
 fn avail_help_reference(ctx: &AppContext) -> Availability {
     if ctx.has_pending_interaction {
         Availability::Unavailable("finish or dismiss the pending prompt first")
@@ -609,10 +609,13 @@ pub fn command_id_from_name(name: &str) -> Option<CommandId> {
         }
         "interrupt" | "interrupt_task" | "interrupt-task" => CommandId::InterruptTask,
         "quit" | "quit_nuo" | "quit-nuo" => CommandId::Quit,
+        // The picker answers to the noun it picks (`threads`), and to its registry id, so a
+        // remap can target it by either name.
+        "open_sessions" | "open-sessions" | "threads" => CommandId::OpenSessions,
         "close_tab" | "close-tab" | "close" => CommandId::CloseTab,
         // The verb names the created entity. `new_tab` and `new-tab` are
         // deliberately absent: the config parser must fail closed and name
-        // `new_thread`, not silently preserve the wrong noun (ADR-0287).
+        // `new_thread`, not silently preserve the wrong noun (ADR-0292).
         "new_thread" | "new-thread" | "new" => CommandId::NewThread,
         "switch_tab" | "switch-tab" | "select_tab" | "select-tab" => CommandId::SwitchTab,
         "tab_history_back" | "tab-history-back" | "previous_scene" | "previous-scene" => {
@@ -737,7 +740,7 @@ pub struct GlobalOverrides {
     remapped: HashSet<CommandId>,
     /// Configuration diagnostics collected while building the table. The app
     /// surfaces these as a startup notice instead of silently dropping a
-    /// binding (ADR-0287).
+    /// binding (ADR-0292).
     warnings: Vec<String>,
 }
 

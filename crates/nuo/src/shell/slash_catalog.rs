@@ -1,4 +1,4 @@
-//! The one slash-discovery catalog (ADR-0287).
+//! The one slash-discovery catalog (ADR-0292).
 //!
 //! The product has three executable slash owners and one discovery surface:
 //!
@@ -114,6 +114,10 @@ fn build() -> Vec<SlashEntry> {
                     SlashReach::ComposerRoute,
                     summary_for(spelling, command),
                 ),
+                // A refusal is not a spelling: the catalog advertises what a user may type
+                // and get an answer from, and the guidance a retired row carries belongs to
+                // the refusal path, not to discovery (ADR-0286 §4, ADR-0287's ladder).
+                RouteSource::Retired { .. } => continue,
                 RouteSource::ClientOnly { .. } => match builtin_for_spelling(spelling) {
                     Some(builtin) => (
                         SlashOwner::Builtin(builtin),
@@ -270,7 +274,10 @@ fn builtin_for_spelling(spelling: &str) -> Option<BuiltinCmd> {
 
 /// The command a route executes, projected from its declared action.
 fn route_command(route: &Route) -> Option<CommandId> {
-    let crate::shell::action_routes::RouteTarget::Fixed(target) = route.target;
+    let crate::shell::action_routes::RouteTarget::Fixed(target) = route.target else {
+        // A refused row executes nothing, so it projects no command.
+        return None;
+    };
     command_for_action(target(String::new()))
 }
 
@@ -281,7 +288,6 @@ fn command_for_action(action: InputAction) -> Option<CommandId> {
         InputAction::NavigateSettings => CommandId::NavigateSettings,
         InputAction::CreateNewSession => CommandId::NewThread,
         InputAction::CloseTab => CommandId::CloseTab,
-        InputAction::Quit => CommandId::Quit,
         InputAction::OpenSessions => CommandId::OpenSessions,
         InputAction::OpenModels => CommandId::OpenModels,
         InputAction::OpenConnections => CommandId::OpenConnections,
@@ -311,22 +317,14 @@ fn command_for_action(action: InputAction) -> Option<CommandId> {
 fn command_for_builtin(cmd: BuiltinCmd) -> Option<CommandId> {
     Some(match cmd {
         BuiltinCmd::Models => CommandId::OpenModels,
-        BuiltinCmd::Connections => CommandId::OpenConnections,
         BuiltinCmd::Tools => CommandId::OpenTools,
-        BuiltinCmd::Mcp => CommandId::OpenMcp,
-        BuiltinCmd::Skills => CommandId::OpenSkills,
         BuiltinCmd::Permissions => CommandId::OpenPermissions,
-        BuiltinCmd::Usage => CommandId::OpenUsage,
-        BuiltinCmd::Quotas => CommandId::OpenQuotas,
         BuiltinCmd::Stats => CommandId::OpenThreadStats,
         BuiltinCmd::Trace => CommandId::OpenSessionTrace,
         BuiltinCmd::Context => CommandId::OpenContextPlan,
         BuiltinCmd::Threads => CommandId::OpenSessions,
         BuiltinCmd::Fork => CommandId::ForkThread,
         BuiltinCmd::Tree => CommandId::OpenTree,
-        BuiltinCmd::New => CommandId::NewThread,
-        BuiltinCmd::Exit => CommandId::Quit,
-        BuiltinCmd::Help => CommandId::OpenHelp,
         // Server-only commands (compact, undo, role, search, trust, …) have no
         // client CommandId; they are still catalogued with their builtin owner.
         _ => return None,
@@ -360,12 +358,32 @@ mod tests {
     }
 
     #[test]
-    fn every_client_route_is_catalogued() {
+    fn every_live_client_route_is_catalogued() {
         for route in ROUTES {
+            // A retired row is a refusal, not a spelling: it is deliberately absent from a
+            // catalog whose job is to advertise what can be typed (ADR-0287).
+            if matches!(route.source, RouteSource::Retired { .. }) {
+                continue;
+            }
             for spelling in route.spellings {
                 assert!(
                     all().iter().any(|entry| entry.spelling == *spelling),
                     "route {spelling} missing from the catalog"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retired_spellings_are_never_advertised() {
+        for route in ROUTES {
+            let RouteSource::Retired { .. } = route.source else {
+                continue;
+            };
+            for spelling in route.spellings {
+                assert!(
+                    !all().iter().any(|entry| entry.spelling == *spelling),
+                    "{spelling} is retired and must not be advertised"
                 );
             }
         }
@@ -438,27 +456,24 @@ mod tests {
     }
 
     #[test]
-    fn new_thread_and_quit_keep_their_manifest_owner() {
-        for spelling in ["/new", "/thread", "/exit"] {
-            let entry = all()
-                .iter()
-                .find(|entry| entry.spelling == spelling)
-                .unwrap_or_else(|| panic!("{spelling} missing"));
+    fn lifecycle_spellings_are_refused_rather_than_catalogued() {
+        // ADR-0286: creating or ending a thread has no subject, so the vocabulary retired
+        // the spellings. The catalog must not resurrect them by listing a refusal.
+        for spelling in ["/new", "/thread", "/exit", "/dashboard", "/usage", "/setup"] {
             assert!(
-                matches!(entry.owner, SlashOwner::Manifest(_)),
-                "{spelling} must be owned by the manifest, got {:?}",
-                entry.owner
+                !all().iter().any(|entry| entry.spelling == spelling),
+                "{spelling} is retired and must not be advertised"
             );
-            assert!(entry.reach.contains(&SlashReach::ComposerRoute));
         }
     }
 
     #[test]
     fn command_lookup_returns_canonical_first() {
-        let spellings = spellings_for(CommandId::NewThread);
-        assert_eq!(spellings.first().copied(), Some("/new"));
-        assert!(spellings.contains(&"/thread"));
+        // `NewThread` is chord-only now (ADR-0286), so its spelling list is empty rather
+        // than pointing at a refusal.
+        assert!(spellings_for(CommandId::NewThread).is_empty());
         assert_eq!(primary_for(CommandId::OpenSessions), Some("/threads"));
+        assert_eq!(primary_for(CommandId::OpenPermissions), Some("/permissions"));
     }
 
     #[test]

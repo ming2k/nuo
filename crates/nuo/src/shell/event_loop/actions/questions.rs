@@ -110,9 +110,9 @@ pub(super) async fn handle_question_action(
             if app.active_sheet() == Some(crate::shell::sheet::SheetKind::InputInjection) {
                 let text = std::mem::take(&mut app.composer.input);
                 if let Some(req) = app.human.pending_input.take() {
-                    // Drain the matching front so the per-frame sync
+                    // Drain the answered request so the per-frame sync
                     // closes the modal and restores the composer draft.
-                    app.human.pending_inputs.pop_front();
+                    app.human.pending_inputs.remove(&req.id);
                     let parent_call_id = app.human.subagent_question_parent.remove(&req.id);
                     app.send_intent(AgentRequest::StdinReply {
                         request_id: req.id.clone(),
@@ -120,7 +120,12 @@ pub(super) async fn handle_question_action(
                         parent_call_id,
                     });
                 }
-                let next = app.human.pending_inputs.front().cloned();
+                let viewed = app.ask_thread();
+                let next = app
+                    .human
+                    .pending_inputs
+                    .front_for(viewed.as_deref())
+                    .cloned();
                 if let Some(next) = next {
                     app.human.pending_input = Some(next);
                     app.composer.input.clear();
@@ -137,8 +142,13 @@ pub(super) async fn handle_question_action(
             {
                 // Empty reply = cancel → the command runs with closed
                 // stdin and fails fast with a non-interactive remedy.
-                app.human.pending_inputs.pop_front();
-                let next = app.human.pending_inputs.front().cloned();
+                app.human.pending_inputs.remove(&req.id);
+                let viewed = app.ask_thread();
+                let next = app
+                    .human
+                    .pending_inputs
+                    .front_for(viewed.as_deref())
+                    .cloned();
                 let parent_call_id = app.human.subagent_question_parent.remove(&req.id);
                 app.send_intent(AgentRequest::StdinReply {
                     request_id: req.id.clone(),
@@ -225,9 +235,14 @@ pub(super) async fn handle_question_action(
             handle_permission_submit(app, runtime).await;
         }
         InputAction::PermissionReject => {
-            // Rejecting settles the whole concurrent permission batch;
-            // resolve every queued request so its tool futures finish.
-            let queued: Vec<PermissionRequest> = app.human.pending_permissions.drain(..).collect();
+            // Rejecting settles the viewed thread's concurrent permission
+            // batch; resolve each of its queued requests so their tool futures
+            // finish. Other threads' requests are theirs to answer
+            // (ADR-0288 `[INV-ASK-01]`).
+            let viewed = app.ask_thread();
+            let queued: Vec<PermissionRequest> = viewed
+                .map(|thread| app.human.pending_permissions.drain_thread(&thread))
+                .unwrap_or_default();
             app.human.pending_permission = None;
             app.dismiss_sheet();
             app.surfaces.modal_index = 0;

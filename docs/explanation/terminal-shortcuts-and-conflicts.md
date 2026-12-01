@@ -130,7 +130,7 @@ To resolve these contradictions without degrading either text editing or applica
    - Early versions considered `Alt-Left` / `Alt-Right` for tab switching. This was permanently retired because standard terminals map `Alt-Left`/`Alt-Right` to `backward-word`/`forward-word`.
    - Tab history navigation was therefore standardized on `Alt-[` and `Alt-]`, fully protecting word skipping in long prompts.
 4. **One Chord Per Direction (`[INV-FOCUS-01]`, ADR-0145)**: The composer and the transcript are peer surfaces, and `Shift-Tab` crosses between them — the same press goes both ways, so neither direction is a special case. `Esc` is never a crossing: it dismisses a completion, interrupts the round, or is spent. A chord that both cancels and navigates cannot be predicted from its label, which is why the product keeps cancellation on `Esc` and movement on `Shift-Tab`.
-5. **Slash Commands as Sovereign Escapes**: Every viewport navigation and workspace operation has a dedicated slash command (`/dashboard`, `/settings`, `/close`, `/new`). If an operator is working over an iPad SSH client or an unconfigured macOS terminal where `Alt` keys are captured, slash commands provide an unbreakable fallback.
+5. **Slash Commands as Sovereign Escapes**: Every *command* has a spelling, so an operator on an iPad SSH client or an unconfigured macOS terminal — where `Alt` keys are captured — can still reach the vocabulary (`/threads`, `/models`, `/compact`, `/fork`). Client gestures are the exception and are named as such: creating a thread is `Alt-t`, quitting is `Ctrl-c`, and both are refused at the composer with that guidance rather than silently doing nothing (ADR-0286).
 
 ---
 
@@ -141,9 +141,10 @@ To resolve these contradictions without degrading either text editing or applica
 | **`Ctrl-C`** | Interrupt running turn / cancel | Kernel `SIGINT` standard | Universal terminal convention across 50 years. Never reassigned. |
 | **`Esc`** | Dismiss modal / interrupt / step back | Top-level cancellation | Universal escape hatch. Never used for destructive scene leaves (`[INV-TUI-CLEAN-02]`) and never used to cross focus planes (ADR-0145). |
 | **`Shift-Tab`** | Cross composer ⇄ transcript | Symmetric peer-plane crossing | A dedicated CSI sequence (no Kitty requirement, no POSIX line-discipline key, no macOS Option composition); pairs with `Tab`, which acts *inside* the composer plane. |
-| **`F1` / `Alt-h`** | Contextual Help card; `→` opens the Help reference tab | Composer collision | `F1` provides zero-conflict discovery; `Alt-h` provides home-row ergonomics (ADR-0131, ADR-0288). |
+| **`F1` / `Alt-h`** | Contextual Help card; `→` opens the Help reference tab | Composer collision | `F1` provides zero-conflict discovery; `Alt-h` provides home-row ergonomics (ADR-0131, ADR-0293). |
 | **`Alt-w`** | Close active tab | Avoids `Ctrl-W` word-kill | Keeps `Ctrl-W` intact for backward word deletion in prompts. |
 | **`Alt-t`** | New thread tab | Avoids `Ctrl-T` transpose | Tab creation in workspace. |
+| **`Alt-s`** | Open the threads picker | Home row, free chord | The picker's only chord. `/resume`, `/session` and `/sessions` were retired as spellings, so without a chord the picker would be reachable only by typing `/threads` (ADR-0286). |
 | **`Alt-0`** | Open / switch to Dashboard | Avoids `Alt-D` Readline word-kill | Number-row workspace hub access without stealing `kill-word` (ADR-0151). |
 | **`Alt-,`** | Open / switch to Settings | Collision-free punctuation key | Zero-conflict settings workspace access. |
 | **`Alt-1` .. `Alt-9`** | Jump to tab index | Number row ergonomics | Avoids collision with text typing while enabling instant random tab access. |

@@ -858,6 +858,12 @@ impl App {
     pub fn composer_owns_thread_draft(&self) -> bool {
         self.composer.history_index.is_none()
             && self.active_dialog() != Some(crate::shell::surfaces::DialogKind::HistorySearch)
+            // The stdin prompt borrows the buffer for text meant for a running
+            // command — possibly a password. It is never the thread's draft: the
+            // draft is the stash the sheet parked, and persisting the buffer
+            // would write that stdin to the draft ledger on disk (ADR-0288
+            // `[INV-ASK-02]`).
+            && self.active_sheet() != Some(crate::shell::sheet::SheetKind::InputInjection)
     }
 
     /// Park the composer under the thread that owns it, whichever mode it is in.
@@ -964,6 +970,10 @@ impl App {
     /// non-event instead of a silent draft reset.
     pub fn hand_composer_to_current_thread(&mut self) {
         let Some(arriving) = self.draft_thread_id() else {
+            // A sub-mode borrowing the line ends first, handing the draft back
+            // to the buffer, so the park below takes the draft and not the
+            // borrowed query (ADR-0288).
+            self.end_scene_surfaces();
             // Leaving the chat canvas for a workspace scene (Dashboard,
             // Settings): the composer line stops being any thread's draft. Park
             // it first — the scene borrows the same buffer for its inline
@@ -988,6 +998,7 @@ impl App {
         if self.composer.draft_thread.as_deref() == Some(arriving.as_str()) {
             return;
         }
+        self.end_scene_surfaces();
         if let Some(departing) = self.composer.draft_thread.clone() {
             self.park_owned_composer(&departing);
         }

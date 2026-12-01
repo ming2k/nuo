@@ -7,7 +7,13 @@ use super::*;
 use crate::shell::client::ClientOutbound;
 use crate::shell::surfaces::ClientTab;
 
-/// All four trigger families that reach "create a thread" (ADR-0252 §1).
+/// Every trigger family that reaches "create a thread" (ADR-0252 §1).
+///
+/// The composer used to be the fourth. ADR-0286 removed it: creating a thread has no
+/// subject, so it is a gesture rather than a command, and a spelling for it could only ever
+/// diverge from the chord (`/new <prompt>` carried an opening prompt the chord did not, and
+/// `[INV-VERB-02]` exists precisely to stop one action having two outcomes). The fifth entry
+/// is no longer a trigger but a **refusal**, asserted below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trigger {
     /// `actions::tabs::handle_add_tab` — the TabBar's `+` (ADR-0235).
@@ -16,19 +22,16 @@ enum Trigger {
     AltT,
     /// `actions::palette::execute_command_by_id(..., CommandId::NewThread)`.
     Palette,
-    /// `handle_send_slash("/new")` — the composer.
-    Composer,
 }
 
 impl Trigger {
-    const ALL: [Self; 4] = [Self::TabBar, Self::AltT, Self::Palette, Self::Composer];
+    const ALL: [Self; 3] = [Self::TabBar, Self::AltT, Self::Palette];
 
     fn label(self) -> &'static str {
         match self {
             Self::TabBar => "TabBar +",
             Self::AltT => "Alt-t",
             Self::Palette => "Palette NewThread",
-            Self::Composer => "composer /new",
         }
     }
 }
@@ -131,15 +134,6 @@ async fn drive(app: &mut App, trigger: Trigger, session_id: &str) -> Outcome {
             )
             .await;
         }
-        Trigger::Composer => {
-            crate::shell::event_loop::handle_send_slash(
-                app,
-                &runtime,
-                &hook_session,
-                "/new".to_string(),
-            )
-            .await;
-        }
     }
 
     let wire: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
@@ -190,7 +184,7 @@ fn report(outcomes: &[(Trigger, Outcome)]) -> String {
 }
 
 // ---------------------------------------------------------------------------------
-// `[INV-VERB-02]` — one action, one outcome across all five triggers.
+// `[INV-VERB-02]` — one action, one outcome across all three triggers.
 // ---------------------------------------------------------------------------------
 
 #[tokio::test]
@@ -215,7 +209,14 @@ async fn all_triggers_agree_on_a_non_empty_thread() {
 #[tokio::test]
 async fn all_triggers_agree_on_an_empty_thread() {
     let outcomes = measure_all("verb-empty-target", false).await;
-    let expected = outcome(&["SlashCommand(/new)"], (0, 0), Mechanism::Resident);
+    // ADR-0286 §4: the recycle is the client's, so every trigger sends the same frame and
+    // parks the same replacement. Before, three triggers reached the client's recycle path
+    // and the composer reached a *server* reset with different semantics.
+    let expected = outcome(
+        &["Subscribe(New { options: None })"],
+        (0, 0),
+        Mechanism::Resident,
+    );
     for (trigger, actual) in &outcomes {
         assert_eq!(
             actual,

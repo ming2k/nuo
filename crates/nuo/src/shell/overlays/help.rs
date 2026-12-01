@@ -230,7 +230,7 @@ fn scene_title(ctx: &PaletteContext) -> &'static str {
 
 /// Everything: the scene's own verbs, then the tab verbs, then the rest of
 /// the global commands. One column; the tab is a reading surface, not a dialog
-/// that has to compress two columns into 92 cells (ADR-0288).
+/// that has to compress two columns into 92 cells (ADR-0293).
 pub(crate) fn reference_sections(ctx: &PaletteContext) -> Vec<HelpSection> {
     let mut scene_rows = Vec::new();
     for group in scene_verbs(ctx.scene()) {
@@ -312,7 +312,7 @@ fn is_tab_command(id: CommandId) -> bool {
 /// [`crate::shell::slash_catalog`] is the one discovery projection over the
 /// client routes, the manifest, the server built-ins, and the console. The
 /// registry no longer carries a `slash` field, so a dead spelling cannot be
-/// printed here (ADR-0287).
+/// printed here (ADR-0292).
 fn slash_triggers() -> Vec<&'static str> {
     crate::shell::slash_catalog::canonical_spellings()
         .into_iter()
@@ -531,7 +531,7 @@ pub(crate) fn build_reference_lines(
 
 /// Build the contextual card's body lines (shared by paint and tests).
 ///
-/// Only the `Now` rows: the card is a filter, not a catalog (ADR-0288). The
+/// Only the `Now` rows: the card is a filter, not a catalog (ADR-0293). The
 /// complete reference is [`build_reference_lines`], painted by the Help tab.
 pub(crate) fn build_help_lines(
     ctx: &PaletteContext,

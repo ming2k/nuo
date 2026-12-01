@@ -23,92 +23,171 @@ pub(crate) fn sync_request_surfaces(app: &mut App, runtime: &UiRuntime) {
         std::sync::atomic::Ordering::SeqCst,
     );
 
-    let request_sheet_open = app.active_sheet().is_some();
+    apply_surface_lifecycle(app);
 
-    // Project the mounted front of the permission queue.
-    app.human.pending_permission = app.human.pending_permissions.front().cloned();
+    // Only the viewed thread's requests may take the composer slot; a
+    // background thread's wait shows on its tab (ADR-0288 `[INV-ASK-01]`).
+    let viewed = app.ask_thread();
+    let viewed = viewed.as_deref();
+    sync_permission_sheet(app, viewed);
+    sync_question_sheet(app, viewed);
+    sync_input_sheet(app, viewed);
+}
 
-    if app.human.pending_permission.is_some() && !request_sheet_open {
-        app.push_sheet_surface(crate::shell::sheet::Permission);
-        app.surfaces.modal_index = 0;
-        app.human.permission_scroll = 0;
-        app.human.permission_show_details = false;
+/// Mount, re-target or unmount the permission sheet for the viewed thread's
+/// front permission request.
+fn sync_permission_sheet(app: &mut App, viewed: Option<&str>) {
+    use crate::shell::sheet::Permission;
+    let previous = app.human.pending_permission.as_ref().map(|r| r.id.clone());
+    app.human.pending_permission = app.human.pending_permissions.front_for(viewed).cloned();
+    app.human.pending_permission_depth =
+        viewed.map_or(0, |id| app.human.pending_permissions.count_for(id));
+    let current = app.human.pending_permission.as_ref().map(|r| r.id.clone());
+
+    if current.is_some() && app.active_sheet().is_none() {
+        app.push_sheet_surface(Permission);
+        reset_permission_view(app);
         app.park_focus_for_sheet();
-    } else if app.human.pending_permission.is_none()
-        && app.active_sheet() == Some(crate::shell::sheet::Permission)
-    {
+    } else if current.is_none() && app.active_sheet() == Some(Permission) {
         app.dismiss_sheet();
+        reset_permission_view(app);
+    } else if current != previous && app.active_sheet() == Some(Permission) {
+        // Another request took the mounted slot (the user moved to a thread
+        // with its own pending prompt): its decision cursor, details and scroll
+        // start fresh, never carried over from a different tool call.
+        reset_permission_view(app);
+    }
+}
+
+fn reset_permission_view(app: &mut App) {
+    app.surfaces.modal_index = 0;
+    app.human.permission_confirm_always = false;
+    app.human.permission_scroll = 0;
+    app.human.permission_max_scroll = 0;
+    app.human.permission_show_details = false;
+}
+
+/// Keep the question sheet's model on the viewed thread's front question.
+///
+/// A model whose request is still pending — its thread was left, not answered
+/// — is parked by request id with the user's in-progress answer, and comes
+/// back when that thread is viewed again.
+fn sync_question_sheet(app: &mut App, viewed: Option<&str>) {
+    use crate::shell::sheet::Question;
+    let front = app.human.pending_questions.front_for(viewed).cloned();
+    // The badge reports items queued *behind* the one already mounted on the
+    // sheet — not counting the mounted one itself. The permission sheet's
+    // predicate is `> 1` for the same reason; the question sheet's renderer
+    // uses `> 0`, so the depth must subtract the front item here.
+    app.human.pending_question_depth = viewed.map_or(0, |id| {
+        app.human.pending_questions.count_for(id).saturating_sub(1)
+    });
+    let model_matches_front = match (&app.human.question, &front) {
+        (Some(m), Some(req)) => m.request().id == req.id,
+        (None, None) => true,
+        _ => false,
+    };
+    if !model_matches_front {
+        if let Some(model) = app.human.question.take() {
+            let id = model.request().id.clone();
+            if app.human.pending_questions.contains(&id) {
+                app.human.parked_questions.insert(id, model);
+            }
+        }
+        if let Some(req) = front {
+            let model = app
+                .human
+                .parked_questions
+                .remove(&req.id)
+                .unwrap_or_else(|| crate::shell::question_model::QuestionModel::open(req));
+            app.human.question = Some(model);
+            app.human.question_scroll = 0;
+            app.human.question_modal_follow = true;
+            app.surfaces.modal_index = 0;
+            app.park_focus_for_sheet();
+        } else if app.active_sheet() == Some(Question) {
+            app.dismiss_sheet();
+            app.surfaces.modal_index = 0;
+        }
+    }
+    if app.human.question.is_some() && app.active_sheet().is_none() {
+        app.push_sheet_surface(Question);
         app.surfaces.modal_index = 0;
-        app.human.permission_confirm_always = false;
-        app.human.permission_scroll = 0;
-        app.human.permission_max_scroll = 0;
-        app.human.permission_show_details = false;
+        app.park_focus_for_sheet();
     }
-    app.human.pending_permission_depth = app.human.pending_permissions.len();
+}
 
-    // Question modal sync
-    {
-        let front = app.human.pending_questions.front().cloned();
-        // The badge reports items queued *behind* the one
-        // already mounted on the sheet — not counting the mounted one
-        // itself. The permission sheet's predicate is `> 1` for the
-        // same reason; the question sheet's renderer uses `> 0`, so the
-        // depth must subtract the front item here.
-        app.human.pending_question_depth = app.human.pending_questions.len().saturating_sub(1);
-        let model_matches_front = match (&app.human.question, &front) {
-            (Some(m), Some(req)) => m.request().id == req.id,
-            (None, None) => true,
-            _ => false,
-        };
-        if !model_matches_front {
-            if let Some(req) = front {
-                app.human.question = Some(crate::shell::question_model::QuestionModel::open(req));
-                app.human.question_scroll = 0;
-                app.human.question_modal_follow = true;
-                app.surfaces.modal_index = 0;
-                app.park_focus_for_sheet();
-            } else {
-                app.human.question = None;
-                if app.active_sheet() == Some(crate::shell::sheet::Question) {
-                    app.dismiss_sheet();
-                    app.surfaces.modal_index = 0;
-                }
+/// Keep the input-injection sheet on the viewed thread's front stdin request.
+///
+/// The sheet borrows the composer buffer for the typed stdin (the user's
+/// draft is stashed while it is up). A request that was **answered** hands the
+/// buffer back; one that is still pending was left with its thread, and the
+/// tab hand-off has already parked that thread's draft and installed the
+/// arriving thread's — restoring the stash then would overwrite it.
+fn sync_input_sheet(app: &mut App, viewed: Option<&str>) {
+    use crate::shell::sheet::InputInjection;
+    let front = app.human.pending_inputs.front_for(viewed).cloned();
+    let matches_front = match (&app.human.pending_input, &front) {
+        (Some(cur), Some(req)) => cur.id == req.id,
+        (None, None) => true,
+        _ => false,
+    };
+    if !matches_front {
+        let previous = app.human.pending_input.take();
+        if app.active_sheet() == Some(InputInjection) {
+            let left_with_its_thread =
+                previous.is_some_and(|req| app.human.pending_inputs.contains(&req.id));
+            if !left_with_its_thread {
+                app.restore_input_draft();
             }
+            app.dismiss_sheet();
+            app.surfaces.modal_index = 0;
         }
-        if app.human.question.is_some() && !request_sheet_open {
-            app.push_sheet_surface(crate::shell::sheet::Question);
+        if let Some(req) = front {
+            app.human.pending_input = Some(req);
             app.surfaces.modal_index = 0;
             app.park_focus_for_sheet();
         }
     }
+    if app.human.pending_input.is_some() && app.active_sheet().is_none() {
+        app.park_input_draft();
+        app.push_sheet_surface(InputInjection);
+        app.surfaces.modal_index = 0;
+        app.park_focus_for_sheet();
+    }
+}
 
-    // Input-injection modal sync
-    {
-        let front = app.human.pending_inputs.front().cloned();
-        let matches_front = match (&app.human.pending_input, &front) {
-            (Some(cur), Some(req)) => cur.id == req.id,
-            (None, None) => true,
-            _ => false,
-        };
-        if !matches_front {
-            if let Some(req) = front {
-                app.human.pending_input = Some(req);
-                app.surfaces.modal_index = 0;
-                app.park_focus_for_sheet();
-            } else {
-                app.human.pending_input = None;
-                if app.active_sheet() == Some(crate::shell::sheet::InputInjection) {
-                    app.restore_input_draft();
-                    app.dismiss_sheet();
-                    app.surfaces.modal_index = 0;
+/// Run the effects of thread dialogs that left or re-entered the screen with
+/// their thread (ADR-0288 `[INV-SURFACE-12]`).
+///
+/// Parking is structural and happens inside the router, on whichever path
+/// changed the tab; the effects a dialog holds only while shown are the App's,
+/// so they are settled here, in the order the router recorded them — a
+/// concealed queue editor releases its hold before a revealed one takes its
+/// own.
+fn apply_surface_lifecycle(app: &mut App) {
+    use crate::shell::surfaces::{DialogKind, SurfaceLifecycle};
+    for change in app.surfaces.surfaces.take_lifecycle() {
+        match change {
+            SurfaceLifecycle::Concealed(DialogKind::Queue) => app.release_queue_editor_hold(),
+            SurfaceLifecycle::Concealed(_) => {}
+            SurfaceLifecycle::Revealed { kind, thread_id } => {
+                if kind == DialogKind::Queue {
+                    app.hold_queue_for_editor(&thread_id);
+                }
+                // Addressed to the restored thread itself, not to whichever
+                // thread the connection currently calls current.
+                if let Some(request) = app.thread_dialog_refresh(kind, &thread_id)
+                    && !app.send_intent_to(thread_id.clone(), request)
+                {
+                    show_local_toast(
+                        app,
+                        format!("Could not refresh {}: backend disconnected.", kind.label()),
+                        true,
+                        std::time::Duration::from_millis(3200),
+                    );
                 }
             }
-        }
-        if app.human.pending_input.is_some() && !request_sheet_open {
-            app.park_input_draft();
-            app.push_sheet_surface(crate::shell::sheet::InputInjection);
-            app.surfaces.modal_index = 0;
-            app.park_focus_for_sheet();
         }
     }
 }

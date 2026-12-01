@@ -150,14 +150,19 @@ pub enum AgentRequest {
     },
     /// The client declares this thread over. Sent on the paths
     /// where the operator's intent is "I am done with this thread", not
-    /// "I am detaching": the TUI's `/exit` and double-Ctrl+C quit, a
-    /// headless run's terminal round, and the Web app's end-thread
-    /// action. The server intercepts it at the attach connection (it never
-    /// reaches the driver queue) and tears the hosted thread down through
-    /// the same path as `ControlRequest::KillThread`: cancel the driver,
-    /// fire ThreadEnd hooks, drop it from the registry, and publish
-    /// `ThreadRemoved` so every dashboard drops the row. Disk history is
-    /// kept — ending a thread is not deleting it.
+    /// "I am detaching": the palette's Kill Thread entry, a headless run's
+    /// terminal round, and the Web app's end-thread action. The server
+    /// intercepts it at the attach connection (it never reaches the driver
+    /// queue) and tears the hosted thread down through the same path as
+    /// `ControlRequest::KillThread`: cancel the driver, fire ThreadEnd hooks,
+    /// drop it from the registry, and publish `ThreadRemoved` so every
+    /// dashboard drops the row. Disk history is kept — ending a thread is not
+    /// deleting it.
+    ///
+    /// The TUI's `/exit` spelling and its double-`Ctrl+C` quit do **not** send
+    /// this: both are non-destructive client detaches that leave the thread
+    /// running (ADR-0038 `[INV-ACTION-02]`), and `/exit` was retired as a
+    /// spelling for exactly that reason (ADR-0286 §1).
     EndThread,
     PermissionReply {
         request_id: String,

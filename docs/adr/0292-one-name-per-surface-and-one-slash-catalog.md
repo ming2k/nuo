@@ -1,5 +1,5 @@
 ---
-id: ADR-0287
+id: ADR-0292
 title: "One Name per Surface and One Slash Catalog: Thread Verbs, Tab Verbs, and Provenance-Carrying Spellings"
 status: accepted
 date: 2026-12-01
@@ -12,7 +12,7 @@ amends:
 negative_knowledge: true
 ---
 
-# 0287. One Name per Surface and One Slash Catalog
+# 0292. One Name per Surface and One Slash Catalog
 
 - **Status**: Accepted
 - **Date**: 2026-12-01
@@ -21,8 +21,8 @@ negative_knowledge: true
   [ADR-0252](0252-one-action-manifest-declared-primitives-and-compositions.md)
 - **Related**: [ADR-0041](0041-thread-command-purity-viewport-workspace-separation-and-tab-management-topology.md),
   [ADR-0119](0119-slash-command-admission-thread-scoped-naming-server-authority-and-recoverable-rejection.md),
-  [ADR-0286](0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
-  [ADR-0288](0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)
+  [ADR-0291](0291-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
+  [ADR-0293](0293-help-is-a-contextual-card-and-a-peer-reference-tab.md)
 
 ---
 
@@ -196,7 +196,7 @@ The two Help surfaces illustrate the rule rather than excepting it:
 `DialogKind::Help` and `SceneKind::Help` both label themselves `Help`. The card
 and the reference tab are the same destination in two postures, so they share
 one name; “shortcuts” and “keybindings” are search keywords, not a second label
-([ADR-0288](0288-help-is-a-contextual-card-and-a-peer-reference-tab.md) §1).
+([ADR-0293](0293-help-is-a-contextual-card-and-a-peer-reference-tab.md) §1).
 
 ### 3. Delete `CommandSpec.slash`; introduce one slash catalog
 
@@ -306,7 +306,7 @@ retired name is an error with a replacement, never a fallback.
   `SlashCatalog::spellings_for(spec.id)` for keywords.
 - **Help card / reference tab**: the Slash section is `SlashCatalog::all()`,
   grouped by owner and reach
-  ([ADR-0288](0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)).
+  ([ADR-0293](0293-help-is-a-contextual-card-and-a-peer-reference-tab.md)).
 - **Completion**: the composer asks the same catalog (the server-owned
   completion list remains the wire authority; the catalog's `ServerBuiltin`
   reach is the client-side projection of it).
@@ -317,7 +317,7 @@ retired name is an error with a replacement, never a fallback.
 
 ## Normative Invariants
 
-- **[INV-CMD-14] One slash catalog with provenance and reach**: every slash
+- **[INV-CMD-16] One slash catalog with provenance and reach**: every slash
   spelling the client can display MUST have exactly one owner
   (`Manifest`, `Builtin`, `Client`, or `Console`) and at least one declared
   reach (`ComposerRoute`, `ServerBuiltin`, or `DashboardConsole`). A spelling

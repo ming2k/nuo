@@ -11,25 +11,24 @@ expression: artifact
     Audit the running-state hues across all built-in themes and verify contrast.
 
 
-  › turn 1                                                                                   14:52
-             Session Trace
-    Update
-               Round   Tokens        Stream TPS     Duration   Turns
-  + Edit c     No settled turns recorded in this session yet.
-  + Run gi
+  › turn 1  claude-sonnet-4-5 high                                                           14:52
+
+    Update   Session Trace
+
+  + Edit c     Round   Tokens        Stream TPS     Duration   Turns
+  + Run gi     No settled turns recorded in this session yet.
   + Run ca
   + Search
 
-  › turn 2   ↑↓ select  Enter turns  i inspect  Esc close                                    14:52
-
-  + Run cargo (running)
+  › turn 2                                                                                   14:52
+             ↑↓ select  Enter turns  i inspect  Esc close
+  + Run ca
   + Edit text (receiving input 0 KB)
 
 
   ● running [14s]                                                                Esc Esc interrupt
 
 styles (cells):
-     2  fg:#1F2023 bg:#9EA3AA bold
      3  fg:#1F2023 bg:#AAA9A6
     21  fg:#1F2023 bg:#AAA9A6 bold
      6  fg:#1F2023 bg:#B2B1AE
@@ -37,82 +36,82 @@ styles (cells):
     76  fg:#202832 bg:#ACAFB0
     25  fg:#27436D bg:#B2B1AE bold
      9  fg:#284877 bg:#AAA9A6 bold
-    10  fg:#285B39 bg:#B8B8B5
-     5  fg:#2C2535 bg:#9EA3AA bold
-     1  fg:#2D2637 bg:#9EA3AA bold
-     1  fg:#372A46 bg:#9EA3AA bold
+     2  fg:#2B2D30 bg:#DBE3EC bold
     13  fg:#3764A5 bg:#FFFFFC bold
-     5  fg:#383A3C bg:#B1B0AE
     10  fg:#383A3C bg:#B2B1AE
-     1  fg:#433F4C bg:#9EA3AA bold
-     1  fg:#456D52 bg:#B8B8B5
-     1  fg:#47305D bg:#9EA3AA bold
+    10  fg:#387E4F bg:#FFFFFC
+     5  fg:#3D344A bg:#DBE3EC bold
+     1  fg:#3E354C bg:#DBE3EC bold
     11  fg:#4B4D4F bg:#FFFFFC bold
-     3  fg:#4C4F52 bg:#B1B0AE
-     2  fg:#4C4F52 bg:#B1B0AE bold
-    22  fg:#4C4F52 bg:#B2B1AE
+     1  fg:#4C3A61 bg:#DBE3EC bold
+    46  fg:#4C4F52 bg:#B2B1AE
     42  fg:#4C4F52 bg:#B2B1AE bold
-    13  fg:#4C4F52 bg:#B6B5B3
-     2  fg:#4C4F52 bg:#B8B8B5
+     5  fg:#4E5154 bg:#F6F5F1
     33  fg:#4E5154 bg:#FFFFFC
-     1  fg:#53356E bg:#9EA3AA bold
-     1  fg:#543570 bg:#9EA3AA bold
-    21  fg:#553672 bg:#B2B1AE bold
-     1  fg:#5E5D68 bg:#9EA3AA bold
+     8  fg:#553672 bg:#B2B1AE bold
+     1  fg:#5D576A bg:#DBE3EC bold
     11  fg:#5E6063 bg:#AAA9A6
      8  fg:#5E6063 bg:#B2B1AE bold
+     1  fg:#609872 bg:#FFFFFC
+     1  fg:#624381 bg:#DBE3EC bold
      6  fg:#654518 bg:#B2B1AE bold
-     1  fg:#688470 bg:#B8B8B5
-    48  fg:#6A6E72 bg:#FFFFFC
+     3  fg:#6A6E72 bg:#F6F5F1
+     2  fg:#6A6E72 bg:#F6F5F1 bold
+    13  fg:#6A6E72 bg:#FDFCF9
+    50  fg:#6A6E72 bg:#FFFFFC
     60  fg:#6A6E72 bg:#FFFFFC bold
      2  fg:#6C5581 bg:#B2B1AE
      8  fg:#714C16 bg:#B2B1AE bold
-    10  fg:#714C16 bg:#B6B5B3 bold
-     1  fg:#797B84 bg:#9EA3AA bold
-     4  fg:#7F2D2A bg:#B1B0AE bold
+     1  fg:#734A99 bg:#DBE3EC bold
+     1  fg:#754A9C bg:#DBE3EC bold
      8  fg:#7F2D2A bg:#B2B1AE bold
-     1  fg:#7F6036 bg:#B6B5B3 bold
-     1  fg:#8A9A8E bg:#B8B8B5
-     1  fg:#8F7A5B bg:#B6B5B3 bold
-     1  fg:#9499A1 bg:#9EA3AA bold
-     1  fg:#A09481 bg:#B6B5B3 bold
-     1  fg:#ACB0AB bg:#B8B8B5
-     1  fg:#B0ADA7 bg:#B6B5B3 bold
+     1  fg:#838191 bg:#DBE3EC bold
+     1  fg:#90B79B bg:#FFFFFC
+    10  fg:#9D691F bg:#FDFCF9 bold
+     1  fg:#A8ABB8 bg:#DBE3EC bold
+     1  fg:#B0864B bg:#FDFCF9 bold
+     4  fg:#B13F3A bg:#F6F5F1 bold
+     1  fg:#BFD6C5 bg:#FFFFFC
+     1  fg:#C7AA7F bg:#FDFCF9 bold
+     1  fg:#CED5DF bg:#DBE3EC bold
+     1  fg:#DECDB3 bg:#FDFCF9 bold
+     1  fg:#EFF5EE bg:#FFFFFC
+     1  fg:#F5F0E8 bg:#FDFCF9 bold
     56  fg:reset bg:#AAA9A6
    212  fg:reset bg:#ACAFB0
-    27  fg:reset bg:#B1B0AE
-  1467  fg:reset bg:#B2B1AE
+  1456  fg:reset bg:#B2B1AE
+    27  fg:reset bg:#F6F5F1
    715  fg:reset bg:#FFFFFC
 
 backgrounds:
-A=bg:#9EA3AA  B=bg:#AAA9A6  C=bg:#ACAFB0  D=bg:#B1B0AE  E=bg:#B2B1AE  F=bg:#B6B5B3  G=bg:#B8B8B5  H=bg:#FFFFFC
-0: D2 A16 F16 G16 F11 D39
-1: B100
-2: E100
-3: E100
-4: E100
-5: E2 C96 E2
-6: E2 C96 E2
-7: E2 C96 E2
-8: E100
-9: E10 H80 E10
-10: E10 H80 E10
-11: E10 H80 E10
-12: E10 H80 E10
-13: E10 H80 E10
-14: E10 H80 E10
-15: E10 H80 E10
-16: E10 H80 E10
-17: E10 H80 E10
-18: E10 H80 E10
-19: E10 H80 E10
-20: E100
-21: E100
-22: E100
-23: E100
-24: E100
-25: E100
-26: E100
-27: E100
-28: E100
-29: E100
+A=bg:#AAA9A6  B=bg:#ACAFB0  C=bg:#B2B1AE  D=bg:#DBE3EC  E=bg:#F6F5F1  F=bg:#FDFCF9  G=bg:#FFFFFC
+0: E2 D16 F16 G16 F11 E39
+1: A100
+2: C100
+3: C100
+4: C100
+5: C2 B96 C2
+6: C2 B96 C2
+7: C2 B96 C2
+8: C100
+9: C100
+10: C10 G80 C10
+11: C10 G80 C10
+12: C10 G80 C10
+13: C10 G80 C10
+14: C10 G80 C10
+15: C10 G80 C10
+16: C10 G80 C10
+17: C10 G80 C10
+18: C10 G80 C10
+19: C10 G80 C10
+20: C10 G80 C10
+21: C100
+22: C100
+23: C100
+24: C100
+25: C100
+26: C100
+27: C100
+28: C100
+29: C100

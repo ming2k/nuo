@@ -220,6 +220,14 @@ fn all_lists_every_bound_registry_command() {
 fn reference_lists_every_canonical_slash() {
     let text = all_text(&ctx(SceneKind::Thread));
     for route in crate::shell::action_routes::ROUTES {
+        // A retired row is a refusal, not a spelling: the index teaches what can be typed,
+        // and the guidance a refusal carries is printed where the draft was refused.
+        if matches!(
+            route.source,
+            crate::shell::action_routes::RouteSource::Retired { .. }
+        ) {
+            continue;
+        }
         let slash = route.canonical();
         if slash.is_empty() || slash.contains(' ') {
             continue;
@@ -238,9 +246,9 @@ fn reference_lists_every_canonical_slash() {
         );
     }
 
-    // These are client-owned workspace routes with no `CommandSpec::slash`;
-    // they were exactly the spellings an index built from the registry missed.
-    for slash in ["/help", "/dashboard", "/settings", "/close"] {
+    // These are client-owned routes over this thread's own state — the spellings an index
+    // built from the registry alone missed, and the ones ADR-0287's ladder left standing.
+    for slash in ["/focus", "/history", "/queue", "/redraw"] {
         assert!(
             text.contains(slash),
             "`{slash}` is routed but missing from the index:\n{text}"

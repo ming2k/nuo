@@ -38,14 +38,16 @@ fn monitored_row(id: &str, status: nuo_protocol::ThreadActivity) -> nuo_protocol
 fn non_thread_tabs_always_project_idle() {
     let mut app = new_app_for_relay_tests();
     app.session.running_sessions.insert("t-1".to_string());
-    app.human.pending_permission = Some(nuo_tool::PermissionRequest::default());
+    app.human
+        .pending_permissions
+        .push("t-1", nuo_tool::PermissionRequest::default());
 
     assert_eq!(
-        project_tab_status(&app, &ClientTab::dashboard(), "t-1"),
+        project_tab_status(&app, &ClientTab::dashboard()),
         TabStatus::Idle
     );
     assert_eq!(
-        project_tab_status(&app, &ClientTab::settings(), "t-1"),
+        project_tab_status(&app, &ClientTab::settings()),
         TabStatus::Idle
     );
 }
@@ -67,7 +69,9 @@ fn scene_projection_produces_titles_and_prioritizes_status_without_stale_host_ru
 
     // Foreground thread is running AND awaiting permission → Attention wins.
     app.session.running_sessions.insert("t-fg".to_string());
-    app.human.pending_permission = Some(nuo_tool::PermissionRequest::default());
+    app.human
+        .pending_permissions
+        .push("t-fg", nuo_tool::PermissionRequest::default());
 
     // Background thread actively running.
     app.session.running_sessions.insert("t-bg-run".to_string());
@@ -110,7 +114,7 @@ fn scene_projection_produces_titles_and_prioritizes_status_without_stale_host_ru
         monitored_row("t-cold-fail", nuo_protocol::ThreadActivity::Failed),
     ];
 
-    let items = project_tab_items(&app, "t-fg");
+    let items = project_tab_items(&app);
     assert_eq!(
         items,
         vec![
@@ -158,10 +162,7 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
         dirty_b,
         "background RoundCompleted must trigger TabBar repaint"
     );
-    assert_eq!(
-        project_tab_items(&app, "t-a")[1].status,
-        TabStatus::Succeeded
-    );
+    assert_eq!(project_tab_items(&app)[1].status, TabStatus::Succeeded);
 
     // 2. Background thread t-c fails → Failed (and requests repaint).
     let dirty_c = crate::shell::event_loop::apply::apply(
@@ -176,7 +177,7 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
         dirty_c,
         "background RoundFailed must trigger TabBar repaint"
     );
-    assert_eq!(project_tab_items(&app, "t-a")[2].status, TabStatus::Failed);
+    assert_eq!(project_tab_items(&app)[2].status, TabStatus::Failed);
 
     // 3. Foreground viewed thread t-a completes → stays Idle (user is already viewing it).
     let _ = crate::shell::event_loop::apply::apply(
@@ -187,12 +188,12 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
             edit: ChromeEdit::RoundCompleted(nuo_protocol::RoundSummary::default()),
         },
     );
-    assert_eq!(project_tab_items(&app, "t-a")[0].status, TabStatus::Idle);
+    assert_eq!(project_tab_items(&app)[0].status, TabStatus::Idle);
 
     // 4. Switching to t-b acknowledges and clears its Succeeded status immediately.
     app.surfaces.surfaces.select_tab(1);
     app.activate_thread_workspace("t-b");
-    assert_eq!(project_tab_items(&app, "t-b")[1].status, TabStatus::Idle);
+    assert_eq!(project_tab_items(&app)[1].status, TabStatus::Idle);
 
     // 5. Starting a new round on t-c clears its unseen Failed status and shows Running.
     let _ = crate::shell::event_loop::apply::apply(
@@ -207,7 +208,7 @@ fn background_round_outcomes_record_unseen_status_and_clear_when_viewed_or_resta
             },
         },
     );
-    assert_eq!(project_tab_items(&app, "t-b")[2].status, TabStatus::Running);
+    assert_eq!(project_tab_items(&app)[2].status, TabStatus::Running);
     assert!(!app.session.unseen_outcomes.contains_key("t-c"));
 }
 
@@ -232,14 +233,11 @@ fn foreground_thread_finishing_or_failing_while_on_dashboard_records_unseen_and_
             edit: ChromeEdit::RoundCompleted(nuo_protocol::RoundSummary::default()),
         },
     );
-    assert_eq!(
-        project_tab_items(&app, "t-fg")[0].status,
-        TabStatus::Succeeded
-    );
+    assert_eq!(project_tab_items(&app)[0].status, TabStatus::Succeeded);
 
     // 2. Clicking back to tab 0 (`id == viewed_session_id`) clears the unseen outcome.
     activate_tab_at_index(&mut app, 0, &runtime, "t-fg");
-    assert_eq!(project_tab_items(&app, "t-fg")[0].status, TabStatus::Idle);
+    assert_eq!(project_tab_items(&app)[0].status, TabStatus::Idle);
 
     // 3. Switch to Dashboard again and fail via ThreadPhase::Failed → Failed.
     activate_tab_at_index(&mut app, 1, &runtime, "t-fg");
@@ -254,11 +252,11 @@ fn foreground_thread_finishing_or_failing_while_on_dashboard_records_unseen_and_
             },
         },
     );
-    assert_eq!(project_tab_items(&app, "t-fg")[0].status, TabStatus::Failed);
+    assert_eq!(project_tab_items(&app)[0].status, TabStatus::Failed);
 
     // 4. Returning to tab 0 clears Failed.
     activate_tab_at_index(&mut app, 0, &runtime, "t-fg");
-    assert_eq!(project_tab_items(&app, "t-fg")[0].status, TabStatus::Idle);
+    assert_eq!(project_tab_items(&app)[0].status, TabStatus::Idle);
 }
 
 #[test]
@@ -281,7 +279,7 @@ fn cold_unsubscribed_background_tab_records_succeeded_and_failed_from_host_sessi
             monitored_row("t-cold-err", nuo_protocol::ThreadActivity::Running),
         ]),
     );
-    let items1 = project_tab_items(&app, "t-fg");
+    let items1 = project_tab_items(&app);
     assert_eq!(items1[1].status, TabStatus::Running);
     assert_eq!(items1[2].status, TabStatus::Running);
 
@@ -294,7 +292,7 @@ fn cold_unsubscribed_background_tab_records_succeeded_and_failed_from_host_sessi
             monitored_row("t-cold-err", nuo_protocol::ThreadActivity::Failed),
         ]),
     );
-    let items2 = project_tab_items(&app, "t-fg");
+    let items2 = project_tab_items(&app);
     assert_eq!(items2[1].status, TabStatus::Succeeded);
     assert_eq!(items2[2].status, TabStatus::Failed);
 }
@@ -376,7 +374,7 @@ fn subagent_scene_projects_focused_subagent_description_as_tab_title() {
         });
     app.surfaces.surfaces.switch_scene(SceneKind::Subagent);
 
-    let items = project_tab_items(&app, "t-fg");
+    let items = project_tab_items(&app);
     assert_eq!(items[0].title, "Audit SQL indexes");
 }
 
@@ -429,21 +427,13 @@ fn a_tab_awaiting_a_trust_decision_projects_attention_even_in_the_background() {
 
     // Viewed: the review is on screen.
     assert_eq!(
-        project_tab_status(
-            &app,
-            &ClientTab::thread("t-review", Some("Review")),
-            "t-review"
-        ),
+        project_tab_status(&app, &ClientTab::thread("t-review", Some("Review"))),
         TabStatus::Attention
     );
     // Backgrounded: the pending decision is still owed, so the pill still says so.
     app.activate_thread_workspace("t-other");
     assert_eq!(
-        project_tab_status(
-            &app,
-            &ClientTab::thread("t-review", Some("Review")),
-            "t-other"
-        ),
+        project_tab_status(&app, &ClientTab::thread("t-review", Some("Review"))),
         TabStatus::Attention,
         "a parked review must not paint as idle"
     );
@@ -473,7 +463,7 @@ fn untitled_thread_tabs_use_human_labels_without_uuid_fragments() {
         None::<String>,
     ));
 
-    let items = project_tab_items(&app, "0196a1b2-0000-7000-8000-deadbeef7db7");
+    let items = project_tab_items(&app);
     let titles: Vec<&str> = items.iter().map(|i| i.title.as_ref()).collect();
     assert_eq!(
         titles,
@@ -498,7 +488,7 @@ fn untitled_thread_tabs_use_human_labels_without_uuid_fragments() {
         "0196a1b2-0000-7000-8000-deadbeef7db7",
         "Investigate startup race",
     );
-    let updated: Vec<String> = project_tab_items(&app, "0196a1b2-0000-7000-8000-deadbeef7db7")
+    let updated: Vec<String> = project_tab_items(&app)
         .into_iter()
         .map(|i| i.title.into_owned())
         .collect();
@@ -805,5 +795,56 @@ fn fullscreen_dashboard_bypasses_landing_pass_and_surfaces_server_lifecycle() {
     assert!(
         row1.contains("server shutting down"),
         "Dashboard SceneBar must surface server degradation: {row1:?}"
+    );
+}
+
+/// ADR-0288 `[INV-SURFACE-11]`, through the production render path: under a
+/// thread dialog the tab strip keeps its exact pixels while the tab body
+/// recedes; under an app dialog the strip recedes too. The dimmed region is
+/// the blocked region.
+#[test]
+fn a_thread_dialog_recedes_only_the_tab_body_and_an_app_dialog_recedes_the_strip_too() {
+    let mut app = new_app_for_relay_tests();
+    app.open_tab(ClientTab::thread("t-fg", Some("Foreground")));
+    app.open_tab(ClientTab::thread("t-bg", Some("Background")));
+    app.surfaces.surfaces.select_tab(0);
+    app.activate_thread_workspace("t-fg");
+
+    let width = 90usize;
+    let frame_styles = |app: &mut crate::shell::App| -> Vec<graticule::Style> {
+        let mut terminal = graticule::TestTerminal::new(width as u16, 24);
+        terminal.draw(|f| crate::shell::event_loop::render_frame(app, f, "t-fg"));
+        terminal.buffer().cells().iter().map(|c| c.style).collect()
+    };
+    let strip = |styles: &[graticule::Style]| styles[..width].to_vec();
+    // Column 0 of a body row: the left margin, which no centered panel covers.
+    let body_cell = |styles: &[graticule::Style]| styles[20 * width];
+
+    let plain = frame_styles(&mut app);
+
+    app.surfaces
+        .surfaces
+        .present_dialog(crate::shell::surfaces::DialogKind::ContextPlan);
+    let under_thread_dialog = frame_styles(&mut app);
+    assert_eq!(
+        strip(&under_thread_dialog),
+        strip(&plain),
+        "the tab strip stays at full contrast above a thread dialog"
+    );
+    assert_ne!(
+        body_cell(&under_thread_dialog),
+        body_cell(&plain),
+        "the tab body recedes behind it"
+    );
+
+    app.surfaces.surfaces.pop_overlay();
+    app.surfaces
+        .surfaces
+        .present_dialog(crate::shell::surfaces::DialogKind::Models);
+    let under_app_dialog = frame_styles(&mut app);
+    assert_ne!(
+        strip(&under_app_dialog),
+        strip(&plain),
+        "an app dialog blocks the strip, so the strip recedes with the frame"
     );
 }

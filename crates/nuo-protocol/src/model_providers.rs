@@ -315,8 +315,8 @@ pub const CODEX_USER_AGENT: &str = "codex_cli_rs/0.153.4";
 pub const CODEBUDDY_USER_AGENT: &str = "CLI/2.172.1 CodeBuddy/2.172.1";
 pub const ZCODE_USER_AGENT: &str = "ZCode/3.5.3";
 pub const OPENCODE_USER_AGENT: &str = "opencode/2.0.32";
-pub const ANTIGRAVITY_USER_AGENT: &str = "antigravity/cli/1.5.12 \
-(aidev_client; os_type=linux; arch=amd64; cl=1024904911; auth_method=consumer)";
+pub const ANTIGRAVITY_USER_AGENT: &str = "antigravity/cli/1.5.20 \
+(aidev_client; os_type=linux; arch=amd64; cl=1031873201; auth_method=consumer)";
 
 /// Single source of truth for a built-in provider's static identity, default
 /// protocol, endpoints, User-Agent, and seed model list.

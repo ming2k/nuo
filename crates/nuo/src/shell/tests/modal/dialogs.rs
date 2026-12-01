@@ -324,7 +324,7 @@ fn help_dialog_scroll_and_footer_click_lifecycle() {
     }
 
     // `→` opens the sovereign reference tab, which is a scene transition, not
-    // an in-dialog view flag (ADR-0288). Dialog-internal input therefore has no
+    // an in-dialog view flag (ADR-0293). Dialog-internal input therefore has no
     // `HelpSetAll` verb left to test here.
 }
 

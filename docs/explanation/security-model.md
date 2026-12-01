@@ -220,7 +220,8 @@ and requires it to be recorded; a loader that starts reading `.nuo/widgets`
 tomorrow fails the build until someone writes down that the surface exists. That
 is how `.nuo/commands` stopped being described in six doc comments while nothing
 read it, how `.nuo/themes` was moved to the user plane (parallel to `.nuo/roles`
-in ADR-0254), and how `/init` stopped creating an unread `.nuo/agents` directory.
+in ADR-0254), and how the scaffold (`nuo init`, formerly `/init`) stopped creating an unread
+`.nuo/agents` directory.
 
 ---
 

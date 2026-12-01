@@ -6,13 +6,13 @@ date: 2026-10-18
 scope: tui/nuo-tui, architecture/spatial, wire/nuo-wire, server/nuo-server, interaction/keyboard
 superseded_by: ADR-0062
 amended_by:
-  - "[ADR-0286](0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md) (§3 `[INV-KEY-02]`: history chords are `Alt-[` / `Alt-]`, not `Alt-Left` / `Alt-Right`; `[INV-KEY-01]` is reaffirmed)"
+  - "[ADR-0291](0291-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md) (§3 `[INV-KEY-02]`: history chords are `Alt-[` / `Alt-]`, not `Alt-Left` / `Alt-Right`; `[INV-KEY-01]` is reaffirmed)"
 negative_knowledge: true
 ---
 
 # 0040. Cross-Domain Action Matrix, Three-Tier Header Topology, and Polymorphic TUI Architecture
 
-- Status: Accepted; §2's header tiers superseded by [ADR-0062](0062-polymorphic-scenebar-projection-sovereign-thread-context-and-consolidated-activity-strip.md). The action matrix (§1) and per-tab history (§3) stand; §3's history chords (`[INV-KEY-02]`) are corrected by [ADR-0286](0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md).
+- Status: Accepted; §2's header tiers superseded by [ADR-0062](0062-polymorphic-scenebar-projection-sovereign-thread-context-and-consolidated-activity-strip.md). The action matrix (§1) and per-tab history (§3) stand; §3's history chords (`[INV-KEY-02]`) are corrected by [ADR-0291](0291-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md).
 - Date: 2026-10-18
 - Deciders: Nuo Architecture Working Group
 - Consulted: Interface, Design, Runtime, Terminal, and Usability Teams

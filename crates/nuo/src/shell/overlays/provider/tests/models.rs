@@ -1182,7 +1182,10 @@ fn models_modal_empty_state_centered_copy_and_footer() {
     });
     let text = buffer_text(&terminal);
     assert!(text.contains("No models available"));
-    assert!(text.contains("Add a connection via /connections (or press a)"));
+    assert!(
+        text.contains("Add a connection with a"),
+        "the empty state must name the key, not the retired `/connections` spelling: {text}"
+    );
     assert!(text.contains("Configured models will appear here"));
     assert!(text.contains("add connection"));
     assert!(text.contains("close"));

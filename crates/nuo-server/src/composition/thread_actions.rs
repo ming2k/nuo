@@ -20,12 +20,16 @@
 //!
 //! # The measurement that shaped `start_fresh`
 //!
-//! `StartFreshThread` is the composition the baseline test measures
-//! (`shell/tests/verb_and_instance_baseline.rs`): three client triggers, two mechanisms,
-//! and a residue row. Declaring it here is what lets step 5 of ADR-0252 collapse the
-//! five implementations onto one call — the client reads `presentation: Receipt` and
-//! stops writing a `/new` transcript row, because the manifest says that action does not
-//! reach the transcript.
+//! `thread.start_fresh` is the composition the baseline test measures
+//! (`shell/tests/verb_and_instance_baseline.rs`): the triggers that reach "create a
+//! thread" must produce one wire frame and one mechanism. Declaring it here is what lets
+//! step 5 of ADR-0252 collapse the divergent implementations onto one call — the client
+//! reads `presentation: Receipt` and stops writing a transcript row for it, because the
+//! manifest says that action does not reach the transcript.
+//!
+//! ADR-0286 removed its composer spelling, so the composition is triggered only by a
+//! chord or a palette entry; the declaration stays because it is what tells the client
+//! *how* to present the outcome, and what makes a second mechanism visible as drift.
 
 use nuo_protocol::action::{
     ActionClass, ActionId, Authority, Composition, Idempotency, Namespace, Presentation, Primitive,
@@ -122,9 +126,14 @@ pub const PRIMITIVES: &[Primitive] = &[
 /// Compositions the client may invoke.
 ///
 /// `start_fresh` is the one ADR-0252 §1b measures, and it is the whole reason the third
-/// `ActionClass` exists: it is a topology change, so its `Presentation` is a receipt and
-/// the `/new` transcript row that the TabBar's `+` currently produces becomes
-/// unrepresentable rather than merely discouraged.
+/// `ActionClass` exists: it is a topology change, so its `Presentation` is a receipt and a
+/// transcript row for it is unrepresentable rather than merely discouraged.
+///
+/// **Neither composition carries a `slash`.** ADR-0286 moved thread *lifecycle* out of the
+/// composer vocabulary: creating a thread has no subject (there is no current thread to
+/// operate on), and ending the client is not an act on any thread at all. Both were reachable
+/// by spelling, a chord and a palette entry; only the last two survive, so a slash spelling can
+/// no longer disagree with the chord about what the action means.
 pub const COMPOSITIONS: &[Composition] = &[
     Composition {
         id: ActionId("thread.start_fresh"),
@@ -147,7 +156,7 @@ pub const COMPOSITIONS: &[Composition] = &[
             Projection::Posture,
         ],
         presentation: Presentation::Receipt,
-        slash: Some("/new"),
+        slash: None,
     },
     Composition {
         id: ActionId("thread.halt"),
@@ -156,18 +165,6 @@ pub const COMPOSITIONS: &[Composition] = &[
         invalidates: &[Projection::Chrome],
         presentation: Presentation::ThreadRow,
         slash: None,
-    },
-    Composition {
-        id: ActionId("thread.end_foreground"),
-        steps: &[ActionId("thread.end")],
-        requires: &[],
-        invalidates: &[
-            Projection::Tabs,
-            Projection::Transcript,
-            Projection::DraftOwner,
-        ],
-        presentation: Presentation::Receipt,
-        slash: Some("/exit"),
     },
 ];
 

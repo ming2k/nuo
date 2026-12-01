@@ -85,8 +85,7 @@ fn effect_of(name: &str, args: &str, result: Option<&CommandResult>) -> CommandE
 ///
 /// `result: None` is the invocation-only shape — no wire frame is emitted because
 /// there is no reply to emit. A mutation whose success is carried by its own
-/// state event (`/compact`, `/retry`) and a command that ends the process
-/// (`/exit`) take this path.
+/// state event (`/compact`, `/retry`) takes this path.
 async fn emit(
     session: &ThreadSession,
     resp_tx: Option<&mpsc::UnboundedSender<AgentResponse>>,

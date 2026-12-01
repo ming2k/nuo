@@ -198,11 +198,11 @@ fn resolved_slash_len_matches_builtin_command_without_args() {
 
 #[test]
 fn resolved_slash_len_covers_only_the_command_token_not_args() {
-    // `/sessions abc` — only `/sessions` (9 bytes) is the resolved command;
-    // the argument tail is excluded so the accent stops at the token.
+    // `/permissions clear` — only `/permissions` (12 bytes) is the resolved
+    // command; the argument tail is excluded so the accent stops at the token.
     assert_eq!(
-        resolved_slash_command_len("/sessions abc", &test_command_catalog()),
-        Some(9)
+        resolved_slash_command_len("/permissions clear", &test_command_catalog()),
+        Some(12)
     );
 }
 
@@ -323,15 +323,15 @@ fn anchor_clamps_a_stale_highlight_into_range() {
 #[test]
 fn anchor_clears_the_highlight_when_no_menu_is_rendered() {
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
-    app.composer.input = "/sessions".to_string();
+    app.composer.input = "/threads".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     let completions = app.completions();
-    // `/sessions` is a real command: its exact match is the composer text.
+    // `/threads` is a real command: its exact match is the composer text.
     assert!(
         completions
             .iter()
             .any(|c| c.label == app.composer.input && c.replace_end == app.composer.input.len()),
-        "`/sessions` should be among its own candidates"
+        "`/threads` should be among its own candidates"
     );
     app.composer.suggestion_index = Some(0);
     app.anchor_completion_selection(&completions);
@@ -347,10 +347,10 @@ fn anchor_clears_the_highlight_when_no_menu_is_rendered() {
 #[test]
 fn completion_trigger_text_present_matches_the_composer_state() {
     let (mut app, _tmp) = app_in_tempdir(&["Cargo.toml"], &[]);
-    app.composer.input = "/se".to_string();
+    app.composer.input = "/th".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     assert!(app.completion_trigger_text_present());
-    app.composer.input = "/sessions".to_string();
+    app.composer.input = "/threads".to_string();
     app.composer.cursor_position = app.composer.input.chars().count();
     assert!(
         !app.completion_trigger_text_present(),
@@ -1734,19 +1734,58 @@ fn wire_cursor_converts_bytes_to_scalar_indices() {
 
 /// The *specific* regression the drift caused, pinned as a user-visible fact.
 ///
-/// `/quotas` is a real built-in (`BuiltinCmd::Quotas`). While the TUI owned a
-/// second vocabulary, typing `/quot` in the composer produced no completion row
-/// at all — the popup silently could not offer a command that runs.
+/// `/stats` is a real built-in (`BuiltinCmd::Stats`) and reads *this thread*; while
+/// the TUI owned a second vocabulary, typing `/stat` produced no completion row at
+/// all — the popup silently could not offer a command that runs.
 #[test]
-fn builtin_quotas_is_completable_from_the_composer() {
+fn builtin_thread_readings_are_completable_from_the_composer() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
-    app.composer.input = "/quot".to_string();
+    app.composer.input = "/stats".to_string();
     app.composer.cursor_position = app.composer.input.len();
     let labels: Vec<String> = app.completions().into_iter().map(|c| c.label).collect();
     assert!(
-        labels.iter().any(|l| l == "/quotas"),
-        "/quotas is a built-in and must complete, got {labels:?}"
+        labels.iter().any(|l| l == "/stats"),
+        "/stats is a built-in and must complete, got {labels:?}"
     );
+}
+
+/// `[INV-CMD-14]`/ADR-0287: the composer offers the thread's vocabulary, not the
+/// client's chrome.
+///
+/// The retired spellings are absent from completion *and* refused at the route, so the
+/// popup can never teach a name the composer declines to run.
+#[test]
+fn client_chrome_spellings_are_neither_completed_nor_routed() {
+    let (mut app, _tmp) = app_in_tempdir(&[], &[]);
+    for retired in [
+        "/dashboard",
+        "/settings",
+        "/close",
+        "/notices",
+        "/port",
+        "/help",
+        "/usage",
+        "/quotas",
+        "/connections",
+        "/skills",
+        "/mcp",
+        "/init",
+    ] {
+        app.composer.input = retired.to_string();
+        app.composer.cursor_position = app.composer.input.len();
+        let labels: Vec<String> = app.completions().into_iter().map(|c| c.label).collect();
+        assert!(
+            !labels.iter().any(|l| l == retired),
+            "{retired} is retired but completion offers it: {labels:?}"
+        );
+        assert!(
+            matches!(
+                crate::shell::action_routes::resolve(retired),
+                crate::shell::input::InputAction::RetiredSlash { .. }
+            ),
+            "{retired} must be refused by the route"
+        );
+    }
 }
 
 /// Aliases the server resolves must complete too, under their own spelling, with
@@ -1759,7 +1798,6 @@ fn advertised_aliases_complete_and_commit_their_canonical_target() {
         ("/unat", "/unattended", "/auto-approve"),
         ("/aut", "/auto", "/auto-approve"),
         ("/jai", "/jail", "/confinement"),
-        ("/set", "/setup", "/init"),
     ] {
         app.composer.input = typed.to_string();
         app.composer.cursor_position = app.composer.input.len();

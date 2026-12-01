@@ -81,33 +81,10 @@ pub(crate) fn enter_panel(
     }
 
     if id == DialogKind::Queue {
-        // M4: the editing-safety auto-pause is mirrored to the server queue
-        // authority (resume on close, via `queue_exit_session`). Ownership is
-        // recorded so the exit hook releases *only* this pause: entering an
-        // already-paused session needs no release, because the pause the user
-        // set is not ours to undo (`[INV-OUTBOX-04]`).
-        let was_paused = app.is_queue_blocked(viewed_session_id);
-        app.set_queue_blocked(viewed_session_id, true);
-        if !was_paused {
-            app.send_intent(AgentRequest::QueuePaused {
-                thread_id: viewed_session_id.to_string(),
-                paused: true,
-            });
-        }
-        app.session.queue_exit_session = Some((
-            viewed_session_id.to_string(),
-            if was_paused {
-                crate::shell::app::QueuePauseOrigin::UserOwned
-            } else {
-                crate::shell::app::QueuePauseOrigin::ModalAutoPause
-            },
-        ));
+        app.hold_queue_for_editor(viewed_session_id);
     }
 
     let request = match id {
-        DialogKind::Permissions | DialogKind::Tools | DialogKind::Mcp | DialogKind::Skills => {
-            Some(AgentRequest::QueryThreadContext)
-        }
         // ADR-0129 [INV-USAGE-01]: the usage report is an installation-wide
         // aggregate, so it is fetched over the session-free control plane rather
         // than this session's duplex. Always re-query: the report is a 400-day
@@ -132,28 +109,10 @@ pub(crate) fn enter_panel(
             provider: None,
             force_refresh: false,
         }),
-        DialogKind::ThreadStats | DialogKind::SessionTrace
-            if app.telemetry.token_ledger.is_none() =>
-        {
-            if app.threads.token_report.is_none() {
-                Some(AgentRequest::QueryTokenUsage {
-                    thread_id: viewed_session_id.to_string(),
-                })
-            } else {
-                None
-            }
-        }
         DialogKind::Threads => Some(AgentRequest::QueryThreadsOverview),
-        DialogKind::SessionTree => Some(AgentRequest::QueryThreadTree),
-        // The plan is live process state, so it is fetched on every open rather
-        // than cached: a plan measured before the last request would answer a
-        // question about a prompt that no longer exists (ADR-0220 §3).
-        DialogKind::ContextPlan => {
-            app.threads.context_plan = None;
-            app.threads.context_plan_loaded = false;
-            Some(AgentRequest::QueryContextPlan)
-        }
-        _ => None,
+        // A thread dialog fetches its projection through the one path a
+        // restored dialog also takes (ADR-0288 `[INV-SURFACE-12]`).
+        _ => app.thread_dialog_refresh(id, viewed_session_id),
     };
     if let Some(request) = request
         && !app.send_intent(request)

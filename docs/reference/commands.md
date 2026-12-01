@@ -1,6 +1,6 @@
 # Built-in Command Reference
 
-Reference for the built-in slash commands available inside the Nuo terminal interface. The vocabulary is a single declared table in `crates/nuo-server/src/composition/startup.rs` (`BuiltinCmd::ALL`); input completion, `/help`, and dispatch are all generated from it, so a command appears in all three places or the build breaks.
+Reference for the built-in slash commands available inside the Nuo terminal interface. The vocabulary is a single declared table in `crates/nuo-server/src/composition/startup.rs` (`BuiltinCmd::ALL`); input completion, the `F1` help index, and dispatch are all generated from it, so a command appears in all three places or the build breaks.
 
 ---
 
@@ -24,18 +24,15 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | Command | Summary | Recorded |
 | :--- | :--- | :--- |
 | `/models` | Switch the active model (context preserved) | act |
-| `/connections` | Manage LLM provider connections | act |
 | `/tools` | Manage session tools (enable/disable) | act |
-| `/mcp` | Manage MCP servers (status, reconnect) | act |
 | `/compact` | Compact older rounds into durable context memory | act |
 | `/language` | Declare the language the agent answers in (`/language zh-CN`, `/language off`); rendered as the `agent.language` block in every request | reading (bare) / act (tag) |
-| `/new` | Start a fresh thread tab (or reset in-place if current thread is empty), preserving history; `/new <prompt>` forwards the prompt to the fresh thread | session control |
 | `/permissions` | Show or clear always-allowed tool rules | reading |
 | `/auto-approve` | Toggle auto-approve mode (skip interactive permission prompts) | act |
 | `/confinement` | Toggle workspace filesystem confinement (confine file tools to workspace) | act |
 | `/role` | Switch agent role in place (identity and capability; pass `--new` to start a fresh thread) | reading (bare) / act (role id) |
 | `/search` | Semantic search over session history | reading |
-| `/threads` | Browse or resume past threads — a lineage forest, newest thread first: branches nest under their trunk at any depth, each labelled with the address it forked at (`⑂r2.1`) | reading (bare) / act (`/threads <id>`) |
+| `/threads` | Browse or resume past threads — a lineage forest, newest thread first: branches nest under their trunk at any depth, each labelled with the address it forked at (`⑂r2.1`). `/threads <id>` resumes that thread (an id prefix must be unambiguous) | reading (bare) / session control (`/threads <id>`) |
 | `/fork` | Fork thread into a child thread at head, at round (`/fork 2`), or after a turn (`/fork 2.1`); the address is persisted and shown in `/threads`, the dashboard dock, and `nuo thread ls` (ADR-0058, ADR-0120) | act |
 | `/tree` | Visual DAG thread tree and branch navigation | reading |
 | `/diff` | View what this thread changed in the workspace, grouped by whether the change can be undone | reading |
@@ -44,18 +41,12 @@ The **Recorded** column states whether an invocation is kept in the thread's his
 | `/context` | Open the context-plan inspector: the request's token layers, every declared block in emission order with its rendered text, every disclosed loss, prefix drift with the comparison it was measured against, and the thread's frozen context epoch (`/context --json` is the machine form) | reading |
 | `/context rebase` | Adopt the current workspace files (`AGENTS.md`, `.nuo/instructions/**`, topology) as the thread's next frozen context epoch; the prompt changes at the next request, never silently mid-thread | act |
 | `/trace` | Inspect session execution trace and latency waterfall | reading |
-| `/usage` | Cross-session token usage statistics overlay | reading |
-| `/quotas` | Provider quota pool and allowance dashboard | reading |
 | `/jobs` | Inspect and manage background processes and sub-subagents | reading (bare) / act (`kill`) |
-| `/skills` | Browse available skills and view trust status | reading |
-| `/init` | Scaffold a project-local `.nuo/` config tree | act |
 | `/trust` | Trust project-authored asset domains | act (`status` is a reading) |
 | `/trust deny` | Refuse the current content of a domain (recorded; not asked again until it changes) | act |
 | `/untrust` | Revoke every project asset grant | act |
 | `/export` | Export thread to clipboard as Markdown | reading |
 | `/retry` | Retry last failed model request | act |
-| `/help` | Show available commands and keybindings | reading |
-| `/exit` | Exit the program | reading |
 
 ---
 
@@ -71,7 +62,6 @@ A verb carries its own class: it mutates or reads independently of its parent co
 | `/confinement` | `on` / `off` | Enable / disable workspace filesystem confinement | act |
 | `/jobs` | `kill` | Terminate an active background job | act |
 | `/jobs` | `logs` | Show a background job's recent output | reading |
-| `/skills` | `list` / `status` | List discovered skills / show health and trust state | reading |
 | `/trust` | `all`, `instructions`, `ex-workspace`, `mcp`, `skills`, `hooks`, `revoke`, `deny [domain]` | Trust, revoke, or refuse a project asset domain | act |
 | `/trust` | `status` | Show the trust state of every asset domain | reading |
 
@@ -83,16 +73,14 @@ reading.
 
 ## Aliases
 
-Aliases resolve at dispatch but are not listed by `/help`, which keeps to the canonical names
+Aliases resolve at dispatch but are not listed by the `F1` help index, which keeps to the canonical names
 above. They *are* offered by input completion under their own spelling — selecting one commits
 the canonical command, so the transcript only ever records the canonical form.
 
 | Alias | Canonical |
 | :--- | :--- |
-| `/resume`, `/session`, `/sessions` | `/threads` |
 | `/unattended`, `/auto`, `/delegate`, `/autopilot`, `/yolo` | `/auto-approve` |
 | `/unconfine`, `/unconfined`, `/jail`, `/escape` | `/confinement` |
-| `/setup` | `/init` |
 
 The table is declared once, in `crates/nuo-server/src/composition/startup.rs` (`BuiltinCmd::from_alias`),
 and the completion catalog is generated from that same declaration — so an alias cannot be
@@ -117,6 +105,52 @@ Unknown command: /modles. Did you mean /models? (Prefix the input with a space t
 - To send text that merely *starts* with `/`, prefix it with a space: ` /etc/hosts` is prose
   and goes to the model. The marker space is consumed, not sent: the model receives
   `/etc/hosts`. Two or more leading spaces are ordinary indentation and are sent verbatim.
+
+---
+
+## Retired spellings
+
+Four spellings named things a command cannot do, and were removed (ADR-0286). They are not
+typos: they are **known names with no command behind them**, so the client refuses them with
+the gesture that replaced them instead of asking "did you mean …?".
+
+| Retired | Meaning it used to have | Use instead |
+| :--- | :--- | :--- |
+| `/new`, `/thread` | start a fresh thread (and, with arguments, forward them as its opening prompt) | `Alt-t` — or `Ctrl-Shift-p` → New Tab. An empty thread is recycled in place, so the tab count does not grow |
+| `/exit` | quit the client | `Ctrl-c` (twice, inside a thread) — or `Ctrl-Shift-p` → Quit. To *end the thread* as well, use `Ctrl-Shift-p` → Kill Thread |
+| `/resume`, `/session`, `/sessions` | aliases of `/threads` | `/threads`, or `Alt-s` for the picker |
+| `/clear`, `/reset` | wipe the transcript in place (already retired in favour of a fresh thread) | `Alt-t`, which keeps this thread on disk |
+| `/dashboard` | open the cluster dashboard | `Alt-0` |
+| `/settings`, `/config` | open the settings workspace | `Alt-,` |
+| `/close` | close the active tab | `Alt-w` |
+| `/notices`, `/logs` | open the client's notice log | `Alt-o` |
+| `/port`, `/ports`, `/share` | inspect host ports and sharing | palette → Port / Share |
+| `/help` | the command list and keymap | `F1` / `Alt-h` |
+| `/usage` | cross-session token usage | palette → Usage Statistics. The thread's own accounting is `/stats` |
+| `/quota`, `/quotas` | the provider quota dashboard | palette → Provider Quotas |
+| `/connections` | provider endpoints and credentials | palette → Connections, or `a` in the model picker |
+| `/skills` | the skill catalog and its trust state | palette → Skills |
+| `/mcp` | MCP servers (status, reconnect) | palette → MCP |
+| `/init`, `/setup` | scaffold `.nuo/` from inside a session | `nuo init [dir]` in a shell |
+
+Why they are not commands: **a composer spelling must name an operation inside this thread's
+scope ladder — the thread and its session** (`[INV-CMD-14]`, ADR-0286/0287/0289).
+Remove the current thread from the sentence and the command must stop making sense. `/compact`,
+`/fork`, `/undo`, `/role` take *this* thread — its history, model, role, permissions — as their
+argument and `/tools`, `/permissions`, `/auto-approve` shape this session. Above that line sits
+everything that is not the conversation — the project (a palette browser for skills and MCP;
+`nuo init` for scaffolding), the client itself (the tab strip `/dashboard` `/settings` `/close`,
+its own log and keymap `/notices` `/help`), the host (`/port`), and the account (`/usage`
+`/quotas` `/connections`). Those are chords, palette rows and CLI verbs, not spellings.
+
+The two earlier families were removed for the same reason at a finer grain. `/new` had no
+subject (there was no current thread in the operation; it minted one) and `/exit`'s payload was
+an instruction to the front end. The `/resume` family was an alias set split across two layers:
+the client answered `/threads` and `/sessions` locally while `/resume` and `/session` travelled
+to the server, so one action had two mechanisms depending on which layer saw the draft first.
+
+The refusal is non-destructive: nothing is dispatched, nothing reaches the model, and the
+draft — arguments included — is handed straight back to the composer.
 
 ---
 

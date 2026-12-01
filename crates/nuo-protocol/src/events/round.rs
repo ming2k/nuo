@@ -154,7 +154,7 @@ pub enum RoundInterruptReason {
     User,
     /// A newer round replaced this one: the user sent a new message (or a
     /// `!shell` command / scheduled follow-up) while this round was still
-    /// live, or switched sessions (`/resume`, `/session open|fork|new`).
+    /// live, or switched threads (`/threads <id>`, `/fork`).
     /// The stale round's own cleanup is generation-suppressed, which before
     /// this record existed left no trace at all.
     Superseded,
@@ -199,8 +199,8 @@ impl RoundInterruptReason {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetryPoint {
     /// 1-based round the point refers to. `/retry` may only fire while this
-    /// still equals the session's current round counter — any newer round
-    /// (or a `/new`) retires the point.
+    /// still equals the session's current round counter — any newer round (or a
+    /// thread switch) retires the point.
     pub round: u64,
     /// How many complete ReAct turns the stopped round committed. The resume
     /// continues numbering turns from here (`round.turn_index` starts at this

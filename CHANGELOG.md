@@ -10,7 +10,7 @@ the project adheres to the federated SemVer model described in
 
 ### Changed
 
-- **Help is two surfaces, one reference ([ADR-0288](docs/adr/0288-help-is-a-contextual-card-and-a-peer-reference-tab.md)).**
+- **Help is two surfaces, one reference ([ADR-0293](docs/adr/0293-help-is-a-contextual-card-and-a-peer-reference-tab.md)).**
   `F1` remains the contextual, state-gated card; its `→` opens the sovereign
   `Help` reference tab, a singleton peer of Settings/Dashboard with a total,
   filterable catalog of every declared chord, scene/dialog verb, precondition
@@ -19,8 +19,8 @@ the project adheres to the federated SemVer model described in
   and `Tab` cycles facets. The in-modal `Now`/`All` toggle, `HelpSetAll`, and
   `ContentModalSpec::HELP_ALL` are retired.
 - **One declared chord, one name per surface, one slash catalog
-  ([ADR-0286](docs/adr/0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
-  [ADR-0287](docs/adr/0287-one-name-per-surface-and-one-slash-catalog.md)).**
+  ([ADR-0291](docs/adr/0291-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
+  [ADR-0292](docs/adr/0292-one-name-per-surface-and-one-slash-catalog.md)).**
   The hard-bound shadow key table is deleted; `Alt-1..9`, `Alt-[`, and `Alt-]`
   are declared bindings, and a remap now retires the old chord. `Alt-t` is
   `New Thread` (the tab is only its container), destination labels project from
@@ -31,6 +31,23 @@ the project adheres to the federated SemVer model described in
   are real client routes. Ignored or retired `[keybindings]` entries
   (`new_tab`, a single-chord `switch_tab`, an invalid chord) now raise a
   startup notice instead of only a log line.
+- **The Antigravity identity stamp is re-extracted from the shipped `agy`
+  1.5.20 bundle (2026-12-01, static bundle extraction; no live MITM capture of
+  this lineage).** `ANTIGRAVITY_VERSION` / `ANTIGRAVITY_BUILD_NUMBER` move to
+  `1.5.20` / `1031873201` (google3 build id `file:/google_src/files/1031873201`;
+  binary 281,662,176 bytes), and the shared `ANTIGRAVITY_USER_AGENT` becomes
+  `antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64;
+  cl=1031873201; auth_method=consumer)` — single source of truth in
+  `nuo-protocol`, mirrored by the provider spec, the freeze test, and
+  `docs/reference/openapi/antigravity.yml`. Static disassembly of 1.5.20's
+  `codeassistclient.userAgent` (pclntab-located) confirms the UA assembly is
+  shape-identical to 1.5.12, and that the new optional detail tokens
+  (`purpose=`, `proxy_client=`, `host_path=`, `datacollection_opt_in=false`)
+  and the `hub` three-segment variant are never set on the default consumer
+  path — the emulated header is unchanged. OAuth client pairs, secrets,
+  scopes, endpoints, and the `/v1internal:*` verb table are byte-identical in
+  1.5.20. The 2026-11-19 1.5.12 live capture remains the authoritative
+  transport observation.
 
 ## [0.0.109] - 2026-11-30
 
@@ -95,6 +112,20 @@ the project adheres to the federated SemVer model described in
 
 ### Changed
 
+- **A dialog blocks only what it is about, and lives as long as its subject
+  ([ADR-0288](docs/adr/0288-a-surface-blocks-only-what-it-is-about.md),
+  `[INV-SURFACE-11]`, `[INV-SURFACE-12]`).** Dialogs are scoped by subject:
+  *app* dialogs (palette, threads picker, models, connections, usage, quotas,
+  help, notices, provider sheets) block and dim the whole frame and stay open
+  across tab switches; *thread* dialogs (tools, MCP, skills, permissions, thread
+  stats, session trace, context plan, queue, session tree) block and dim only
+  their tab's body, so the tab strip stays live and at full contrast above them.
+  Leaving a tab now parks its thread dialogs exactly as they were and brings
+  them back when you return — each tab can have its own dialog open — while the
+  queue editor releases its outbox pause while hidden and re-takes it on return,
+  and a restored dialog re-fetches its data for its own thread. Thread dialogs
+  are no longer offered over a Dashboard or Settings tab, and every modal panel
+  lays out beneath the tab strip, so no panel can cover it on a short terminal.
 - **Same-protocol image drift is a soft signal, not a refusal
   ([ADR-0283](docs/adr/0283-protocol-compatibility-window-soft-image-drift-and-in-place-handoff-restart.md)).**
   `versions_compatible -> bool` is replaced by a three-valued
@@ -113,8 +144,96 @@ the project adheres to the federated SemVer model described in
   not an opt-in" shape the invariant states. `security-census.txt` is the diff a
   reviewer should read here.
 
+### Removed
+
+- **The composer now serves the thread's scope ladder, not the client's chrome
+  ([ADR-0287](docs/adr/0287-the-composer-serves-the-threads-scope-ladder.md),
+  `[INV-CMD-14]` revised).** ADR-0286 asked "is the current thread the subject?",
+  which condemned `/new` and `/exit`; it left nine spellings that address
+  something *above* the thread — and three of them were redirects. The composer
+  now reaches exactly three rungs: the thread (`/compact`, `/context`, `/stats`,
+  `/trace`, `/diff`, `/undo`, `/export`, `/search`, `/retry`, `/fork`, `/tree`,
+  `/models`, `/language`, `/threads`), its session (`/tools`, `/permissions`,
+  `/auto-approve`, `/confinement`, `/jobs`), and its project (`/skills`, `/mcp`,
+  `/trust`, `/untrust`, `/init`). Nine spellings left, each naming the gesture
+  that replaced it:
+  - `/dashboard` → `Alt-0`; `/settings`, `/config` → `Alt-,`; `/close` → `Alt-w`
+    (tab kinds and the viewport, not the thread).
+  - `/notices`, `/logs` → `Alt-o`; `/help` → `F1`/`Alt-h` (the client's own log
+    and keymap).
+  - `/port`, `/ports`, `/share` → the palette. This also makes ADR-0045
+    `[INV-CMD-02]` true for the first time: host networking had been a slash
+    command the whole time.
+  - `/usage` → the palette (the thread's own accounting is `/stats`); `/quota`,
+    `/quotas` → the palette; `/connections` → the palette or `a` in the model
+    picker (credentials are host-wide; `/models` stays because the model pin is
+    per thread, ADR-0277).
+  - Four of those were `record_surface_only` **redirects** in the dispatcher —
+    `/usage` answered "open the terminal app and run `/usage` there". They are
+    deleted from `define_builtin_commands!` too, so a non-TUI client is no longer
+    told to try elsewhere by a command that does nothing.
+  - Presentation follows: five `CommandSpec::slash` hints, the model picker's
+    "Add a connection via /connections" empty state, and the two "No provider
+    configured" messages (now client-neutral) stopped advertising the spellings.
+- **Thread lifecycle left the composer's slash vocabulary
+  ([ADR-0286](docs/adr/0286-a-composer-spelling-names-an-operation-on-the-current-thread.md),
+  `[INV-CMD-14]`).** A `/`-name now has to name an operation whose *subject* is
+  the current thread, so three spelling *families* are gone and one chord is new:
+  - `/new` and `/thread` — creating a thread has no subject (it mints one).
+    `Alt-t` (or the palette) was always the real trigger; the spelling carried an
+    opening prompt only the TUI could implement, and its empty-thread path was a
+    *third* mechanism (`session.reset()` in place) that the server cannot express
+    as the composition's declared steps. `thread.start_fresh` is now performed by
+    one path: `Subscribe(New)` plus a client-side recycle of the empty thread.
+  - `/exit` — its payload was `AgentResponse::Exit`, an instruction to the front
+    end, while the manifest declared it as `thread.end`. `Ctrl-c` quits;
+    `Ctrl-Shift-p` → Kill Thread ends the thread. The `thread.end_foreground`
+    composition and `BuiltinCmd::Exit` are deleted, and the stale claim in
+    `AgentRequest::EndThread`'s doc (that `/exit` sends it) is corrected.
+  - `/resume`, `/session`, `/sessions` — aliases of `/threads` whose *set* was
+    split across layers: `/sessions` was answered locally, `/resume` and
+    `/session` went over the wire, and `/session` also carried a second grammar
+    (`open|resume|list|new|fork|status`) implemented by a translation table.
+    `/threads` is the one spelling, its `<id>` argument now actually travels
+    (id or unambiguous prefix, shared with the picker's Enter), and the picker
+    gained the chord it never had (`Alt-s`).
+  - Refusal is a first-class outcome, not an unknown command: nothing is
+    dispatched, the whole draft is handed back (`[INV-CMD-12]`), and the notice
+    names the gesture that replaced the spelling. `UnknownCommand` and
+    `ClientNotice::RetiredSlash` are distinct because "we removed this" and "you
+    mistyped this" are different sentences.
+  - `/clear` and `/reset` were already retired as commands, but their steering
+    lived in the trigger-word suggestion table, which can only target a command —
+    so it pointed at `/new`. They moved to the refusal table, which can name a
+    gesture.
+- **`InputAction::Quit` and the arm that handled it.** With `/exit` gone the
+  variant had no producer left (a quit key resolves to `InputAction::CtrlC`),
+  and ADR-0179 `[INV-PROV-07]` does not keep a variant nothing produces.
+- **Eleven phantom palette hints and the fourth copy of the vocabulary they
+  formed.** `keymap::CommandSpec::slash` advertised `/kill`, `/send`, `/steer`,
+  `/history`, `/focus`, `/interrupt`, `/queue`, `/queue block`, `/queue clear`,
+  `/redraw` and the retired `/session`; none is a command. The field is
+  presentation, which is why nothing failed when it lied — a gate now checks
+  every hint against the client routes and the dispatcher's vocabulary.
+- **`crates/nuo-server/src/handlers/handlers_slash/session_route.rs`** (the
+  legacy `/session` grammar), `commands::exit`, `commands::new_session`,
+  `start_fresh_session`, and `handle_send_slash`'s two client-side lifecycle
+  special cases: all unreachable once the spellings went, so all deleted.
+
 ### Fixed
 
+- **An agent's request belongs to the thread that raised it
+  ([ADR-0288](docs/adr/0288-a-surface-blocks-only-what-it-is-about.md),
+  `[INV-ASK-01]`).** A background thread's permission prompt, question or stdin
+  request no longer takes over the composer of the tab you are reading; it waits
+  in its own tab, which shows `Attention`. Rejecting a permission now settles
+  only that thread's batch — it used to reject every thread's pending tool calls
+  and answered the rejected request twice. A half-answered question keeps its
+  picks when you switch away and back.
+- **Text typed into a stdin prompt is never saved as the thread's draft
+  (`[INV-ASK-02]`).** While the input-injection sheet borrowed the composer, the
+  one-second draft autosave persisted the typed stdin — a `sudo` or SSH password
+  included — to the draft ledger on disk.
 - **ADR-0259 said "6 canonical scenes" where its own decision section and the
   example listed 8.** Corrected, and the ADR now points at ADR-0285 for the
   current catalog.

@@ -685,3 +685,124 @@ fn adr_0151_workspace_tab_chords_and_palette_routing() {
     );
     assert_eq!(action_palette, InputAction::PaletteToggle);
 }
+
+/// Every canonical global chord resolves to the action its `CommandId` promises.
+///
+/// This is the table that would have caught the nearest miss in ADR-0286: `Alt-s` was
+/// registered in the keymap, `resolve_global_key` returned `OpenSessions`, the unit test
+/// above it passed — and the router had no arm for that command, so the chord did nothing.
+/// `every_global_binding_has_a_resolver_handler` only checks the *registry* half, which is
+/// why a second gate has to drive the whole keyboard.
+#[test]
+fn every_canonical_global_chord_reaches_its_action() {
+    fn route(key: KeyEvent) -> InputAction {
+        let mut input = String::new();
+        let mut cursor = 0;
+        let mut drag = SelectionDrag::default();
+        route_event(
+            Event::Key(key),
+            &mut input,
+            &mut cursor,
+            Dispatch::default(),
+            &ModalKeys::default(),
+            &SheetKeys::default(),
+            &SceneKeys::default(),
+            &mut drag,
+        )
+    }
+    fn alt(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT)
+    }
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    for (key, expected) in [
+        (alt('0'), InputAction::NavigateDashboard),
+        (alt(','), InputAction::NavigateSettings),
+        (alt('w'), InputAction::CloseTab),
+        (alt('t'), InputAction::CreateNewSession),
+        (alt('o'), InputAction::OpenNotices),
+        (alt('s'), InputAction::OpenSessions),
+        (ctrl('q'), InputAction::OpenQueue),
+        (ctrl('c'), InputAction::CtrlC),
+        (
+            KeyEvent::new(
+                KeyCode::Char('p'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            InputAction::PaletteToggle,
+        ),
+        (
+            KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            ),
+            InputAction::CopySelection,
+        ),
+        (
+            KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+            InputAction::ToggleFocusPlane,
+        ),
+        (
+            KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE),
+            InputAction::OpenHelp,
+        ),
+    ] {
+        assert_eq!(
+            route(key),
+            expected,
+            "chord {key:?} reached the wrong action"
+        );
+    }
+}
+
+/// Every remappable global chord reaches an action.
+///
+/// The gap this closes: the declared binding (what the config can remap) and
+/// `registered_global_action` (what the router can translate) are two tables, and a command in
+/// the first but not the second is a chord that resolves in the keymap, passes
+/// `every_global_binding_has_a_resolver_handler`, and still does nothing when pressed. `Alt-s`
+/// shipped exactly that way for one revision.
+///
+/// Two commands are handled *before* the registry path by design, and are named here rather
+/// than silenced by a wildcard:
+/// - `OpenHelp` — `F1`/`Alt-h` is hardcoded early so it only fires when no overlay is up
+///   (inside a dialog the key falls through to in-dialog guidance, ADR-0131 `[INV-HELP-03]`);
+/// - `CancelOrBack` — `Esc` is arbitrated by the overlay/sheet/scene ladder, never by the
+///   registry.
+#[test]
+fn every_remappable_global_chord_reaches_an_action() {
+    use crate::shell::keymap::CommandId;
+
+    let handled_before_the_registry = [CommandId::OpenHelp, CommandId::CancelOrBack];
+    let dispatch = Dispatch::default();
+    let mut checked = 0usize;
+    for spec in crate::shell::keymap::all_commands() {
+        // Only `Scope::Global` commands resolve as global chords; the composer's `Enter`,
+        // `Tab` and `Ctrl-r` belong to a surface's own key scheme.
+        if spec.scope != crate::shell::keymap::Scope::Global {
+            continue;
+        }
+        let Some(binding) = spec.bindings.first().copied() else {
+            continue;
+        };
+        if handled_before_the_registry.contains(&spec.id) {
+            continue;
+        }
+        for chord in binding.keys() {
+            checked += 1;
+            assert!(
+                crate::shell::input::router::registered_global_action(chord, &dispatch).is_some(),
+                "{:?} has the remappable chord {} but the router cannot translate it: pressing \
+                 it does nothing",
+                spec.id,
+                chord.display()
+            );
+        }
+    }
+    assert!(
+        checked >= 10,
+        "only {checked} remappable chords were checked: this gate would certify nothing"
+    );
+}

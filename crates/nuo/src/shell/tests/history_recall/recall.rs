@@ -580,13 +580,13 @@ fn recall_queued_latches_completion_dismissal() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.composer
         .pending_dispatch
-        .push_back(queued_dispatch("1", "session-a", "/help"));
+        .push_back(queued_dispatch("1", "session-a", "/th"));
 
     let Some(dispatch) = app.recall_queued("session-a") else {
         panic!("expected local restore");
     };
     app.restore_dispatch(dispatch);
-    assert_eq!(app.composer.input, "/help");
+    assert_eq!(app.composer.input, "/th");
     assert!(
         app.composer.completion_dismissed,
         "recall must latch dismissal so the slash popup stays hidden"
@@ -595,11 +595,11 @@ fn recall_queued_latches_completion_dismissal() {
         app.composer.suggestion_index.is_none(),
         "recall must clear the completion highlight"
     );
-    // The completions for `/help` are non-empty, so the latch is the only thing
+    // The completions for `/th` are non-empty, so the latch is the only thing
     // keeping the render gate (`!completion_dismissed`) from drawing the menu.
     assert!(
         !app.completions().is_empty(),
-        "`/help` should have candidates"
+        "`/th` should have candidates"
     );
 }
 

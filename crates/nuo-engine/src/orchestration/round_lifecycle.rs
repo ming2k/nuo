@@ -101,8 +101,8 @@ impl RoundLifecycle {
     ///
     /// Also clears any parked interrupt reason: the stop sites park
     /// unconditionally — even when no round is live — so a reason parked
-    /// while idle (an Esc Esc with nothing running, a `/resume` switch on an
-    /// already-quiet session) must never leak into the *next* round's tail
+    /// while idle (an Esc Esc with nothing running, a `/threads <id>` switch on
+    /// an already-quiet session) must never leak into the *next* round's tail
     /// and mislabel a perfectly successful round as interrupted. The caller
     /// that replaces a live predecessor parks the superseded reason *after*
     /// this `begin` (see `start_interactive_round`), so legitimate labels
@@ -155,7 +155,7 @@ impl RoundLifecycle {
     }
 
     /// Invalidate the current generation without installing a token. Session
-    /// switches (`/resume`, `/session open|fork|new`, …) use this to suppress
+    /// switches (`/threads <id>`, `/fork`, …) use this to suppress
     /// the in-flight round's generation-guarded cleanup events.
     pub fn supersede(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);

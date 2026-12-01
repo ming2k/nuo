@@ -80,7 +80,7 @@ impl Authority {
 /// Three members, because the two-member effect vocabulary (`nuo_tool::CommandEffect`, which
 /// this replaces for the manifest's purposes) conflated two
 /// different questions: *does this change durable state?* and *does it occupy a row in
-/// this thread's story?* `/new` answers yes to the first and no to the second — it
+/// this thread's story?* `/fork` answers yes to the first and no to the second — it
 /// creates a thread, so it cannot be a row in the thread it creates, and the thread it
 /// leaves is over. Folding it into `Mutation` forced the completeness net to special-case
 /// session resets; folding it into `Reading` would deny that it changed anything.
@@ -130,9 +130,9 @@ impl From<nuo_tool::CommandEffect> for ActionClass {
 ///
 /// Declared here, in the manifest, and never inferred from a trigger, a name, or a text
 /// shape. ADR-0233 `[INV-CMDMSG-02]` forbids deciding a projection's fate from a
-/// message's *text*; [INV-VERB-05] extends the ban to the *trigger* — whether `/new`
-/// reaches the transcript must not depend on whether the user pressed `+`, typed it, or
-/// clicked the palette.
+/// message's *text*; [INV-VERB-05] extends the ban to the *trigger* — whether a
+/// fresh thread reaches the transcript must not depend on whether the user pressed `+`,
+/// `Alt-t`, or clicked the palette.
 ///
 /// The client still chooses **how** to render: a receipt may be a toast, a notice-centre
 /// line, or both. It does not choose **whether** the result is a receipt.

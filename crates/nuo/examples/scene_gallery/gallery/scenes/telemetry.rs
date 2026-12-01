@@ -15,7 +15,7 @@ use super::super::SceneCtx;
 use super::super::fixtures::{
     StageFixture, StageParams, context_usage, round_summaries, running_transcript, token_report,
 };
-use nuo::shell::render::{TranscriptProps, draw_transcript, recess_backdrop};
+use nuo::shell::render::{TranscriptProps, draw_transcript, recess_backdrop, tab_body};
 use nuo_ui_primitives::primitives::Recess;
 
 /// `/stats`: the token ledger by provider/model, the cache split, and the
@@ -68,12 +68,13 @@ pub fn session_trace(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     );
 }
 
-/// Paint the transcript an overlay modal is opened over, then dim it.
+/// Paint the transcript a thread dialog is opened over, then dim its tab body
+/// — the tab strip above stays live (ADR-0288).
 fn recessed_transcript(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     let fixture = StageFixture::running();
     let selection = SelectionState::default();
     let mut layout_map = LayoutMap::new();
-    let _ = draw_transcript(
+    let render = draw_transcript(
         frame,
         &mut layout_map,
         TranscriptProps {
@@ -94,5 +95,6 @@ fn recessed_transcript(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
             height_cache: None,
         },
     );
-    recess_backdrop(frame, Recess::Dim, ctx.theme);
+    let body = tab_body(frame.area(), render.tab_bar_rect);
+    recess_backdrop(frame, body, Recess::Dim, ctx.theme);
 }

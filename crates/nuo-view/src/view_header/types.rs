@@ -19,7 +19,7 @@ pub enum SceneKind {
     CommandLog,
     /// Fullscreen diff viewer for session file changes.
     Diff,
-    /// The sovereign, read-only Help reference page (ADR-0288). The contextual
+    /// The sovereign, read-only Help reference page (ADR-0293). The contextual
     /// `F1` card remains a `DialogKind::Help`; this scene is the complete
     /// catalog the card's `→ full help` opens.
     Help,
@@ -100,6 +100,19 @@ impl SceneKind {
     pub fn is_chat_pane(self) -> bool {
         matches!(self, Self::Thread | Self::Subagent)
     }
+
+    /// Whether this scene is a reading of a thread, i.e. a scene a thread tab
+    /// hosts (`[INV-SCENE-04]`). The one statement of that set: tab container
+    /// discipline and thread-surface availability (ADR-0288) both ask it.
+    pub fn belongs_to_thread(self) -> bool {
+        match self {
+            Self::Thread | Self::Subagent | Self::CommandLog | Self::Diff => true,
+            // A workspace scene belongs to a workspace tab. `Help` is the newest member:
+            // the reference is a singleton peer of Dashboard and Settings (ADR-0293), so a
+            // thread tab must never host it.
+            Self::Dashboard | Self::Settings | Self::Help => false,
+        }
+    }
 }
 
 /// Discriminator for a client tab container.
@@ -108,7 +121,7 @@ pub enum TabKind {
     Thread(String),
     Dashboard,
     Settings,
-    /// The singleton Help reference page (ADR-0288).
+    /// The singleton Help reference page (ADR-0293).
     Help,
 }
 
@@ -156,7 +169,7 @@ impl ClientTab {
         }
     }
 
-    /// The sovereign Help reference tab (ADR-0288).
+    /// The sovereign Help reference tab (ADR-0293).
     pub fn help() -> Self {
         Self {
             kind: TabKind::Help,
@@ -219,10 +232,7 @@ impl ClientTab {
     /// Whether this tab container accepts `scene` under `[INV-SCENE-04]` (ADR-0075).
     pub fn accepts_scene(&self, scene: SceneKind) -> bool {
         match &self.kind {
-            TabKind::Thread(_) => matches!(
-                scene,
-                SceneKind::Thread | SceneKind::Subagent | SceneKind::CommandLog | SceneKind::Diff
-            ),
+            TabKind::Thread(_) => scene.belongs_to_thread(),
             TabKind::Dashboard => matches!(scene, SceneKind::Dashboard),
             TabKind::Settings => matches!(scene, SceneKind::Settings),
             TabKind::Help => matches!(scene, SceneKind::Help),

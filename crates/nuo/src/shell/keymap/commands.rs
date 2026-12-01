@@ -106,7 +106,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         category: CommandCategory::Global,
         scope: Scope::Global,
         // A range, not nine near-identical commands. `SwitchTab` derives its
-        // ordinal from the key that fired (ADR-0286).
+        // ordinal from the key that fired (ADR-0291).
         bindings: &[Binding::OrdinalRange {
             first: Key::alt('1'),
             last: Key::alt('9'),
@@ -300,7 +300,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::NavigateThread,
         target: Some(SurfaceTarget::Scene(SceneKind::Thread)),
         label: "Thread",
-        hint: "/session",
+        hint: "/threads",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -404,7 +404,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenConnections,
         target: Some(SurfaceTarget::Dialog(DialogKind::Connections)),
         label: "Connections",
-        hint: "/connections",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -417,7 +417,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenActiveConnectionDetail,
         target: None,
         label: "Active Connection Detail",
-        hint: "/connections",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -430,7 +430,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenPortShare,
         target: Some(SurfaceTarget::Dialog(DialogKind::PortShare)),
         label: "Port & sharing",
-        hint: "/port",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -456,7 +456,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenMcp,
         target: Some(SurfaceTarget::Dialog(DialogKind::Mcp)),
         label: "MCP servers",
-        hint: "/mcp",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -469,7 +469,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenSkills,
         target: Some(SurfaceTarget::Dialog(DialogKind::Skills)),
         label: "Skills",
-        hint: "/skills",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -495,7 +495,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenUsage,
         target: Some(SurfaceTarget::Dialog(DialogKind::UsageStats)),
         label: "Usage stats",
-        hint: "/usage",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -508,7 +508,7 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         id: CommandId::OpenQuotas,
         target: Some(SurfaceTarget::Dialog(DialogKind::Quotas)),
         label: "Provider quotas",
-        hint: "/quotas",
+        hint: "",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
         bindings: &[],
@@ -550,11 +550,14 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         hint: "/threads",
         category: CommandCategory::Navigate,
         scope: Scope::Global,
-        bindings: &[],
+        // The picker's own chord. `/resume`, `/session` and `/sessions` are refused
+        // spellings now, so a picker reachable by spelling but by no chord would be a
+        // capability that only exists for people who read the changelog.
+        bindings: &[Binding::Exact(Key::ALT_S)],
         availability: avail_always,
         disclosure: DisclosurePriority::L2Palette,
         danger: DangerLevel::Safe,
-        description: "Switch between saved project threads (/threads)",
+        description: "Switch between saved project threads (/threads, Alt-s)",
     },
     // Management Actions
     CommandSpec {

@@ -1,5 +1,5 @@
 ---
-id: ADR-0288
+id: ADR-0293
 title: "Help Is a Contextual Card and a Peer Reference Tab: The End of the Two-View Modal"
 status: accepted
 date: 2026-12-01
@@ -11,7 +11,7 @@ amends:
 negative_knowledge: true
 ---
 
-# 0288. Help Is a Contextual Card and a Peer Reference Tab
+# 0293. Help Is a Contextual Card and a Peer Reference Tab
 
 - **Status**: Accepted
 - **Date**: 2026-12-01
@@ -21,8 +21,8 @@ negative_knowledge: true
   discovery surfaces; chrome remains chord-free)
 - **Related**: [ADR-0041](0041-thread-command-purity-viewport-workspace-separation-and-tab-management-topology.md),
   [ADR-0245](0245-tabbar-elastic-help-portal-and-in-situ-progressive-disclosure.md),
-  [ADR-0286](0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
-  [ADR-0287](0287-one-name-per-surface-and-one-slash-catalog.md)
+  [ADR-0291](0291-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md),
+  [ADR-0292](0292-one-name-per-surface-and-one-slash-catalog.md)
 
 ---
 
@@ -38,8 +38,8 @@ has three measurable costs.
 ### 1. The complete reference is larger than the modal
 
 After the declaration work in
-[ADR-0286](0286-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md)
-and [ADR-0287](0287-one-name-per-surface-and-one-slash-catalog.md), the
+[ADR-0291](0291-retire-the-shadow-key-table-and-declare-every-executable-chord-once.md)
+and [ADR-0292](0292-one-name-per-surface-and-one-slash-catalog.md), the
 reference must contain:
 
 - every keycap-bearing verb of every scene (thread, subagent, command log,
@@ -262,7 +262,7 @@ pub(crate) struct ReferenceSection {
 - `reference_rows(&PaletteContext) -> Vec<ReferenceSection>` — the total view;
   it does **not** filter on `Requires`; it attaches the reason;
 - `slash_rows()` — `SlashCatalog::all()`, grouped by owner/reach
-  ([ADR-0287](0287-one-name-per-surface-and-one-slash-catalog.md));
+  ([ADR-0292](0292-one-name-per-surface-and-one-slash-catalog.md));
 - `chord_token(...)` — the one place a chord or range is formatted.
 
 The card renderer (`shell/overlays/help.rs`) calls `now_rows`. The reference
@@ -389,7 +389,7 @@ the two-view modal is retired. The disposition is explicit:
   (`DisclosurePriority::L2Palette`) and the card's `→` target. It has no
   default chord: `F1` already names the fast surface, and a second chord would
   make “help” ambiguous. The palette label is “Help” (projected from the
-  destination, [ADR-0287](0287-one-name-per-surface-and-one-slash-catalog.md)
+  destination, [ADR-0292](0292-one-name-per-surface-and-one-slash-catalog.md)
   §2), with `shortcuts` / `keybindings` as search keywords.
 - The TabBar help portal continues to open the card
   ([ADR-0245](0245-tabbar-elastic-help-portal-and-in-situ-progressive-disclosure.md)).
@@ -500,7 +500,7 @@ the two-view modal is retired. The disposition is explicit:
      footer read the same table.
   7. Add the governance tests and the visual fixture; run the scene gallery
      gate.
-  8. Update ADR-0272 to `superseded_by: ADR-0288`; update living references
+  8. Update ADR-0272 to `superseded_by: ADR-0293`; update living references
      that describe the two-view modal.
 
 ---
@@ -555,12 +555,12 @@ the two-view modal is retired. The disposition is explicit:
 - `card_and_reference_share_one_model`: the card and the tab both call
   `shell/help/model.rs`; a source scan rejects a chord, label, or section title
   literal in either renderer.
-- `reference_lists_every_declared_chord`: from ADR-0286's declaration set; the
+- `reference_lists_every_declared_chord`: from ADR-0291's declaration set; the
   reference contains every exact chord and every range token.
 - `reference_lists_every_verb_with_reason`: for every scene and dialog verb
   whose `Requires` is unmet under the snapshot, the reference contains the verb
   title and `Requires::reason()`.
-- `reference_lists_every_slash_with_provenance`: from ADR-0287's catalog; every
+- `reference_lists_every_slash_with_provenance`: from ADR-0292's catalog; every
   entry appears once, with its owner and reach.
 - `f1_opens_the_card`: F1/Alt-h open `DialogKind::Help` from every scene, the
   trust review, and a sheet; neither opens the tab.

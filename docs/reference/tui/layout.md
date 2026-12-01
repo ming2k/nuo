@@ -56,7 +56,7 @@ The head band carries two universal tiers (ADR-0062, revised by ADR-0261). It is
 
 The TabBar is always present when a head exists; the SceneBar is universal across all scene kinds — including `Thread` (single-row consolidated governance + title + workspace) and **command log**, where it names `log` and then the invocation being read (`$ cargo build`), its scope (`full` / `hidden`) and its outcome when the process failed. Every scene shares the exact same 2-row head height, eliminating vertical layout jumps across tab switches.
 
-Scene kinds are a closed set of peer workspaces (`Thread`, `Dashboard`, `Settings`, `Help`), one delegated chat scene (`Subagent`), one reading surface per transcript step (`CommandLog`), and one viewer (`Diff`). `Help` is the read-only reference tab (ADR-0288). `CommandLog` is a *reading* of one transcript step, so it belongs to the thread tab that owns the step and pushes onto that tab's own scene stack (see [ADR-0150](../../adr/0150-command-log-residency-flush-body-fold-block-and-full-log-as-scene.md)).
+Scene kinds are a closed set of peer workspaces (`Thread`, `Dashboard`, `Settings`, `Help`), one delegated chat scene (`Subagent`), one reading surface per transcript step (`CommandLog`), and one viewer (`Diff`). `Help` is the read-only reference tab (ADR-0293). `CommandLog` is a *reading* of one transcript step, so it belongs to the thread tab that owns the step and pushes onto that tab's own scene stack (see [ADR-0150](../../adr/0150-command-log-residency-flush-body-fold-block-and-full-log-as-scene.md)).
 
 On Monochrome and ANSI-16 profiles, background fills converge safely onto `theme.element_bg`.
 

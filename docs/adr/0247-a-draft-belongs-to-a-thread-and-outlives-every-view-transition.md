@@ -13,6 +13,7 @@ negative_knowledge: true
 - Status: Accepted
 - Date: 2026-12-28
 - Amends: [ADR-0091](0091-sovereign-tab-context-isolation-and-tabbar-boundary-purity.md), [ADR-0051](0051-composer-canonical-quadrant-modality-atomic-draft-capsule-and-in-place-recall-topology.md)
+- Amended by: [ADR-0288](0288-a-surface-blocks-only-what-it-is-about.md) `[INV-ASK-02]` — the stdin prompt joins `↑`/`↓` recall and Ctrl-R search as a borrow of the composer line, so the buffer it holds is never parked or autosaved as the draft.
 
 ---
 

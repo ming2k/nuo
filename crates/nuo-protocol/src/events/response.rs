@@ -54,8 +54,10 @@ pub enum AgentResponse {
         text: String,
     },
     /// Blank the visible transcript and zero the round counter: the harness
-    /// switched to a brand-new empty thread (`/new`, `/thread new`). The
-    /// previous thread is untouched on disk — nothing was deleted.
+    /// switched to a brand-new empty thread (the palette's New Tab, a role swap
+    /// with `--new`, or an explicit `Attach(New)` from a client that resets in
+    /// place rather than mounting a tab). The previous thread is untouched on
+    /// disk — nothing was deleted.
     ///
     /// **Both ids are required** (ADR-0123 `[INV-TAB-13]`). `previous_id` is the
     /// thread the store held *before* the reset; `thread_id` is the freshly
@@ -72,8 +74,8 @@ pub enum AgentResponse {
         thread_id: String,
     },
     /// Replace the visible transcript (dialogue messages) AND the command
-    /// ledger with another thread's state, after `/thread open`,
-    /// `/resume`, `/thread resume`. The frontend rebuilds the whole document
+    /// ledger with another thread's state, after `/threads <id>` or the
+    /// threads picker resumes one. The frontend rebuilds the whole document
     /// from these two sources: pure dialogue from `messages`, command rows
     /// from `commands`. `thread_id` identifies the thread that produced the
     /// replacement (the harness emits this only as a thread switch, so it is

@@ -33,6 +33,23 @@ pub(crate) use nuo_ui_primitives::design::{
     PAGE_HEADER_ROWS, TRANSCRIPT_H_INSET,
 };
 pub use nuo_ui_primitives::primitives::recess_backdrop;
+
+/// The tab body: `frame` beneath the tab strip, when one is drawn at its top.
+///
+/// It is what a thread or scene surface blocks and dims — the strip above it
+/// stays live and at full contrast (ADR-0288 `[INV-SURFACE-11]`). Without a
+/// strip at the top of the frame, the body is the whole frame.
+pub fn tab_body(frame: Rect, tab_strip: Option<Rect>) -> Rect {
+    match tab_strip {
+        Some(strip) if strip.y == frame.y && strip.bottom() < frame.bottom() => Rect::new(
+            frame.x,
+            strip.bottom(),
+            frame.width,
+            frame.bottom() - strip.bottom(),
+        ),
+        _ => frame,
+    }
+}
 use nuo_ui_primitives::primitives::{VIEWPORT_BOTTOM_MARGIN, viewport_rect};
 pub use nuo_ui_primitives::theme::Theme;
 pub use nuo_view::disclosure::StickyInfo;

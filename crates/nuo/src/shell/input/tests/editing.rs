@@ -1218,13 +1218,9 @@ fn text_modal_commands_resolve_and_consume_composer() {
     // intercepted set in `route_event`.
     for (cmd, expected) in [
         ("/threads", InputAction::OpenSessions),
-        ("/sessions", InputAction::OpenSessions),
         ("/models", InputAction::OpenModels),
-        ("/connections", InputAction::OpenConnections),
         ("/permissions", InputAction::OpenPermissions),
         ("/tools", InputAction::OpenTools),
-        ("/mcp", InputAction::OpenMcp),
-        ("/skills", InputAction::OpenSkills),
         ("/stats", InputAction::OpenThreadStats),
         ("/trace", InputAction::OpenSessionTrace),
         ("/context", InputAction::OpenContextPlan),
@@ -1250,9 +1246,14 @@ fn keybinding_modals_are_not_text_commands() {
     // command, so it must NOT be flagged: it consumes no composer text and
     // therefore has nothing to record in input history.
     assert!(!InputAction::OpenHistory.is_text_modal_command());
-    // `/exit` resolves to Quit — it is not a replayable input, so it is
-    // deliberately excluded from the recorded set.
-    assert!(!InputAction::Quit.is_text_modal_command());
+    // A refusal is not a replayable input, so it is never recorded as a typed command.
+    assert!(
+        !InputAction::RetiredSlash {
+            draft: "/new".to_string(),
+            guidance: "press Alt-t",
+        }
+        .is_text_modal_command()
+    );
     // Notification-style slash commands carry their text on the action, so the
     // event loop records it from the action itself rather than via this hint.
     assert!(!InputAction::SendSlash("/pursue".to_string()).is_text_modal_command());

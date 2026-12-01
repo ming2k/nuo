@@ -540,6 +540,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             // initial thread readiness is projected directly from `session_phase`
             // (ADR-0133) rather than pretending a cold boot is switching sessions.
             switching_session: None,
+            replace_empty_thread: None,
             persistence_health: None,
             server_phase: boot.server_phase_init,
             server_phase_since: std::time::Instant::now(),
@@ -619,9 +620,10 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             suppress_steer_restore: std::collections::HashSet::new(),
         },
         human: HumanState {
-            pending_permissions: std::collections::VecDeque::new(),
-            pending_questions: std::collections::VecDeque::new(),
-            pending_inputs: std::collections::VecDeque::new(),
+            pending_permissions: Default::default(),
+            pending_questions: Default::default(),
+            pending_inputs: Default::default(),
+            parked_questions: HashMap::new(),
             subagent_permission_parent: HashMap::new(),
             subagent_question_parent: HashMap::new(),
             pending_permission: None,
@@ -801,7 +803,7 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
 }
 
 /// Surface ignored `[keybindings]` entries as a real notice, not only a log
-/// line (ADR-0287): a binding that silently stopped working is a fault the
+/// line (ADR-0292): a binding that silently stopped working is a fault the
 /// user must see.
 pub(crate) fn record_keybinding_warnings(app: &mut App, warnings: &[String]) {
     if warnings.is_empty() {

@@ -67,7 +67,7 @@ impl Dialogs {
     pub fn restore_session(&mut self, session_id: &str) {
         match self.session_archive.get(session_id).cloned() {
             Some(snapshot) => self.apply_session_snapshot(snapshot),
-            None => self.reset_scope(DialogScope::Session),
+            None => self.reset_scope(DialogScope::Thread),
         }
     }
 
@@ -456,7 +456,7 @@ impl Dialogs {
                 self.reset(kind);
             }
         }
-        if scope == DialogScope::Global {
+        if scope == DialogScope::App {
             self.switcher.reset();
         }
     }

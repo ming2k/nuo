@@ -21,6 +21,30 @@ use std::path::PathBuf;
 /// Worker-thread stack size for the server.
 const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
+/// `nuo init [dir]` — scaffold the project-local `.nuo/` tree.
+///
+/// The same helper the composer's retired `/init` spelled, called with no session: creating
+/// config files is a workspace operation, and it must not need an agent to exist (ADR-0289).
+fn run_init(dir: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let base = dir.map_or_else(|| PathBuf::from("."), PathBuf::from);
+    match nuo_server::product::project::init_nuo_config(&base) {
+        Ok(created) if created.is_empty() => {
+            println!(
+                "nuo is already configured in '{}'. Nothing to do.",
+                base.display()
+            );
+        }
+        Ok(created) => {
+            println!("Initialized nuo configuration in '{}'.", base.display());
+            for path in created {
+                println!("- {path}");
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     nuo_server::api::provider_registry::init();
     #[cfg(feature = "interactive")]
@@ -77,6 +101,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Mode::Thread(action) => commands::thread::run(action, project_override).await,
         Mode::Update(action) => commands::update::run(action).await,
+        Mode::Init { dir } => run_init(dir),
         Mode::Server(action) => run_server_action(action, project_override).await,
     }
 }

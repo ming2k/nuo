@@ -128,7 +128,9 @@ fn close_scene_at_home_is_a_spent_gesture() {
 fn close_scene_spends_itself_on_a_foreground_dialog_first() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     app.switch_scene(crate::shell::surfaces::SceneKind::Dashboard);
-    app.open_dialog(crate::shell::surfaces::DialogKind::Tools);
+    // An app dialog: a thread dialog has no thread in view over the Dashboard
+    // and is refused there (ADR-0288).
+    app.open_dialog(crate::shell::surfaces::DialogKind::Models);
     assert!(app.active_dialog().is_some());
 
     // Press 1: the dialog is dismissed, the scene stays.

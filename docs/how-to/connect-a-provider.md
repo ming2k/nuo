@@ -52,7 +52,7 @@ Each curated OAuth lane surfaces the vendor's *own* login protocol, not a generi
 
 Pasting an API key on any of these downgrades the connection to the static-key (BYOK) lane (`[INV-LANE-01]`, `[INV-CB-01]`).
 
-Configuration itself is declarative. Provider **connections** persist in `connections.toml` under the state directory (`$XDG_STATE_HOME/nuo/connections.toml`), while behavior settings live in the domain-separated config files (`server.toml`, `client.toml`, `terminal.toml`, `agent.toml` under `$XDG_CONFIG_HOME/nuo/`). Credentials never enter either as plaintext: OAuth token sets live in `auth.toml` and API keys in `credentials.toml`, both under the state directory with mode `0600` (`[INV-AUTH-02]`). The `/connections` scene authors the connection entry for you.
+Configuration itself is declarative. Provider **connections** persist in `connections.toml` under the state directory (`$XDG_STATE_HOME/nuo/connections.toml`), while behavior settings live in the domain-separated config files (`server.toml`, `client.toml`, `terminal.toml`, `agent.toml` under `$XDG_CONFIG_HOME/nuo/`). Credentials never enter either as plaintext: OAuth token sets live in `auth.toml` and API keys in `credentials.toml`, both under the state directory with mode `0600` (`[INV-AUTH-02]`). The Connections surface (palette → Connections, or `a` in the model picker) authors the connection entry for you.
 
 ---
 

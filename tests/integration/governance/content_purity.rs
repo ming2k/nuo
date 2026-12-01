@@ -203,17 +203,34 @@ fn command_effects_are_declared_not_inferred() {
     let root = workspace_root();
     let startup = read(&root.join("crates/nuo-server/src/composition/startup.rs"));
 
-    // Every entry states both effects.
-    let entries = startup.matches("effect: { bare:").count();
+    // Every entry states both effects. The expected count is the *live* vocabulary, not a
+    // magic number: a floor that tracks the declaration by hand silently certifies nothing
+    // after a retirement (this assertion used to say 29, and the vocabulary has since moved).
+    // Count *declaration* lines only: the macro's own pattern
+    // (`effect: { bare: $bare:ident, … }`) matches the same prefix, so a raw substring
+    // count is off by one and would hide a spec that forgot the block entirely.
+    let entries = startup
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("effect: { bare:") && !line.contains('$')
+        })
+        .count();
+    let declared = nuo_server::composition::startup::BuiltinCmd::SPECS.len();
+    assert_eq!(
+        entries, declared,
+        "every declared built-in must state `effect: {{ bare, verb }}` (source entries:          {entries}, declared specs: {declared})"
+    );
     let verbs_with_effects =
         startup.matches(", Mutation),").count() + startup.matches(", Reading),").count();
-    assert!(
-        entries >= 29,
-        "every built-in must declare `effect: {{ bare, verb }}` (found {entries})"
-    );
-    assert!(
-        verbs_with_effects >= 21,
-        "every declared verb must carry its own effect (found {verbs_with_effects})"
+    let declared_verbs: usize = nuo_server::composition::startup::BuiltinCmd::SPECS
+        .iter()
+        .map(|spec| spec.subcommands.len())
+        .sum();
+    assert_eq!(
+        verbs_with_effects, declared_verbs,
+        "every declared verb must carry its own effect (source: {verbs_with_effects}, \
+         declared: {declared_verbs})"
     );
 
     // The resolver is one function over the vocabulary, not a per-command match.

@@ -104,7 +104,7 @@ impl AdmittedRound {
         let session = &context.session;
         let session_id = context.session_id.clone();
         // Bind accounting to the session that admitted this round. The master
-        // agent survives `/session open` and `/resume`, so its construction-time
+        // agent survives a thread switch (`/threads <id>`), so its construction-time
         // thread id is not sufficient for attribution.
         agent.set_thread_id(session_id.clone());
         if let Some(ledger) = agent.token_ledger() {

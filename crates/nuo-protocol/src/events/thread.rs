@@ -16,8 +16,8 @@ pub struct ThreadOverview {
     pub message_count: usize,
     pub active: bool,
     /// The thread this one was forked from, when it is a branch rather
-    /// than a trunk (`/fork`). `None` for a trunk thread
-    /// (`/new` or the very first thread). Lineage is what the dashboard
+    /// than a trunk (`/fork`). `None` for a trunk thread (the first thread, or
+    /// any thread a fresh-thread trigger minted). Lineage is what the dashboard
     /// groups by: one trunk row per conversation, its branches nested
     /// beneath — there is always exactly one *main* line, the trunk the
     /// user is driving; branches are derived views that never replace it.
@@ -36,7 +36,7 @@ pub struct ThreadOverview {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThreadOrigin {
-    /// A user thread (`/new`, resume, or the first-ever thread).
+    /// A user thread (minted fresh, resumed, or the first-ever thread).
     #[default]
     Trunk,
     /// A subagent run's own durable thread: spawned by a subagent tool call in

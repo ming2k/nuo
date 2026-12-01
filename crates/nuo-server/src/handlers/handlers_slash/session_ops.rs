@@ -38,86 +38,6 @@ pub(crate) fn apply_additional_roots(
     handle.store(resolved);
 }
 
-pub(crate) async fn start_fresh_session(env: &mut SlashEnv<'_>, name: &str, args: &str) {
-    let (session, config, agent, lifecycle, resp_tx, provider_for_task, shared_confinement) = (
-        env.session,
-        &mut *env.config,
-        env.agent,
-        env.lifecycle,
-        env.resp_tx,
-        env.provider_for_task,
-        env.shared_confinement,
-    );
-    let provider_usage = &mut *env.provider_usage;
-    supersede_for_session_switch(lifecycle, agent, resp_tx).await;
-    agent.clear_todos();
-    // `[INV-TAB-13]`: the rebase target is the session being *left*, captured
-    // before the reset repoints the store. Reading it afterwards would name the
-    // brand-new id and make the frame unaddressable.
-    let previous_id = session.id().await;
-    match session.reset().await {
-        Ok(id) => {
-            agent.set_thread_id(&id);
-            let fresh_posture = session.unattended().await;
-            if agent.unattended() != fresh_posture {
-                agent.set_unattended(fresh_posture);
-                let _ = resp_tx.send(round_response(
-                    &id,
-                    RoundEvent::UnattendedChanged(fresh_posture),
-                ));
-            }
-            if !shared_confinement.is_confined() {
-                shared_confinement.set_confined(true);
-                let _ = resp_tx.send(round_response(&id, RoundEvent::ConfinementChanged(true)));
-            }
-            agent.restore_round_count(session.round_counter().await);
-            crate::handlers::handlers_provider::reapply_session_selection(
-                config,
-                agent,
-                provider_for_task,
-                session,
-                resp_tx,
-                provider_usage,
-            )
-            .await;
-            let _ = resp_tx.send(round_response(
-                &session.id().await,
-                RoundEvent::TodosUpdated(nuo_tool::TodoList::default()),
-            ));
-            let _ = resp_tx.send(AgentResponse::ConversationCleared {
-                previous_id,
-                thread_id: session.id().await,
-            });
-            let _ = resp_tx.send(round_response(
-                &session.id().await,
-                RoundEvent::HarnessState(nuo_protocol::HarnessSnapshot {
-                    loop_status: nuo_protocol::LoopStatus::Idle,
-                    round_counter: 0,
-                    unattended: fresh_posture,
-                    confined: shared_confinement.is_confined(),
-                    workspace_security: agent.workspace_security(),
-                    retry_pending: false,
-                    role: session.role(),
-                    workspace: session
-                        .workspace()
-                        .map(|w| w.root.to_string_lossy().to_string()),
-                }),
-            ));
-            record_command(
-                session,
-                resp_tx,
-                name,
-                args,
-                CommandResult::Text(format!("Started new session: {}", id)),
-            )
-            .await;
-        }
-        Err(error) => {
-            record_error(session, resp_tx, name, args, error).await;
-        }
-    }
-}
-
 /// Hot-swap the active role profile on the current thread in place (ADR-0254).
 pub(crate) async fn switch_role_in_place(
     env: &mut SlashEnv<'_>,
@@ -244,8 +164,9 @@ pub(crate) async fn start_fresh_session_with_role(
         ));
     }
 
-    // `[INV-TAB-13]`: captured before the reset repoints the store (see
-    // `start_fresh_session`).
+    // `[INV-TAB-13]`: captured before the reset repoints the store. A reset
+    // repoints the store at a brand-new id, and reading it afterwards would
+    // name that new id and make the frame unaddressable.
     let previous_id = session.id().await;
     match session
         .reset_with(target_workspace.clone(), Some(role_id.to_string()))

@@ -53,6 +53,7 @@ These actions govern the client's local tab container and apply uniformly across
 | **`SettingsTab`** | `Alt-,` | Mounts or focuses the singleton settings tab. | Client configuration and appearance inspector. |
 | **`HelpTab`** | `F1` card `→`, palette “Help” | Mounts or focuses the singleton Help reference tab. | Read-only catalog; no thread state, never the sole tab. |
 | **`FocusTab`** | `Alt-1` .. `Alt-9` | Jumps directly to tab at ordinal index. | Repoints Layer 3 content projection instantly. |
+| **`ThreadsPicker`** | `Alt-s` (or `/threads`) | Opens the threads picker over the current tab; `/threads <id>` resumes without it. | Client dialog over a Server query; a resume requests a resident attach. |
 | **`TabHistory`** | `Alt-[` / `Alt-]` | Symmetric intra-tab back / forward navigation. | Navigates tab activation stack. |
 
 ---

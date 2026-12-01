@@ -21,6 +21,20 @@ pub mod family {
     pub const COMPLETION: u64 = 1 << 3;
 }
 
+/// The hit-test layers that decide what an overlay blocks (ADR-0288
+/// `[INV-SURFACE-11]`). An overlay is a pointer barrier, and a barrier blocks
+/// every point of every layer beneath it, so the order of these three is the
+/// whole modality rule: thread surfaces < tab strip < app surfaces.
+pub mod layer {
+    /// A thread or scene surface: blocks the tab body and everything below.
+    pub const TAB_OVERLAY: i32 = 30;
+    /// The Tier 1 tab strip (its background; its affordances sit one above).
+    pub const TAB_STRIP: i32 = 32;
+    /// An app surface: blocks the whole frame, tab strip included. Its own
+    /// hit-tested children sit one above it.
+    pub const APP_OVERLAY: i32 = 34;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiKey {
     Root,
@@ -294,9 +308,17 @@ impl ComponentTree {
                 InputPolicy::Bubble,
                 false,
             ),
-            UiKey::Overlay(_) => (
+            // The barrier blocks every point beneath its layer, so the layer
+            // *is* the modality (ADR-0288 `[INV-SURFACE-11]`): a thread surface
+            // sits under the tab strip, which stays live above it; an app
+            // surface sits over the strip and blocks the whole frame.
+            UiKey::Overlay(overlay) => (
                 Some(UiKey::Root),
-                30,
+                if overlay.scope().is_app_modal() {
+                    layer::APP_OVERLAY
+                } else {
+                    layer::TAB_OVERLAY
+                },
                 PointerPolicy::Barrier,
                 InputPolicy::Modal,
                 true,
@@ -312,7 +334,7 @@ impl ComponentTree {
                 Some(UiKey::Overlay(OverlaySurface::Sheet(
                     SurfaceSheetKind::OAuthPending,
                 ))),
-                31,
+                layer::APP_OVERLAY + 1,
                 PointerPolicy::Target,
                 InputPolicy::None,
                 false,
@@ -352,9 +374,12 @@ impl ComponentTree {
                 InputPolicy::Bubble,
                 true,
             ),
-            UiKey::TabBar | UiKey::SceneBar => (
+            // Tier 1 — the tab strip — is the one piece of chrome above a
+            // thread surface: switching away is how a tab-modal dialog is left
+            // without being dismissed (ADR-0288 `[INV-SURFACE-11]`).
+            UiKey::TabBar => (
                 Some(UiKey::Root),
-                19,
+                layer::TAB_STRIP,
                 PointerPolicy::Target,
                 InputPolicy::None,
                 false,
@@ -366,10 +391,23 @@ impl ComponentTree {
             | UiKey::TabBarPrev
             | UiKey::TabBarNext
             | UiKey::TabBarOverview
-            | UiKey::NoticesBadge
-            | UiKey::SceneHistoryBack
-            | UiKey::SceneHistoryForward
-            | UiKey::SceneBreadcrumb(_) => (
+            | UiKey::NoticesBadge => (
+                Some(UiKey::Root),
+                layer::TAB_STRIP + 1,
+                PointerPolicy::Target,
+                InputPolicy::None,
+                true,
+            ),
+            // Tier 2 — the scene bar — navigates *within* the thread, so it is
+            // part of what a thread surface blocks.
+            UiKey::SceneBar => (
+                Some(UiKey::Root),
+                19,
+                PointerPolicy::Target,
+                InputPolicy::None,
+                false,
+            ),
+            UiKey::SceneHistoryBack | UiKey::SceneHistoryForward | UiKey::SceneBreadcrumb(_) => (
                 Some(UiKey::Root),
                 20,
                 PointerPolicy::Target,
@@ -543,6 +581,52 @@ mod tests {
             ui.keyboard_path_for(family::TRANSCRIPT),
             vec![UiKey::Transcript]
         );
+    }
+
+    /// ADR-0288 `[INV-SURFACE-11]`: what a surface blocks is its subject. A
+    /// thread surface leaves the tab strip live — leaving the tab is how a
+    /// tab-modal dialog is set aside — while an app surface blocks the whole
+    /// frame. The scene bar navigates *within* the thread, so it is blocked by
+    /// both.
+    #[test]
+    fn a_thread_surface_leaves_the_tab_strip_live_and_an_app_surface_blocks_it() {
+        for (overlay, strip_live) in [
+            (OverlaySurface::Dialog(DialogKind::ContextPlan), true),
+            (OverlaySurface::Dialog(DialogKind::HistorySearch), true),
+            (OverlaySurface::Dialog(DialogKind::Models), false),
+            (
+                OverlaySurface::Sheet(SurfaceSheetKind::CustomProvider),
+                false,
+            ),
+        ] {
+            let mut ui = ComponentTree::new();
+            let viewport = Rect::new(0, 0, 80, 24);
+            ui.begin(viewport);
+            ui.mount(UiKey::Overlay(overlay), viewport);
+            ui.mount(UiKey::TabBar, Rect::new(0, 0, 80, 1));
+            ui.mount(UiKey::TabBarItem(1), Rect::new(10, 0, 12, 1));
+            ui.mount(UiKey::SceneBar, Rect::new(0, 1, 80, 1));
+            ui.mount(UiKey::SceneBreadcrumb(0), Rect::new(4, 1, 8, 1));
+            ui.mount(UiKey::Overlay(overlay), Rect::new(20, 5, 40, 10));
+            ui.commit();
+
+            let expected_on_strip = if strip_live {
+                UiKey::TabBarItem(1)
+            } else {
+                UiKey::Overlay(overlay)
+            };
+            assert_eq!(ui.target(12, 0), Some(expected_on_strip), "{overlay:?}");
+            assert_eq!(
+                ui.target(5, 1),
+                Some(UiKey::Overlay(overlay)),
+                "{overlay:?}: the scene bar is part of what any surface blocks"
+            );
+            assert_eq!(
+                ui.target(30, 8),
+                Some(UiKey::Overlay(overlay)),
+                "{overlay:?}: the panel itself"
+            );
+        }
     }
 
     #[test]

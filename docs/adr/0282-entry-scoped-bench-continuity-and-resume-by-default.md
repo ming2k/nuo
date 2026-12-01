@@ -112,7 +112,7 @@ Bare `nuo` breaks cleanly from the legacy `TuiMode::Fresh -> ThreadTarget::New` 
    - **No live client holds `EntryKey`** (the primary 90% case): load `Bench` for `EntryKey` and restore `open_threads` with focus on `active_thread`.
    - **A live client already holds `EntryKey`** (deliberate multi-window launch): do **not** clone the primary window's tabs; open a clean fresh thread.
 
-There is no legacy config flag to keep the pre-ADR-0282 "always blank" default. Users who want a blank thread pass `nuo --new` (`-n`) or invoke `/new` inside the TUI.
+There is no legacy config flag to keep the pre-ADR-0282 "always blank" default. Users who want a blank thread pass `nuo --new` (`-n`) or press `Alt-t` inside the TUI (`/new` was retired as a spelling by [ADR-0286](0286-a-composer-spelling-names-an-operation-on-the-current-thread.md) §1).
 
 ### 5. Multi-Window Arbitration: Shared Threads, Independent Viewports
 

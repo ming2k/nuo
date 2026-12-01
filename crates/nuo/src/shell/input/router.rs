@@ -465,7 +465,10 @@ fn notice_viewer_action(physical_key: crate::shell::keymap::Key) -> InputAction 
 /// Registry-backed global chords, including user remaps. Some commands are
 /// top-level only; behind an overlay their guard declines and the key falls
 /// through to the modal layer.
-fn registered_global_action(
+///
+/// `pub(crate)` for the chord-coverage gate: a command whose chord resolves in the keymap but
+/// has no arm here is a key that does nothing (the `Alt-s` gap in ADR-0286).
+pub(crate) fn registered_global_action(
     physical_key: crate::shell::keymap::Key,
     dispatch: &Dispatch,
 ) -> Option<InputAction> {
@@ -535,6 +538,10 @@ fn registered_global_action(
         }
         crate::shell::keymap::CommandId::InterruptTask => Some(InputAction::Interrupt),
         crate::shell::keymap::CommandId::Quit => Some(InputAction::CtrlC),
+        // Alt-s opens the threads picker. `resolve_global_key` alone is not enough: a
+        // registered chord with no arm here resolves to `None` and the key does nothing,
+        // which is how a "new chord" ships broken while its own unit test passes.
+        crate::shell::keymap::CommandId::OpenSessions => Some(InputAction::OpenSessions),
         crate::shell::keymap::CommandId::CloseTab => Some(InputAction::CloseTab),
         crate::shell::keymap::CommandId::CopySelection => Some(InputAction::CopySelection),
         _ => None,
@@ -579,7 +586,7 @@ fn trust_review_action(code: KeyCode) -> InputAction {
 /// arbitration rule): the modal renders above it (visual order),
 /// so with both up the modal's own scheme is consulted first and
 /// the sheet's verbs are suspended until the modal closes.
-/// The Help reference tab's own key scheme (ADR-0288).
+/// The Help reference tab's own key scheme (ADR-0293).
 ///
 /// The page is a reading surface, so arrows/Page/Home/End scroll, `/` focuses
 /// the filter, printable characters type into it, `Tab` cycles the facet, and

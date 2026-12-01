@@ -71,20 +71,12 @@ fn enter_in_compose_while_busy_queues_follow_up_in_follow_up_mode() {
 fn enter_with_slash_command_dispatches_recognized_commands() {
     for (cmd, expected) in [
         ("/threads", InputAction::OpenSessions),
-        ("/sessions", InputAction::OpenSessions),
         ("/models", InputAction::OpenModels),
-        ("/connections", InputAction::OpenConnections),
         ("/permissions", InputAction::OpenPermissions),
         ("/tools", InputAction::OpenTools),
-        ("/usage", InputAction::OpenUsage),
-        ("/quota", InputAction::OpenQuotas),
-        ("/quotas", InputAction::OpenQuotas),
-        ("/mcp", InputAction::OpenMcp),
-        ("/skills", InputAction::OpenSkills),
         ("/stats", InputAction::OpenThreadStats),
         ("/trace", InputAction::OpenSessionTrace),
         ("/context", InputAction::OpenContextPlan),
-        ("/exit", InputAction::Quit),
     ] {
         let mut input = cmd.to_string();
         assert_eq!(enter(&mut input, false), expected, "failed for {cmd}");
@@ -106,20 +98,59 @@ fn a_context_plan_variant_with_arguments_still_reaches_the_server() {
 }
 
 #[test]
-fn enter_with_workspace_view_commands_routes_directly_to_workspace_actions() {
-    for (cmd, expected) in [
-        ("/dashboard", InputAction::NavigateDashboard),
-        ("/dashboard with args", InputAction::NavigateDashboard),
-        ("/settings", InputAction::NavigateSettings),
-        ("/config", InputAction::NavigateSettings),
-        ("/new", InputAction::CreateNewSession),
-        ("/thread", InputAction::CreateNewSession),
-        ("/close", InputAction::CloseTab),
+fn enter_with_client_chrome_commands_is_a_refusal() {
+    // ADR-0287: the composer serves this thread, its session and its project. A
+    // spelling that names the viewport, the client's own log or keymap, the host's
+    // networking, or account telemetry is refused with the chord that owns it.
+    for cmd in [
+        "/dashboard",
+        "/settings",
+        "/config",
+        "/close",
+        "/notices",
+        "/logs",
+        "/port",
+        "/ports",
+        "/share",
+        "/help",
+        "/usage",
+        "/quota",
+        "/quotas",
+        "/connections",
     ] {
         let mut input = cmd.to_string();
         let action = enter(&mut input, false);
-        assert_eq!(action, expected, "failed for {cmd}");
+        assert!(
+            matches!(action, InputAction::RetiredSlash { .. }),
+            "{cmd} must be refused, got {action:?}"
+        );
         assert_eq!(input, "");
+    }
+}
+
+/// `[INV-CMD-14]` (ADR-0286): the spellings that named a gesture are refused here, at the
+/// router, before anything is dispatched — and the draft is consumed by the route (the
+/// event loop hands it straight back, so the user sees it again).
+#[test]
+fn enter_with_a_retired_spelling_is_a_refusal_not_a_command() {
+    for cmd in [
+        "/new",
+        "/thread",
+        "/exit",
+        "/resume",
+        "/session",
+        "/sessions",
+    ] {
+        let mut input = cmd.to_string();
+        let action = enter(&mut input, false);
+        assert!(
+            matches!(action, InputAction::RetiredSlash { .. }),
+            "{cmd} must be refused with guidance, got {action:?}"
+        );
+        assert_eq!(
+            input, "",
+            "the route consumes the draft; the event loop returns it"
+        );
     }
 }
 

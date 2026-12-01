@@ -1015,7 +1015,7 @@ fn help_scene_owns_its_reading_scheme_and_does_not_reopen_the_card() {
 fn a_remap_can_retire_the_alt_h_help_alias() {
     // `[keybindings] new_thread = "alt-h"` must actually take Alt-h away from
     // Help. The old early F1/Alt-h shortcut ran before the registry and made
-    // that remap a lie (ADR-0286, ADR-0287).
+    // that remap a lie (ADR-0291, ADR-0292).
     let overrides = crate::shell::keymap::GlobalOverrides::from_config(
         &std::collections::HashMap::from([("new_thread".to_string(), "alt-h".to_string())]),
     );

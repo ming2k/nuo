@@ -162,15 +162,30 @@ pub const MODELS: &[Model] = &[
 
 inventory::submit!(nuo_protocol::model::BaselineModels(MODELS));
 
-/// The shipped `agy` version this channel mirrors (binary 2026-11-19,
-/// ELF 269,443,784 bytes, `agy --version` → `1.5.12`).
-pub const ANTIGRAVITY_VERSION: &str = "1.5.12";
-/// The `cl=` counter the shipped 1.5.12 binary stamps. Extracted from the
-/// bundle's google3 build id (`file:/google_src/files/1024904911/depot/google3`,
-/// 2026-11-19); the UA format string is assembled at runtime from
-/// `%s/%s (%s)` + `os_type=%s; arch=%s; cl=%d; auth_method=%s`, so the
-/// counter only exists as this build id in the image.
-pub const ANTIGRAVITY_BUILD_NUMBER: &str = "1024904911";
+/// The shipped `agy` version this channel mirrors (binary 2026-11-29,
+/// ELF 281,662,176 bytes, `agy --version` → `1.5.20`).
+pub const ANTIGRAVITY_VERSION: &str = "1.5.20";
+/// The `cl=` counter the shipped 1.5.20 binary stamps. Extracted from the
+/// bundle's google3 build id (`file:/google_src/files/1031873201/depot/google3`,
+/// 2026-12-01; the image also carries the P4 line "changelist 1031873201 with
+/// baseline 1031873201 in a mint client based on //depot/google3"); the UA
+/// format string is assembled at runtime from `"%s/%s (%s)"` +
+/// `os_type=%s; arch=%s; cl=%d; auth_method=%s`, so the counter only exists
+/// as this build id in the image.
+///
+/// 1.5.20 static re-extraction (2026-12-01) confirms the UA assembly in
+/// `codeassistclient.userAgent` is shape-identical to 1.5.12: brand token
+/// (overrideable via `SetUserAgentNameOverride` / `--override_user_agent_name=`),
+/// then a `"; "`-joined detail list, wrapped by `"%s/%s (%s)"`. The detail
+/// list is appended in one verified order: the mandatory
+/// `aidev_client; os_type=…; arch=…; cl=…; auth_method=…` first (slice
+/// layout at `9a25dab`–`9a25dd1`), then the optional tokens **after** it,
+/// each appended only when its condition holds and in this order —
+/// `datacollection_opt_in=false`, `host_path=%s`, `proxy_client=%s`,
+/// `purpose=%s` — plus a `"%s/%s/%s"` three-segment variant selected when
+/// the flavor string is `hub` (and a version=="unknown" passthrough that
+/// skips the flavor segment). None of these change the emulated header.
+pub const ANTIGRAVITY_BUILD_NUMBER: &str = "1031873201";
 pub use nuo_protocol::model_providers::ANTIGRAVITY_USER_AGENT;
 
 /// The header `User-Agent` the `agy` **h2 telemetry lane** carries

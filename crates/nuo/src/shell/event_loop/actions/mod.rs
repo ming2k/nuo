@@ -261,7 +261,6 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         // it to the entry's own command or action first.
         input::InputAction::None | input::InputAction::PaletteRun => ActionFamily::None,
         input::InputAction::TerminalResized { .. }
-        | input::InputAction::Quit
         | input::InputAction::SelectTab(_)
         | input::InputAction::NextTab
         | input::InputAction::PrevTab
@@ -287,6 +286,7 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         | input::InputAction::SteerImmediate(_)
         | input::InputAction::QueueFollowUp(_)
         | input::InputAction::SendSlash(_)
+        | input::InputAction::RetiredSlash { .. }
         | input::InputAction::HistoryInsert
         | input::InputAction::HistoryDeleteSelected
         | input::InputAction::CancelHistoryRecall
@@ -350,6 +350,11 @@ fn classify_action(action: &input::InputAction) -> ActionFamily {
         input::InputAction::SessionSelect { .. }
         | input::InputAction::SessionActivate
         | input::InputAction::OpenSelectedSession
+        // Lives with the picker, not with `OpenSessions`: it performs a *switch* (open or
+        // replace a tab, activate the workspace, paint "resuming"), which is this family's
+        // job. Classified into the navigation group it would reach a handler whose catch-all
+        // silently drops it — the defect that made `/threads <id>` inert in the first place.
+        | input::InputAction::OpenThreadById(_)
         | input::InputAction::DeleteSelectedSession
         | input::InputAction::CreateNewSession
         | input::InputAction::OpenSessionInfo
@@ -500,11 +505,6 @@ fn handle_terminal_tab_action<W: std::io::Write>(
                 graticule::rearm_active_mouse();
             }
         }
-        input::InputAction::Quit => {
-            // ADR-0038 [INV-ACTION-02]: Quitting the TUI client is strictly a non-destructive Detach.
-            tracing::info!(reason = "slash_exit", "client detaching");
-            return ActionFlow::Exit;
-        }
         input::InputAction::SelectTab(idx) => {
             return activate_tab_at_index(app, idx, runtime, viewed_session_id);
         }
@@ -559,7 +559,24 @@ async fn handle_composer_input_action(
             commands::handle_queue_follow_up(app, runtime, viewed_session_id, text).await;
         }
         input::InputAction::SendSlash(cmd) => {
-            return commands::handle_send_slash(app, runtime, session, cmd).await;
+            return commands::handle_send_slash(app, session, cmd).await;
+        }
+        input::InputAction::RetiredSlash { draft, guidance } => {
+            // The spelling named something the vocabulary removed (ADR-0286). Nothing is
+            // dispatched, so the draft is still the user's: it goes back into the composer
+            // and the notice says where the capability went.
+            let spelling = draft
+                .split_whitespace()
+                .next()
+                .unwrap_or(draft.as_str())
+                .to_string();
+            app.record_client_notice(
+                crate::shell::app::notice_catalog::ClientNotice::RetiredSlash {
+                    spelling,
+                    guidance,
+                },
+            );
+            super::apply::restore_rejected_command_draft(app, draft);
         }
         input::InputAction::HistoryInsert => {
             // Enter / Tab inside the Ctrl+R panel: pull the focused entry out
@@ -956,7 +973,12 @@ async fn handle_session_thread_action(
     match action {
         input::InputAction::SessionSelect { .. }
         | input::InputAction::SessionActivate
-        | input::InputAction::OpenSelectedSession => {
+        | input::InputAction::OpenSelectedSession
+        // Lives with the picker, not with `OpenSessions`: it performs a *switch* (open or
+        // replace a tab, activate the workspace, paint "resuming"), which is this family's
+        // job. Classified into the navigation group it would reach a handler whose catch-all
+        // silently drops it — the defect that made `/threads <id>` inert in the first place.
+        | input::InputAction::OpenThreadById(_) => {
             if let Some(flow) =
                 sessions::handle_session_action(app, viewed_session_id, ctx, action).await
             {

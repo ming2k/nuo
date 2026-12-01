@@ -23,6 +23,10 @@ negative_knowledge: true
   [ADR-0041](0041-thread-command-purity-viewport-workspace-separation-and-tab-management-topology.md)
   `[INV-CMD-01]` — thread-command purity is now enforced by the manifest and routing table, not by a hand-written
   match table.
+- **Amended by**: [ADR-0286](0286-a-composer-spelling-names-an-operation-on-the-current-thread.md) §1 and §4 —
+  the composer-triggered "create a thread" family (§1b, §5) collapses to the chord/palette triggers, and §7's
+  `thread.start_fresh ... slash: "/new"` is deleted: thread lifecycle carries no composer spelling, so its
+  `Composition::slash` is `None`.
 
 ---
 
@@ -303,8 +307,13 @@ thread.start_fresh = [thread.create, thread.bind_workspace,
                       thread.inherit_posture, thread.switch_foreground]
                      requires: []   (always valid; recycles iff empty per ADR-0253 §5)
                      invalidates: [Transcript, Chrome, Queue, ContextTokens, DraftOwner, Tabs, Posture]
-                     presentation: Receipt   slash: "/new"
+                     presentation: Receipt   slash: None
 ```
+
+> The `slash: "/new"` in this block was removed by
+> [ADR-0286](0286-a-composer-spelling-names-an-operation-on-the-current-thread.md) §1: creating a thread
+> has no subject, so it is triggered by a chord or a palette entry and never by a spelling. The rest of
+> the shape — declared steps, declared presentation, no failure precondition — is unchanged.
 
 ## Normative Invariants Established
 

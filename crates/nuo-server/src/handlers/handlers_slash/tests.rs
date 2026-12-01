@@ -1,96 +1,56 @@
+use super::command_args::{parse_auto_approve_arg, parse_confinement_arg};
 use super::security_ops::{TrustRoute, parse_trust_domain, trust_route};
-use super::session_route::{
-    SessionRoute, parse_auto_approve_arg, parse_confinement_arg, session_route,
-};
 
 #[cfg(test)]
-mod session_route_tests {
-    use super::{SessionRoute, session_route};
+mod thread_target_tests {
+    use super::super::commands::resolve_target_from_ids;
 
-    fn parts(cmd: &str) -> Vec<&str> {
-        cmd.split_whitespace().collect()
+    fn ids() -> impl Iterator<Item = String> {
+        ["0195aa", "0195abcc", "0195abdd"]
+            .into_iter()
+            .map(str::to_string)
     }
 
     #[test]
-    fn canonical_sessions_forms() {
+    fn an_exact_id_wins_over_its_own_prefixes() {
         assert_eq!(
-            session_route("threads", &parts("/threads")),
-            Ok(SessionRoute::Open(None))
+            resolve_target_from_ids(ids(), "0195aa").as_deref(),
+            Some("0195aa"),
+            "`0195aa` is a prefix of nothing here, and it is an id in its own right"
         );
+        // Exact beats prefix even when the exact id is also a prefix of others.
         assert_eq!(
-            session_route("threads", &parts("/threads abc123")),
-            Ok(SessionRoute::Open(Some("abc123")))
-        );
-        assert_eq!(
-            session_route("sessions", &parts("/sessions")),
-            Ok(SessionRoute::Open(None))
-        );
-        assert_eq!(
-            session_route("sessions", &parts("/sessions abc123")),
-            Ok(SessionRoute::Open(Some("abc123")))
+            resolve_target_from_ids(["0195", "0195abcc"].into_iter().map(str::to_string), "0195")
+                .as_deref(),
+            Some("0195")
         );
     }
 
     #[test]
-    fn legacy_resume_keeps_its_id_slot() {
+    fn a_prefix_must_be_unambiguous() {
         assert_eq!(
-            session_route("resume", &parts("/resume")),
-            Ok(SessionRoute::Open(None))
+            resolve_target_from_ids(ids(), "0195ab").as_deref(),
+            None,
+            "two threads share this prefix: picking one would resume a thread the operator              cannot see"
         );
         assert_eq!(
-            session_route("resume", &parts("/resume abc123")),
-            Ok(SessionRoute::Open(Some("abc123")))
+            resolve_target_from_ids(ids(), "0195abc").as_deref(),
+            Some("0195abcc")
         );
     }
 
     #[test]
-    fn legacy_session_subcommands_translate() {
-        assert_eq!(
-            session_route("session", &parts("/session open abc123")),
-            Ok(SessionRoute::Open(Some("abc123")))
-        );
-        assert_eq!(
-            session_route("session", &parts("/session resume abc123")),
-            Ok(SessionRoute::Open(Some("abc123")))
-        );
-        assert_eq!(
-            session_route("session", &parts("/session")),
-            Ok(SessionRoute::Open(None))
-        );
-        assert_eq!(
-            session_route("session", &parts("/session open")),
-            Ok(SessionRoute::Open(None))
-        );
-        assert_eq!(
-            session_route("session", &parts("/session list")),
-            Ok(SessionRoute::Open(None))
-        );
-        assert_eq!(
-            session_route("session", &parts("/session new")),
-            Ok(SessionRoute::New)
-        );
-        assert_eq!(
-            session_route("session", &parts("/session fork")),
-            Ok(SessionRoute::Fork)
-        );
-        assert_eq!(
-            session_route("session", &parts("/session status")),
-            Ok(SessionRoute::Status)
-        );
+    fn an_unknown_target_matches_nothing() {
+        assert_eq!(resolve_target_from_ids(ids(), "nope"), None);
     }
+}
 
-    #[test]
-    fn unknown_legacy_subcommand_is_an_error() {
-        let err = session_route("session", &parts("/session frobnicate")).unwrap_err();
-        assert!(
-            err.contains("/session is retired"),
-            "error should steer away from the retired command: {err}"
-        );
-    }
+#[cfg(test)]
+mod fork_target_tests {
+    use super::super::session_ops::parse_fork_target;
 
     #[test]
     fn fork_target_parsing_granular() {
-        use super::super::session_ops::parse_fork_target;
         assert_eq!(
             parse_fork_target("").unwrap(),
             nuo_persistence::ForkTarget::Head
@@ -781,19 +741,19 @@ mod command_effect_tests {
         }
         // Topology changes (ADR-0252 §2): durable topology acts, never a row in the
         // thread they create or leave.
-        for name in ["/new", "/fork", "/exit"] {
-            let effect = effect_for(&[name]);
-            assert_eq!(
-                effect,
-                CommandEffect::SessionControl,
-                "{name} changes thread topology"
-            );
-            assert!(effect.is_durable(), "{name} changes durable topology state");
-            assert!(
-                !effect.occupies_a_row(),
-                "{name} must never settle a transcript row"
-            );
-        }
+        // `/fork` is the surviving `SessionControl` producer: it takes the
+        // *current* thread as its subject and mints topology from it (ADR-0286).
+        let fork = effect_for(&["/fork"]);
+        assert_eq!(
+            fork,
+            CommandEffect::SessionControl,
+            "/fork forks this thread"
+        );
+        assert!(fork.is_durable(), "/fork changes durable topology state");
+        assert!(
+            !fork.occupies_a_row(),
+            "/fork must never settle a row in the thread it leaves"
+        );
         // `/threads` splits: bare is a listing, an id resumes (a topology change).
         assert_eq!(effect_for(&["/threads"]), CommandEffect::Reading);
         assert_eq!(
@@ -809,12 +769,8 @@ mod command_effect_tests {
             "/diff",
             "/stats",
             "/trace",
-            "/usage",
-            "/quotas",
             "/jobs",
-            "/skills",
             "/export",
-            "/help",
         ] {
             assert_eq!(
                 effect_for(&[name]),
@@ -883,17 +839,12 @@ mod command_effect_tests {
     #[tokio::test]
     async fn readings_leave_the_ledger_empty() {
         let cases: &[(&str, &str)] = &[
-            ("help", ""),
-            ("usage", ""),
             ("stats", ""),
             ("trace", ""),
-            ("quotas", ""),
             ("jobs", ""),
             ("jobs", "logs job_1"),
             ("diff", ""),
             ("search", "parser bug"),
-            ("skills", "list"),
-            ("skills", "status"),
             ("trust", "status"),
             ("permissions", ""),
             ("role", ""),
@@ -1011,7 +962,9 @@ mod command_effect_tests {
     /// (filing a receipt) and never writes a thread-ledger record or transcript row.
     #[tokio::test]
     async fn a_topology_change_is_durable_and_never_a_row() {
-        for (name, args) in [("new", ""), ("fork", "")] {
+        // `/fork` is the surviving `SessionControl` producer (ADR-0286): it takes the
+        // current thread as its subject and mints topology from it.
+        for (name, args) in [("fork", "")] {
             let dir = tempfile::tempdir().unwrap();
             let session = store(&dir);
             let (tx, mut rx) = mpsc::unbounded_channel();
@@ -1056,7 +1009,7 @@ mod command_effect_tests {
     /// condition rather than a handler's.
     #[tokio::test]
     async fn a_rejection_is_never_durable() {
-        for (name, args) in [("models", "nope"), ("help", "nope")] {
+        for (name, args) in [("models", "nope"), ("usage", "nope")] {
             let dir = tempfile::tempdir().unwrap();
             let session = store(&dir);
             let (tx, mut rx) = mpsc::unbounded_channel();
@@ -1107,17 +1060,17 @@ mod command_effect_tests {
         );
     }
 
-    /// An invocation-only reply for a reading (`/exit` is the live case) writes
+    /// An invocation-only reply for a reading (`/stats` is a live case) writes
     /// nothing; for an act (`/compact`) it writes the invocation.
     #[tokio::test]
     async fn invocation_only_follows_the_class() {
         let dir = tempfile::tempdir().unwrap();
         let session = store(&dir);
 
-        record_invocation(&session, "exit", "").await;
+        record_invocation(&session, "stats", "").await;
         assert!(
             session.commands().await.is_empty(),
-            "/exit is a reading: quitting writes nothing"
+            "/stats is a reading: reporting writes nothing"
         );
 
         record_invocation(&session, "compact", "").await;

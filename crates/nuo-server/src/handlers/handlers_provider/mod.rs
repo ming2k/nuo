@@ -189,7 +189,7 @@ pub(crate) async fn switch(
 /// and sessions share this one server and therefore this one `Config` copy in
 /// memory, but a model switch made from *another* session only persisted its
 /// new global default through that session's `&mut Config` clone. Without the
-/// re-read, `/new` (and any session swap into an unpinned session) would
+/// re-read, a thread switch into an unpinned session would
 /// re-activate the in-memory copy's stale default instead of the most
 /// recently persisted cross-client default. Same for `ConnectionUsage`: its
 /// in-memory copy misses the `last_models` pin another session wrote when it
