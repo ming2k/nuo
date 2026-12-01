@@ -269,6 +269,16 @@ pub enum InputAction {
     /// Revoke the selected "always allow" rule in the permissions manager
     /// modal. Bound to `Space`.
     PermissionsActivate,
+    /// Open the workspace trust manager (ADR-0290): the browse surface for the project's
+    /// asset domains. The review scene stays the interrupt; this is where an operator looks
+    /// later, and where the retired `/trust` and `/untrust` spellings went.
+    OpenWorkspaceTrust,
+    /// Grant the selected domain for its current content.
+    WorkspaceTrustGrant,
+    /// Record a refusal for the selected domain's current content.
+    WorkspaceTrustDeny,
+    /// Delete every project asset grant for this workspace.
+    WorkspaceTrustRevokeAll,
     /// Clear every cached "always allow" rule. Bound to `c` in the
     /// permissions manager modal.
     PermissionsClearAll,

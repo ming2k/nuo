@@ -149,6 +149,7 @@ pub(super) fn input_dialog(
             }
             DialogOutcome::Consumed
         }
+        DialogKind::WorkspaceTrust => move_workspace_trust_cursor(app, view, forward),
         DialogKind::Permissions => {
             let count = app
                 .threads
@@ -464,5 +465,27 @@ fn session_trace_step(
             e.index = rotate(e.index, count, forward);
         }
     }
+    DialogOutcome::Consumed
+}
+
+/// Move the trust manager's cursor across the domain roster.
+///
+/// Extracted so `input_dialog` stays inside `[INV-SIZE-01]`'s ceiling and so the cursor's
+/// bound is the same enumeration the renderer paints (`domain_row_count`).
+#[allow(clippy::expect_used)]
+fn move_workspace_trust_cursor(
+    app: &crate::shell::App,
+    view: &mut dyn DialogView,
+    forward: bool,
+) -> DialogOutcome {
+    let count = nuo_view::trust_gate::domain_row_count(&app.current_workspace_security());
+    if count == 0 {
+        return DialogOutcome::Unhandled;
+    }
+    let e = view
+        .as_any_mut()
+        .downcast_mut::<WorkspaceTrustDialog>()
+        .expect("kind");
+    e.index = rotate(e.index, count, forward);
     DialogOutcome::Consumed
 }

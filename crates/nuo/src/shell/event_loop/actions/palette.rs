@@ -388,6 +388,18 @@ pub(crate) async fn execute_command_by_id(
                 std::time::Duration::from_millis(2000),
             );
         }
+        CommandId::WorkspaceTrust => {
+            if !viewed_session_id.is_empty() {
+                enter_panel(
+                    app,
+                    crate::shell::surfaces::DialogKind::WorkspaceTrust,
+                    runtime,
+                    viewed_session_id,
+                );
+                return ActionFlow::Handled;
+            }
+            return ActionFlow::Handled;
+        }
         CommandId::PermissionsClearAll => {
             let revocations = match app.threads.session_context.as_ref() {
                 Some(ctx) => ctx

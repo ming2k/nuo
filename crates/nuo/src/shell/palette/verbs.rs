@@ -761,6 +761,34 @@ const PERMISSIONS: &[Verb] = &[
     .keywords("reset clear"),
 ];
 
+const WORKSPACE_TRUST: &[Verb] = &[
+    verb(
+        "trust.grant",
+        "Trust this domain",
+        "Approve the highlighted asset domain for its current content",
+        Key::plain('g'),
+        InputAction::WorkspaceTrustGrant,
+    )
+    .keywords("trust grant allow approve"),
+    verb(
+        "trust.refuse",
+        "Refuse this domain",
+        "Record a refusal for the highlighted domain's current content",
+        Key::plain('d'),
+        InputAction::WorkspaceTrustDeny,
+    )
+    .keywords("trust deny refuse"),
+    verb(
+        "trust.revoke",
+        "Revoke every grant",
+        "Delete every project asset grant for this workspace and unload the assets",
+        Key::plain('r'),
+        InputAction::WorkspaceTrustRevokeAll,
+    )
+    .dangerous()
+    .keywords("untrust revoke reset"),
+];
+
 const QUEUE: &[Verb] = &[
     verb(
         "queue.recall",
@@ -943,6 +971,7 @@ pub(crate) fn dialog_verbs(dialog: DialogKind) -> &'static [Verb] {
         DialogKind::Connections => CONNECTIONS,
         DialogKind::Mcp => MCP,
         DialogKind::Permissions => PERMISSIONS,
+        DialogKind::WorkspaceTrust => WORKSPACE_TRUST,
         DialogKind::Queue => QUEUE,
         DialogKind::ThreadStats => THREAD_STATS,
         DialogKind::SessionTrace => SESSION_TRACE,

@@ -157,6 +157,14 @@ pub(super) fn handle_dialog_scroll(view: &mut dyn DialogView, delta: ScrollDelta
             e.follow = false;
             DialogOutcome::Consumed
         }
+        DialogKind::WorkspaceTrust => {
+            let e = view
+                .as_any_mut()
+                .downcast_mut::<WorkspaceTrustDialog>()
+                .expect("kind");
+            apply_delta(&mut e.scroll, delta);
+            DialogOutcome::Consumed
+        }
         DialogKind::Permissions => {
             let e = view
                 .as_any_mut()
@@ -464,6 +472,18 @@ pub(super) fn handle_dialog_click(
                         Some(target_idx)
                     };
                 }
+            }
+            DialogOutcome::Consumed
+        }
+        DialogKind::WorkspaceTrust => {
+            let e = view
+                .as_any_mut()
+                .downcast_mut::<WorkspaceTrustDialog>()
+                .expect("kind");
+            let count = nuo_view::trust_gate::domain_row_count(&app.current_workspace_security());
+            let target_idx = e.scroll + visual_row;
+            if target_idx < count {
+                e.index = target_idx;
             }
             DialogOutcome::Consumed
         }

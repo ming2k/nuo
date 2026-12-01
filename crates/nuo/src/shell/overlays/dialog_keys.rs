@@ -55,7 +55,7 @@ fn dialog_keys_area(frame: &Frame, parent: DialogKind, desired_content_rows: u16
             let desired = desired_content_rows + modal_chrome_rows(spec.modal_spec());
             content_modal_area(frame, spec, desired)
         }
-        DialogKind::Permissions => {
+        DialogKind::Permissions | DialogKind::WorkspaceTrust => {
             let spec = ContentModalSpec::PERMISSIONS;
             let desired = desired_content_rows + modal_chrome_rows(spec.modal_spec());
             content_modal_area(frame, spec, desired)

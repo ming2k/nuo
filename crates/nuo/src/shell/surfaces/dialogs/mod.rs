@@ -197,7 +197,9 @@ pub fn modal_spec_for(kind: DialogKind) -> ModalSpec {
         DialogKind::SessionTrace => ContentModalSpec::SESSION_TRACE.modal_spec(),
         DialogKind::ContextPlan => ContentModalSpec::CONTEXT_PLAN.modal_spec(),
         DialogKind::UsageStats | DialogKind::Quotas => ContentModalSpec::USAGE_STATS.modal_spec(),
-        DialogKind::Permissions => ContentModalSpec::PERMISSIONS.modal_spec(),
+        DialogKind::Permissions | DialogKind::WorkspaceTrust => {
+            ContentModalSpec::PERMISSIONS.modal_spec()
+        }
         DialogKind::Skills => ContentModalSpec::SKILLS.modal_spec(),
         DialogKind::Help => ContentModalSpec::HELP.modal_spec(),
         // The history panel is a composer-anchored dropdown and the switcher

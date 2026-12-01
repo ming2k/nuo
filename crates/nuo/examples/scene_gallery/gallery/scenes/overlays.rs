@@ -19,6 +19,7 @@ use nuo::shell::overlays::session::{SessionsModalProps, draw_sessions_modal};
 use nuo::shell::overlays::skills::draw_skills_modal;
 use nuo::shell::overlays::toast::{draw_armed_toast, draw_copy_toast, draw_notice_toast};
 use nuo::shell::overlays::tools::draw_tools_modal;
+use nuo::shell::overlays::workspace_trust::draw_workspace_trust;
 use nuo::shell::render::{
     FocusPlane, StageRender, TranscriptProps, draw_transcript, recess_backdrop,
 };
@@ -448,6 +449,28 @@ pub fn permissions_manager(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     let snapshot = thread_context_snapshot();
     let mut scroll = 0usize;
     let _ = draw_permissions_manager(frame, Some(&snapshot), 0, &mut scroll, ctx.theme);
+}
+
+/// The workspace trust manager: every domain's standing, one pending and one refused, so the
+/// row vocabulary (`trusted` / `denied` / `new`) is visible in one frame (ADR-0290).
+pub fn workspace_trust_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
+    recessed(frame, ctx);
+    let snapshot = nuo_protocol::WorkspaceSecuritySnapshot {
+        root: "/home/dev/projects/example".to_string(),
+        mcp: nuo_protocol::security::WorkspaceTrustState::Trusted,
+        skills: nuo_protocol::security::WorkspaceTrustState::Denied,
+        hooks: nuo_protocol::security::WorkspaceTrustState::Changed,
+        ..nuo_protocol::WorkspaceSecuritySnapshot::default()
+    };
+    let mut scroll = 0usize;
+    let _ = draw_workspace_trust(
+        frame,
+        Some(&snapshot),
+        2,
+        &mut scroll,
+        ctx.theme,
+        Some(snapshot.root.as_str()),
+    );
 }
 
 /// The port-forward share modal: an active tunnel with its token and local path.

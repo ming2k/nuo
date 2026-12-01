@@ -270,6 +270,8 @@ impl ContentModalSpec {
     pub const CUSTOM_PROVIDER: Self = Self::new(72, 8, 80);
     pub const PERMISSIONS: Self = Self::new(72, 7, 80);
     pub const SKILLS: Self = Self::new(72, 7, 80);
+    /// Workspace trust manager (ADR-0290): six domain rows plus chrome.
+    pub const WORKSPACE_TRUST: Self = Self::new(72, 7, 80);
     /// Contextual Help card (`Now` view): compact width capped so a short
     /// context-aware cheat sheet never sprawls across a wide viewport. The
     /// 40-column floor keeps the key column and its label legible at

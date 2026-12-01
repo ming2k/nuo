@@ -395,13 +395,19 @@ pub use policy_schema::{
 /// consequence. A v37 peer decodes neither the new variant nor the new fields and
 /// would report a frozen thread as mismatched, so the floor moves with the
 /// ceiling.
+/// 40: The workspace-trust *manager* (ADR-0290). `AgentRequest::SetWorkspaceTrust` edits one
+/// asset domain and touches nothing else, and `AgentRequest::RevokeWorkspaceTrust` drops every
+/// grant for the workspace — the two operations that used to be spelled `/trust <domain>` and
+/// `/untrust`. `TrustWorkspace` keeps its own, different meaning (settle a review: grant the
+/// ticked domains and refuse the remaining candidates), so the two shapes are named apart
+/// rather than folded into one variant with an inferred mode.
 /// 39: Per-thread model tunings and clean route-default separation (ADR-0277).
 /// `AgentRequest::EditModelReasoning` is retired in favor of
 /// `AgentRequest::EditConnectionModel`. `AgentResponse::ProviderSwitched`,
 /// `ThreadSnapshot`, and `StateDelta` now carry the thread's authoritative
 /// effective `effort` and `thinking` so clients never derive active effort from
 /// the global `ProviderPickerSnapshot`. Clean break.
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// Initial options and postures when creating a thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

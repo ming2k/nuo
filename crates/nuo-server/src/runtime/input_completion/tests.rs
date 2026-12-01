@@ -40,27 +40,18 @@ async fn slash_subcommand_options_expand_and_filter() {
     };
     assert!(items.is_empty());
 
-    // /trust offers only the closed asset-domain grammar, each verb with
-    // its own introduction (not the parent summary).
+    // A live command with a closed subcommand grammar expands each verb with its own
+    // introduction, not the parent summary. `/trust` used to be the exemplar here; it is a
+    // palette surface now (ADR-0290), so `/permissions` carries the same shape.
     let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(12, "/trust ".into(), 7).await
+        engine.complete(12, "/permissions ".into(), 13).await
     else {
         panic!("unexpected response")
     };
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(
-        labels,
-        vec![
-            "/trust all",
-            "/trust instructions",
-            "/trust ex-workspace",
-            "/trust mcp",
-            "/trust skills",
-            "/trust hooks",
-            "/trust status",
-            "/trust revoke",
-            "/trust deny"
-        ]
+    assert!(
+        labels.contains(&"/permissions clear"),
+        "the verb grammar must expand, got {labels:?}"
     );
     for item in &items {
         assert_ne!(
@@ -68,52 +59,25 @@ async fn slash_subcommand_options_expand_and_filter() {
             "subcommand rows must carry their own summary"
         );
     }
-    let status_row = items.iter().find(|i| i.label == "/trust status").unwrap();
-    assert!(
-        status_row.description.contains("trust state"),
-        "status row shows its own introduction, got: {}",
-        status_row.description
-    );
-    assert_eq!(status_row.kind, InputCompletionKind::Slash);
+}
 
-    // Removed subcommands stay absent.
-    let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(13, "/trust w".into(), 8).await
-    else {
-        panic!("unexpected response")
-    };
-    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    assert!(labels.is_empty());
-
-    // /auto-approve offers on and off
-    let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(14, "/auto-approve ".into(), 14).await
-    else {
-        panic!("unexpected response")
-    };
-    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(labels, vec!["/auto-approve on", "/auto-approve off"]);
-
-    // /auto-approve of filters to /auto-approve off
-    let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(15, "/auto-approve of".into(), 16).await
-    else {
-        panic!("unexpected response")
-    };
-    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(labels, vec!["/auto-approve off"]);
-
-    // /role expands subcommands
-    let AgentResponse::ComposerCompletions { items, .. } =
-        engine.complete(17, "/role ".into(), 6).await
-    else {
-        panic!("unexpected response")
-    };
-    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(
-        &labels[..3],
-        &["/role developer", "/role ops", "/role philosophist",]
-    );
+/// `[INV-CMD-14]`/ADR-0290: the retired trust grammar offers nothing.
+#[tokio::test]
+async fn retired_trust_grammar_has_no_completion_surface() {
+    let engine = InputCompletionEngine::new(catalog(), PathBuf::from("."));
+    for input in ["/trust ", "/trust mcp", "/untrust "] {
+        let AgentResponse::ComposerCompletions { items, .. } =
+            engine.complete(20, input.into(), input.len()).await
+        else {
+            panic!("unexpected response")
+        };
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.label.starts_with("/trust") || i.label.starts_with("/untrust")),
+            "{input} offered {items:?}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -276,6 +276,12 @@ const SCENE_TABLE: &[SceneDef] = &[
         draw: scenes::overlays::permissions_manager,
     },
     SceneDef {
+        id: "workspace-trust",
+        title: "Overlay  Workspace Trust",
+        domain: Domain::Overlay,
+        draw: scenes::overlays::workspace_trust_modal,
+    },
+    SceneDef {
         id: "port",
         title: "Overlay  Port Share",
         domain: Domain::Overlay,

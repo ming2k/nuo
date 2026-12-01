@@ -28,4 +28,4 @@ pub(crate) use thread::{fork, role, search, threads, tree};
 /// materialises the thread index a `build_sessions_overview` call reads.
 #[cfg(test)]
 pub(crate) use thread::resolve_target_from_ids;
-pub(crate) use workspace::{diff, export, trust, undo};
+pub(crate) use workspace::{diff, export, undo};

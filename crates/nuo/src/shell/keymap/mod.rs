@@ -163,6 +163,8 @@ pub enum CommandId {
     ToggleQueueBlock,
     ClearQueue,
     PermissionsClearAll,
+    /// Open the workspace trust manager (ADR-0290).
+    WorkspaceTrust,
     ProviderAddConnection,
     RedrawScreen,
 }
@@ -527,6 +529,7 @@ pub fn command_id_from_name(name: &str) -> Option<CommandId> {
         "interrupt" | "interrupt_task" | "interrupt-task" => CommandId::InterruptTask,
         "quit" | "quit_nuo" | "quit-nuo" => CommandId::Quit,
         "open_sessions" | "open-sessions" | "threads" => CommandId::OpenSessions,
+        "workspace_trust" | "workspace-trust" | "trust" => CommandId::WorkspaceTrust,
         "close_tab" | "close-tab" | "close" => CommandId::CloseTab,
         "new_tab" | "new-tab" | "new_thread" | "new" => CommandId::NewTab,
         "dashboard" | "navigate_dashboard" => CommandId::NavigateDashboard,

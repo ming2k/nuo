@@ -139,10 +139,6 @@ pub async fn dispatch(cmd: String, env: SlashEnv<'_>) {
             commands::jobs(env, name, args, &parts).await;
             Routed::Handler
         }
-        Some(BuiltinCmd::Trust) | Some(BuiltinCmd::Untrust) => {
-            commands::trust(env, name, args, &parts).await;
-            Routed::Handler
-        }
         Some(BuiltinCmd::Export) => {
             commands::export(env, name, args, &parts).await;
             Routed::Handler

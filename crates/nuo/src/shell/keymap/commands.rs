@@ -540,6 +540,22 @@ pub static COMMAND_REGISTRY: &[CommandSpec] = &[
         description: "Discard all staged outgoing messages in outbox",
     },
     CommandSpec {
+        id: CommandId::WorkspaceTrust,
+        label: "Workspace Trust",
+        hint: "",
+        category: CommandCategory::Session,
+        scope: Scope::Global,
+        bindings: &[],
+        // No slash spelling: the project's trust state is a project question, not a
+        // conversation one, and the retired `/trust` / `/untrust` spellings named it from the
+        // composer for as long as they existed (ADR-0290).
+        slash: None,
+        availability: avail_always,
+        disclosure: DisclosurePriority::L2Palette,
+        danger: DangerLevel::Safe,
+        description: "Review and change this workspace's asset-domain trust",
+    },
+    CommandSpec {
         id: CommandId::PermissionsClearAll,
         label: "Revoke All Permissions",
         hint: "Action",

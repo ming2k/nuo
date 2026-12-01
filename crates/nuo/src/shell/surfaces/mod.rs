@@ -31,7 +31,7 @@ pub use dialogs::{
     HelpDialog, HistorySearchDialog, McpDialog, ModelsDialog, NoticesDialog, PaletteDialog,
     PermissionsDialog, PortShareDialog, QueueDialog, QuotasDialog, SessionTraceDialog,
     SessionTreeDialog, SessionsDialog, SkillsDialog, ThreadStatsDialog, ThreadsDialog, ToolsDialog,
-    TraceAttemptKey, TraceView, UsageStatsDialog,
+    TraceAttemptKey, TraceView, UsageStatsDialog, WorkspaceTrustDialog,
 };
 
 pub use nuo_view::view_header::{ClientTab, SceneKind, TabKind};
@@ -43,6 +43,7 @@ pub enum DialogKind {
     Mcp,
     Skills,
     Permissions,
+    WorkspaceTrust,
     UsageStats,
     Quotas,
     ThreadStats,
@@ -66,7 +67,7 @@ impl DialogKind {
     pub const Sessions: DialogKind = DialogKind::Threads;
 
     /// Every dialog id that appears in the switcher's reference/discovery list.
-    pub const ALL: [DialogKind; 18] = [
+    pub const ALL: [DialogKind; 19] = [
         DialogKind::Tools,
         DialogKind::Mcp,
         DialogKind::Skills,
@@ -82,6 +83,7 @@ impl DialogKind {
         DialogKind::Queue,
         DialogKind::Threads,
         DialogKind::SessionTree,
+        DialogKind::WorkspaceTrust,
         DialogKind::PortShare,
         DialogKind::Help,
         DialogKind::Notices,
@@ -94,6 +96,7 @@ impl DialogKind {
             DialogKind::Mcp => "MCP servers",
             DialogKind::Skills => "Skills",
             DialogKind::Permissions => "Permissions",
+            DialogKind::WorkspaceTrust => "Workspace trust",
             DialogKind::UsageStats => "Usage stats",
             DialogKind::Quotas => "Provider quotas",
             DialogKind::ThreadStats => "Thread stats",
@@ -138,6 +141,7 @@ impl DialogKind {
             | DialogKind::Mcp
             | DialogKind::Skills
             | DialogKind::Permissions
+            | DialogKind::WorkspaceTrust
             | DialogKind::Queue => DialogScope::Session,
             // Scene: bound to one workspace capability.
             DialogKind::HistorySearch => DialogScope::Scene(SceneKind::Thread),

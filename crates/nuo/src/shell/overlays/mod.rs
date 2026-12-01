@@ -37,6 +37,7 @@ pub mod toast;
 pub mod tools;
 pub mod tree;
 pub mod usage_stats;
+pub mod workspace_trust;
 
 pub use dashboard::{
     ConsoleCommand, ConsoleLine, ConsoleVerb, DashboardFocus, creation_order, draw_dashboard,
@@ -84,3 +85,4 @@ pub use toast::{draw_armed_toast, draw_copy_toast, draw_notice_toast};
 pub use tools::draw_tools_modal;
 pub use tree::draw_tree_modal;
 pub use usage_stats::draw_usage_stats_modal;
+pub use workspace_trust::draw_workspace_trust;

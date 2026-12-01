@@ -113,6 +113,11 @@ dialog_entity!(SkillsDialog, Skills, {
 });
 
 dialog_entity!(PermissionsDialog, Permissions, {});
+
+// The workspace trust manager (ADR-0290): a browse surface over the project's asset domains.
+// Session-scoped like its neighbours, because the cursor belongs to the thread the operator
+// was looking at.
+dialog_entity!(WorkspaceTrustDialog, WorkspaceTrust, {});
 dialog_entity!(UsageStatsDialog, UsageStats, {});
 dialog_entity!(QuotasDialog, Quotas, {
     /// Row whose detail block is expanded, if any.
