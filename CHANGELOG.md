@@ -6,10 +6,35 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/), and
 the project adheres to the federated SemVer model described in
 [ADR-0004](docs/adr/0004-federated-cluster-semver-and-release-topology.md).
 
-## [Unreleased]
+## [0.0.110] - 2026-12-01
 
 ### Changed
 
+- **Scoped surface layers, unified modal barrier, reconciled leases, and
+  zero-borrow inputs ([ADR-0294](docs/adr/0294-scoped-surface-layers-unified-modal-barrier-and-zero-borrow-inputs.md)).**
+  Replaces the flat `overlay_stack` + `parked` map + `SurfaceLifecycle` queue
+  with three structurally ordered layers (`scene_overlays < thread_overlays <
+  app_overlays`), enforces four-way modal consistency (`[INV-MODAL-01]`) on
+  keyboard routing as well as pointer/dim/focus, reconciles queue outbox holds
+  and thread dialog refreshes declaratively from live layer visibility
+  (`[INV-SURFACE-14]`), gives `InputInjection` and `HistorySearch` dedicated
+  buffers that never borrow `ComposerState::input` (`[INV-INPUT-01]`), and
+  passes authoritative modal viewport rects top-down (`[INV-SURFACE-16]`).
+- **Build-mode-independent dev sandbox, state-directory residency, and
+  first-class observability ([ADR-0295](docs/adr/0295-build-mode-independent-dev-sandbox-state-residency-and-observability.md)).**
+  Unifies dev sandbox detection in unconditional first-line `nuo::dev_env::init()`
+  (`cargo run`, `target/` builds including `--release`, debug builds, or
+  `NUO_DEV=1`, with `NUO_NO_DEV` opt-out and `NUO_HOME` precedence), relocates
+  dev sandboxes out of `target/nuo-dev` into the platform state directory
+  (`<state>/nuo-dev/<checkout>-<sha256_8>`) so they survive `cargo clean` and
+  isolate linked worktrees, retires runtime `cargo build` fallback, and surfaces
+  a warning-toned `DEV` TabBar badge plus `Sandbox:` in `nuo status --diagnostic`.
+- **Declarative provider retry profiles and per-error-kind budgeting.**
+  Adds `RetryProfile` (`Standard`, `Conservative`, `Relay`) on provider specs
+  and channels plus `QuotaExhausted` / non-retryable classification so
+  anti-abuse-sensitive consumer OAuth channels cap `429 RateLimited` retries
+  with a higher backoff floor while relay gateways handle upstream 5xx
+  failovers cleanly.
 - **netune `v0.1.3` → `v0.1.4`.** The Go HTTP/2 regular-header profile becomes
   provenance-exact: only the names the transport stamped keep Go's tail order
   (`content-length`, `accept-encoding`, `user-agent`), an application-set

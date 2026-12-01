@@ -13,7 +13,7 @@ expression: artifact
 
   Web Reader               TUI Engine        In-House Grid-Diff Engine (ADR-0038)
 
-  System & Info            Version           0.0.109
+  System & Info            Version           0.0.110
 
 styles (cells):
      1  fg:#171819 bg:#0E0F0F
