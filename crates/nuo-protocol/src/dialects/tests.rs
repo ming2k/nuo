@@ -181,7 +181,7 @@ fn multi_model_entry_resolves_channel_by_model_id() {
                 user_overrides: None,
                 tunings: Default::default(),
                 prompt_cache_preference: PromptCachePreference::default(),
-            retry_profile: crate::RetryProfile::default(),
+                retry_profile: crate::RetryProfile::default(),
                 prompt_cache: PromptCacheCapabilities::unsupported(),
             },
             Channel {
@@ -198,7 +198,7 @@ fn multi_model_entry_resolves_channel_by_model_id() {
                 user_overrides: None,
                 tunings: Default::default(),
                 prompt_cache_preference: PromptCachePreference::default(),
-            retry_profile: crate::RetryProfile::default(),
+                retry_profile: crate::RetryProfile::default(),
                 prompt_cache: PromptCacheCapabilities::unsupported(),
             },
         ],

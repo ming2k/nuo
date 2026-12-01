@@ -34,9 +34,7 @@ pub const CONSERVATIVE_MAX_RETRY_AFTER_MS: u64 = 30_000;
 pub const fn should_flush_pools(kind: ProviderErrorKind) -> bool {
     matches!(
         kind,
-        ProviderErrorKind::Transport
-            | ProviderErrorKind::Unreachable
-            | ProviderErrorKind::Timeout
+        ProviderErrorKind::Transport | ProviderErrorKind::Unreachable | ProviderErrorKind::Timeout
     )
 }
 

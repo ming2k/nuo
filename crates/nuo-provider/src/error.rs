@@ -59,10 +59,7 @@ impl From<crate::transport::TransportError> for ProviderError {
                     ProviderErrorKind::Protocol
                 };
                 let pe = ProviderError::new("egress", kind, message).with_status(code);
-                if code == 408
-                    || code == 429
-                    || crate::response::is_retryable_server_error(code)
-                {
+                if code == 408 || code == 429 || crate::response::is_retryable_server_error(code) {
                     pe.retryable(retry_after)
                 } else {
                     pe

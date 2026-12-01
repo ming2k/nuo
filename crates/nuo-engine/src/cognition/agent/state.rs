@@ -533,17 +533,17 @@ impl Agent {
         self.reresolve_tools(&model_variants);
     }
 
-    /// Re-resolve [`resolved_tools`](Self::resolved_tools) from the pool for the
-    /// live model, composing this agent's identity selection with the model's
-    /// selection (`model_variants` overrides + the model's hard capability
-    /// limits). The single choke point through which both the master seed and
-    /// every model/selection switch flow, so the schema sent to the provider and
-    /// the dispatch table always reflect `agent_scope ∩ model_caps`.
     /// Declarative retry-sensitivity profile of the active provider surface.
     pub fn retry_profile(&self) -> nuo_protocol::RetryProfile {
         self.provider.retry_profile()
     }
 
+    /// Re-resolve `resolved_tools` from the pool for the
+    /// live model, composing this agent's identity selection with the model's
+    /// selection (`model_variants` overrides + the model's hard capability
+    /// limits). The single choke point through which both the master seed and
+    /// every model/selection switch flow, so the schema sent to the provider and
+    /// the dispatch table always reflect `agent_scope ∩ model_caps`.
     fn reresolve_tools(&self, model_variants: &nuo_protocol::VariantSelection) {
         // The provider's own capability snapshot is the authority — it is the
         // full route resolution (`Channel::capabilities`: baseline ⊕
