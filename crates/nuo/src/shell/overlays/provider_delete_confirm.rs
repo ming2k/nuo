@@ -46,14 +46,18 @@ pub fn draw_provider_delete_confirm(
     // is already on screen — so the confirm panel reads as the focal layer.
     // `recess_backdrop` darkens in place (it does not clear), so the picker
     // stays visible for context. Done once here, on top of any prior recess.
-    recess_backdrop(frame, Recess::Dim, theme);
+    recess_backdrop(frame, frame.area(), Recess::Dim, theme);
 
     // Compact centered panel, sized to its content rather than a fixed slab of
     // the frame. Body = 1 prompt line; the frame adds header + footer rows
     // plus its own inner vertical padding. A modest fixed height keeps the
     // panel compact and visually distinct from the full provider picker.
     let panel_rows: u16 = 9;
-    let area = centered_rect_h(48, panel_rows, frame.area());
+    let area = centered_rect_h(
+        48,
+        panel_rows,
+        nuo_ui_primitives::primitives::modal_viewport(frame),
+    );
 
     let f = modal_frame(frame, area, theme, true, true);
 

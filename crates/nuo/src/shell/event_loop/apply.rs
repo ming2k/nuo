@@ -170,15 +170,17 @@ pub(crate) fn apply(app: &mut App, runtime: &UiRuntime, mutation: AppMutation) -
 
         // ---- Permission / question / human-in-the-loop --------------------
         AppMutation::QueuePermission {
+            thread_id,
             request,
             parent_call_id,
-        } => apply_queue_permission(app, request, parent_call_id),
+        } => apply_queue_permission(app, thread_id, request, parent_call_id),
         AppMutation::QueueQuestion {
+            thread_id,
             request,
             parent_call_id,
-        } => apply_queue_question(app, request, parent_call_id),
-        AppMutation::QueueInput(request) => {
-            app.human.pending_inputs.push_back(request);
+        } => apply_queue_question(app, thread_id, request, parent_call_id),
+        AppMutation::QueueInput { thread_id, request } => {
+            app.human.pending_inputs.push(thread_id, request);
             true
         }
         AppMutation::ClearPermissions => {
@@ -617,6 +619,7 @@ fn apply_live_session(app: &mut App, previous_id: String, next_id: String) -> bo
 
 fn apply_queue_permission(
     app: &mut App,
+    thread_id: String,
     request: nuo_tool::PermissionRequest,
     parent_call_id: Option<String>,
 ) -> bool {
@@ -625,12 +628,13 @@ fn apply_queue_permission(
             .subagent_permission_parent
             .insert(request.id.clone(), parent);
     }
-    app.human.pending_permissions.push_back(request);
+    app.human.pending_permissions.push(thread_id, request);
     true
 }
 
 fn apply_queue_question(
     app: &mut App,
+    thread_id: String,
     request: nuo_tool::UserQuestionRequest,
     parent_call_id: Option<String>,
 ) -> bool {
@@ -639,7 +643,7 @@ fn apply_queue_question(
             .subagent_question_parent
             .insert(request.id.clone(), parent);
     }
-    app.human.pending_questions.push_back(request);
+    app.human.pending_questions.push(thread_id, request);
     true
 }
 

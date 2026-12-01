@@ -290,12 +290,18 @@ pub struct ComposerState {
 
 /// `human` state.
 pub struct HumanState {
-    /// Human-in-the-loop request queues (M1): the applier owns the
-    /// queues; `pending_permission` / `pending_question` / `pending_input`
-    /// remain the *mounted front* projections the sheets render.
-    pub pending_permissions: std::collections::VecDeque<PermissionRequest>,
-    pub pending_questions: std::collections::VecDeque<UserQuestionRequest>,
-    pub pending_inputs: std::collections::VecDeque<nuo_protocol::InputRequest>,
+    /// Human-in-the-loop request queues (M1), each request bound to the
+    /// thread that raised it (ADR-0288 `[INV-ASK-01]`). The applier owns the
+    /// queues; `pending_permission` / `question` / `pending_input` remain the
+    /// *mounted front* projections — the viewed thread's front request — that
+    /// the sheets render.
+    pub pending_permissions: super::asks::ThreadAsks<PermissionRequest>,
+    pub pending_questions: super::asks::ThreadAsks<UserQuestionRequest>,
+    pub pending_inputs: super::asks::ThreadAsks<nuo_protocol::InputRequest>,
+    /// The in-progress answers of questions whose thread was left before they
+    /// were answered, by request id. Leaving a tab must not throw away the
+    /// options a user already picked or the "Other" text already typed.
+    pub parked_questions: HashMap<String, crate::shell::question_model::QuestionModel>,
     /// Full-duplex (ADR-0029): which subagent (by parent tool-call id)
     /// surfaced a given permission / ask_user request, so the modal's reply
     /// can be tagged for down-routing.
@@ -342,6 +348,16 @@ pub struct HumanState {
     pub permission_show_details: bool,
     pub permission_scroll: usize,
     pub permission_max_scroll: usize,
+}
+
+impl HumanState {
+    /// Whether `thread_id`'s agent is waiting on the user for any request
+    /// (ADR-0288 `[INV-ASK-01]`).
+    pub fn owes(&self, thread_id: &str) -> bool {
+        self.pending_permissions.owes(thread_id)
+            || self.pending_questions.owes(thread_id)
+            || self.pending_inputs.owes(thread_id)
+    }
 }
 
 /// `surfaces` state.

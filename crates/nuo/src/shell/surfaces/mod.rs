@@ -12,15 +12,30 @@
 //! - The [`SurfaceRouter`] is the single authority managing the active Scene,
 //!   the LIFO `overlay_stack`, and the dialog entity registry.
 //!
-//! ## Domain scoping (ADR-0035)
+//! ## Domain scoping (ADR-0035, ADR-0288)
 //!
-//! Every dialog declares exactly one [`DialogScope`]: `Global` (survives
-//! session and scene switches), `Session` (bound to the ambient session), or
-//! `Scene` (bound to one workspace). Precondition gating
-//! ([`DialogKind::is_available`]) hides and refuses a dialog whose context is
-//! absent, and overlay eviction always runs the entity's `on_dismiss` hook
-//! through the structured unwinding pipeline — never a blunt `clear()`
-//! (`[INV-SURFACE-03]`, `[INV-SURFACE-04]`).
+//! Every dialog declares exactly one [`DialogScope`], and the scope is the
+//! dialog's **subject**: `App` (about the client — it lives across tab
+//! switches and blocks the whole frame), `Thread` (about one thread — it
+//! travels with that thread and blocks only its tab's body), or `Scene`
+//! (about one scene of a thread tab — it ends when that scene, or its thread,
+//! is left).
+//! Precondition gating ([`DialogKind::is_available`]) hides and refuses a
+//! dialog whose context is absent, and overlay eviction always runs the
+//! entity's `on_dismiss` hook through the structured unwinding pipeline —
+//! never a blunt `clear()` (`[INV-SURFACE-03]`, `[INV-SURFACE-04]`).
+//!
+//! ## Thread surfaces travel with their thread (ADR-0288 `[INV-SURFACE-12]`)
+//!
+//! There is one live overlay stack: what the user is looking at. Every router
+//! method that changes the active tab ends in [`SurfaceRouter::rehome`], which
+//! parks the departing thread's `Thread` overlays — entities intact — under its
+//! thread id and restores the arriving thread's parked overlays beneath any
+//! `App` overlay. Parking is structural, so no tab-switch path can bypass it.
+//! `Scene` overlays borrow the composer line, so the composer's own hand-off
+//! ends them (`App::end_scene_surfaces`). The effects a dialog holds only while
+//! it is shown (the queue editor's auto-pause, a fetched projection) are
+//! released and re-acquired by the App through [`SurfaceRouter::take_lifecycle`].
 
 #![allow(dead_code)]
 
@@ -112,12 +127,12 @@ impl DialogKind {
         }
     }
 
-    /// This dialog's ownership domain (`[INV-SURFACE-02]`). Exactly one scope
+    /// This dialog's subject (`[INV-SURFACE-02]`, ADR-0288). Exactly one scope
     /// per dialog; the matrix is defined once, here.
     pub fn scope(self) -> DialogScope {
         match self {
-            // Global: the terminal app's own surfaces. They survive session
-            // and scene switches.
+            // App: the client's own surfaces. They are about no thread, so
+            // they live across tab switches and block the whole frame.
             DialogKind::Palette
             | DialogKind::PortShare
             | DialogKind::Threads
@@ -126,10 +141,11 @@ impl DialogKind {
             | DialogKind::UsageStats
             | DialogKind::Quotas
             | DialogKind::Help
-            | DialogKind::Notices => DialogScope::Global,
-            // Session: bound to the ambient session; unwound on session change.
-            // A context plan is per-thread, so it belongs here with the other
-            // thread-scoped inspectors (ADR-0220 §6).
+            | DialogKind::Notices => DialogScope::App,
+            // Thread: inspectors of one thread. They travel with it — parked
+            // when its tab is left, restored when it is re-entered — and block
+            // only that tab's body. A context plan is per-thread, so it belongs
+            // here with the other inspectors (ADR-0220 §6).
             DialogKind::ThreadStats
             | DialogKind::SessionTrace
             | DialogKind::ContextPlan
@@ -138,46 +154,61 @@ impl DialogKind {
             | DialogKind::Mcp
             | DialogKind::Skills
             | DialogKind::Permissions
-            | DialogKind::Queue => DialogScope::Session,
-            // Scene: bound to one workspace capability.
+            | DialogKind::Queue => DialogScope::Thread,
+            // Scene: a sub-mode of one scene of a thread tab.
             DialogKind::HistorySearch => DialogScope::Scene(SceneKind::Thread),
         }
     }
 
     /// Whether this dialog may be opened or advertised in the current
     /// environment (`[INV-SURFACE-03]`).
+    ///
+    /// A thread surface needs a thread **in view**, not merely an ambient
+    /// session: opened over a Dashboard or Settings tab it would belong to a
+    /// thread the user is not looking at, and there would be no tab for it to
+    /// travel with (ADR-0288 `[INV-SURFACE-12]`).
     pub fn is_available(self, current_scene: SceneKind, has_session: bool) -> bool {
         match self.scope() {
-            DialogScope::Global => true,
-            DialogScope::Session => has_session,
+            DialogScope::App => true,
+            DialogScope::Thread => has_session && current_scene.belongs_to_thread(),
             DialogScope::Scene(required) => current_scene == required && has_session,
         }
     }
 
-    /// Retention policy for this dialog. Switchers are ephemeral; session-bound
-    /// dialogs are retained per session; everything else is retained globally.
+    /// Retention policy for this dialog. Switchers and reference cards are
+    /// ephemeral; everything else keeps its state across dismissal (per thread
+    /// for thread dialogs, through [`Dialogs::switch_session`]).
     pub fn retention_policy(self) -> RetentionPolicy {
         match self {
             DialogKind::Palette | DialogKind::PortShare | DialogKind::Help => {
                 RetentionPolicy::Ephemeral
             }
-            _ => match self.scope() {
-                DialogScope::Session => RetentionPolicy::SessionScoped,
-                _ => RetentionPolicy::Retained,
-            },
+            _ => RetentionPolicy::Retained,
         }
     }
 }
 
-/// Logical ownership domain of a dialog (`[INV-SURFACE-02]`).
+/// A dialog's subject: what it is about, and therefore what it blocks and how
+/// long it lives (`[INV-SURFACE-02]`, ADR-0288 `[INV-SURFACE-11]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DialogScope {
-    /// Global: survives session and scene switches.
-    Global,
-    /// Bound to the ambient session.
-    Session,
-    /// Bound to one workspace scene.
+    /// About the client. Lives across tab switches; blocks the whole frame,
+    /// tab strip included.
+    App,
+    /// About one thread. Travels with that thread's tab; blocks only the tab
+    /// body, leaving the tab strip live.
+    Thread,
+    /// About one scene of a thread tab. Ends when that scene or its thread is
+    /// left, through its own close path; blocks what a thread surface blocks.
     Scene(SceneKind),
+}
+
+impl DialogScope {
+    /// Whether this surface blocks the whole frame (tab strip included) rather
+    /// than only the tab body beneath the strip (`[INV-SURFACE-11]`).
+    pub fn is_app_modal(self) -> bool {
+        self == DialogScope::App
+    }
 }
 
 /// Action-oriented, task-driven edge prompts and wizard steps.
@@ -220,6 +251,15 @@ impl OverlaySurface {
             Self::Dialog(_) => None,
         }
     }
+
+    /// This surface's subject. Provider sheets configure the client, so they
+    /// are app surfaces like the connections dialog they are opened from.
+    pub fn scope(self) -> DialogScope {
+        match self {
+            Self::Dialog(d) => d.scope(),
+            Self::Sheet(_) => DialogScope::App,
+        }
+    }
 }
 
 /// One focused TUI surface: either the underlying root scene or an overlay.
@@ -253,7 +293,7 @@ impl Surface {
     }
 }
 
-/// Orthogonal state retention policies.
+/// Whether a dialog's state survives its dismissal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum RetentionPolicy {
     /// Preserved across dismissal.
@@ -261,18 +301,16 @@ pub enum RetentionPolicy {
     Retained,
     /// Discarded immediately upon dismissal or pop.
     Ephemeral,
-    /// Scoped to the ambient session; cleared on session change.
-    SessionScoped,
 }
 
-/// One overlay entry: the surface identity, its domain scope, and — for
-/// dialogs — the encapsulated view the stack owns (ADR-0035 §4,
-/// `StackEntry { kind, scope, view }`). Sheets are action prompts, not
-/// `DialogView` entities, so their `view` is `None`.
+/// One overlay entry: the surface identity and — for dialogs — the
+/// encapsulated view the stack owns (ADR-0035 §4). Sheets are action prompts,
+/// not `DialogView` entities, so their `view` is `None`. The scope is not
+/// stored: it is a fact of the surface ([`OverlaySurface::scope`]), and a
+/// cached copy is a second owner of it.
 #[derive(Debug)]
 pub struct StackEntry {
     pub overlay: OverlaySurface,
-    pub scope: DialogScope,
     pub view: Option<Box<dyn DialogView>>,
 }
 
@@ -280,7 +318,6 @@ impl StackEntry {
     fn dialog(id: DialogKind, view: Box<dyn DialogView>) -> Self {
         Self {
             overlay: OverlaySurface::Dialog(id),
-            scope: id.scope(),
             view: Some(view),
         }
     }
@@ -288,10 +325,28 @@ impl StackEntry {
     fn sheet(sheet: SheetKind) -> Self {
         Self {
             overlay: OverlaySurface::Sheet(sheet),
-            scope: DialogScope::Global,
             view: None,
         }
     }
+
+    fn scope(&self) -> DialogScope {
+        self.overlay.scope()
+    }
+}
+
+/// A change in which thread dialogs are on screen, reported so the App can run
+/// the effects a dialog holds only while it is shown (ADR-0288
+/// `[INV-SURFACE-12]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SurfaceLifecycle {
+    /// A thread dialog left the screen with its thread (parked) or with its
+    /// tab (discarded). Effects it held — the queue editor's auto-pause — must
+    /// be released: a hidden surface may not hold back background work.
+    Concealed(DialogKind),
+    /// A parked thread dialog came back with its thread. Its projection is
+    /// stale (the App's per-thread caches follow the foreground), so it must be
+    /// re-fetched, and its effects re-acquired, for `thread_id`.
+    Revealed { kind: DialogKind, thread_id: String },
 }
 
 /// Autonomous per-tab intra-scene interaction context (ADR-0091 `[INV-TAB-12]`,
@@ -327,6 +382,12 @@ pub struct SurfaceRouter {
     active_tab: usize,
     /// MRU history of activated tabs (most recently active at the end).
     tab_mru_history: Vec<TabKind>,
+    /// Thread overlays of thread tabs that are not in view, keyed by thread
+    /// id, bottom to top, entities intact (ADR-0288 `[INV-SURFACE-12]`).
+    parked: std::collections::HashMap<String, Vec<StackEntry>>,
+    /// Thread dialogs that left or re-entered the screen since the App last
+    /// drained them (`Self::take_lifecycle`).
+    lifecycle: Vec<SurfaceLifecycle>,
     /// Retained state for every dialog that is not currently open.
     pub dialogs: Dialogs,
 }
@@ -339,6 +400,8 @@ impl Default for SurfaceRouter {
             tabs: Vec::new(),
             active_tab: 0,
             tab_mru_history: Vec::new(),
+            parked: Default::default(),
+            lifecycle: Vec::new(),
             dialogs: Dialogs::default(),
         }
     }
@@ -359,6 +422,8 @@ impl SurfaceRouter {
             tabs: Vec::new(),
             active_tab: 0,
             tab_mru_history: Vec::new(),
+            parked: Default::default(),
+            lifecycle: Vec::new(),
             dialogs,
         }
     }
@@ -381,6 +446,8 @@ impl SurfaceRouter {
             tabs,
             active_tab: 0,
             tab_mru_history,
+            parked: Default::default(),
+            lifecycle: Vec::new(),
             dialogs: Dialogs::default(),
         }
     }
@@ -446,14 +513,21 @@ impl SurfaceRouter {
 
     /// Replace the tab at `index` with `tab`. Returns true if replaced.
     pub fn replace_tab(&mut self, index: usize, tab: ClientTab) -> bool {
+        let departing = self.active_thread_id();
         if let Some(slot) = self.tabs.get_mut(index) {
             let old_kind = slot.kind.clone();
             self.tab_mru_history.retain(|k| k != &old_kind);
             *slot = tab;
+            if let TabKind::Thread(id) = &old_kind
+                && index != self.active_tab
+            {
+                self.discard_parked(id);
+            }
             if index == self.active_tab {
                 self.sync_scene_to_active_tab();
                 self.record_active_tab();
             }
+            self.rehome(departing);
             true
         } else {
             false
@@ -462,6 +536,7 @@ impl SurfaceRouter {
 
     /// Open or focus a tab in this viewport (ADR-0039 [INV-TAB-02]).
     pub fn open_tab(&mut self, tab: ClientTab) -> usize {
+        let departing = self.active_thread_id();
         if let Some(pos) = self.tabs.iter().position(|t| match (&t.kind, &tab.kind) {
             (TabKind::Thread(a), TabKind::Thread(b)) => a == b,
             (TabKind::Dashboard, TabKind::Dashboard) => true,
@@ -471,6 +546,7 @@ impl SurfaceRouter {
             self.active_tab = pos;
             self.sync_scene_to_active_tab();
             self.record_active_tab();
+            self.rehome(departing);
             return pos;
         }
 
@@ -478,6 +554,7 @@ impl SurfaceRouter {
         self.active_tab = self.tabs.len().saturating_sub(1);
         self.sync_scene_to_active_tab();
         self.record_active_tab();
+        self.rehome(departing);
         self.active_tab
     }
 
@@ -486,9 +563,15 @@ impl SurfaceRouter {
         if index >= self.tabs.len() {
             return None;
         }
+        let departing = self.active_thread_id();
         let was_active = index == self.active_tab;
         let closed = self.tabs.remove(index);
         self.tab_mru_history.retain(|k| k != &closed.kind);
+        // A closed view takes its parked surfaces with it: there is no tab left
+        // for them to come back to. (The active tab's live ones go in `rehome`.)
+        if !was_active && let Some(id) = closed.thread_id() {
+            self.discard_parked(id);
+        }
 
         if self.tabs.is_empty() {
             self.active_tab = 0;
@@ -522,6 +605,7 @@ impl SurfaceRouter {
             }
         }
         self.sync_scene_to_active_tab();
+        self.rehome(departing);
         Some(closed)
     }
 
@@ -569,6 +653,11 @@ impl SurfaceRouter {
                 *entry = TabKind::Thread(next_id.to_string());
             }
         }
+        // The parked surfaces follow the tab: they are addressed by the
+        // identity the tab now carries.
+        if let Some(entries) = self.parked.remove(previous_id) {
+            self.parked.insert(next_id.to_string(), entries);
+        }
         true
     }
 
@@ -602,9 +691,11 @@ impl SurfaceRouter {
     /// Select tab by ordinal index.
     pub fn select_tab(&mut self, index: usize) -> bool {
         if index < self.tabs.len() {
+            let departing = self.active_thread_id();
             self.active_tab = index;
             self.sync_scene_to_active_tab();
             self.record_active_tab();
+            self.rehome(departing);
             true
         } else {
             false
@@ -614,15 +705,18 @@ impl SurfaceRouter {
     /// Switch to next tab.
     pub fn next_tab(&mut self) {
         if !self.tabs.is_empty() {
+            let departing = self.active_thread_id();
             self.active_tab = (self.active_tab + 1) % self.tabs.len();
             self.sync_scene_to_active_tab();
             self.record_active_tab();
+            self.rehome(departing);
         }
     }
 
     /// Switch to previous tab.
     pub fn prev_tab(&mut self) {
         if !self.tabs.is_empty() {
+            let departing = self.active_thread_id();
             if self.active_tab == 0 {
                 self.active_tab = self.tabs.len() - 1;
             } else {
@@ -630,6 +724,7 @@ impl SurfaceRouter {
             }
             self.sync_scene_to_active_tab();
             self.record_active_tab();
+            self.rehome(departing);
         }
     }
 
@@ -661,6 +756,112 @@ impl SurfaceRouter {
         } else {
             self.scene = SceneKind::Thread;
         }
+    }
+
+    /// The thread the active tab shows, if it is a thread tab.
+    pub fn active_thread_id(&self) -> Option<String> {
+        self.active_tab()
+            .and_then(ClientTab::thread_id)
+            .map(str::to_string)
+    }
+
+    /// Re-home the live stack after the active tab changed from the one that
+    /// showed `departing` (ADR-0288 `[INV-SURFACE-12]`).
+    ///
+    /// - `Thread` overlays leave with their thread: parked under its id while
+    ///   its tab exists, discarded when the tab itself is gone.
+    /// - The arriving thread's parked overlays come back **beneath** any `App`
+    ///   overlay, which is app-modal and stays on top.
+    ///
+    /// `App` overlays are untouched: they are about the client, not the tab.
+    /// `Scene` overlays are untouched too, and that is deliberate: the one
+    /// scene surface (Ctrl-R history search) borrows the composer line, so it
+    /// must end through its own close path — which hands the stashed draft
+    /// back — *before* the departing draft is parked. Ending it here, mid
+    /// switch, would leave the search query in the buffer to be parked as the
+    /// thread's draft; the composer hand-off ends it at the right moment
+    /// (`App::end_scene_surfaces`).
+    ///
+    /// A no-op when the thread in view did not change, so a re-selected tab or
+    /// a Dashboard ⇄ Settings move never disturbs anything.
+    fn rehome(&mut self, departing: Option<String>) {
+        let arriving = self.active_thread_id();
+        if departing == arriving {
+            return;
+        }
+        let mut leaving = Vec::new();
+        let mut idx = self.overlay_stack.len();
+        while idx > 0 {
+            idx -= 1;
+            if self.overlay_stack[idx].scope() == DialogScope::Thread {
+                leaving.push(self.overlay_stack.remove(idx));
+            }
+        }
+        leaving.reverse();
+        for entry in &leaving {
+            if let Some(kind) = entry.overlay.dialog() {
+                self.lifecycle.push(SurfaceLifecycle::Concealed(kind));
+            }
+        }
+        let departing_tab_exists = departing
+            .as_deref()
+            .is_some_and(|id| self.tabs.iter().any(|t| t.thread_id() == Some(id)));
+        match departing {
+            Some(id) if departing_tab_exists && !leaving.is_empty() => {
+                self.parked.insert(id, leaving);
+            }
+            _ => leaving.into_iter().for_each(Self::discard),
+        }
+        let Some(thread_id) = arriving else {
+            return;
+        };
+        self.dialogs.switch_session(&thread_id);
+        let restored = self.parked.remove(&thread_id).unwrap_or_default();
+        for entry in &restored {
+            if let Some(kind) = entry.overlay.dialog() {
+                self.lifecycle.push(SurfaceLifecycle::Revealed {
+                    kind,
+                    thread_id: thread_id.clone(),
+                });
+            }
+        }
+        let floor = self
+            .overlay_stack
+            .iter()
+            .position(|e| e.scope().is_app_modal())
+            .unwrap_or(self.overlay_stack.len());
+        self.overlay_stack.splice(floor..floor, restored);
+    }
+
+    /// Discard the parked overlays of `thread_id`, whose tab is gone.
+    fn discard_parked(&mut self, thread_id: &str) {
+        if let Some(entries) = self.parked.remove(thread_id) {
+            entries.into_iter().for_each(Self::discard);
+        }
+    }
+
+    /// End an entry that has no surface left to return to: run its dismissal
+    /// hook and drop it. Never returned to the registry, which holds another
+    /// thread's state by now.
+    fn discard(mut entry: StackEntry) {
+        if let Some(mut view) = entry.view.take() {
+            view.on_dismiss();
+            dialogs::dismiss_cleanup(&mut *view);
+        }
+    }
+
+    /// Drain the thread-dialog lifecycle changes since the last call, in the
+    /// order they happened (ADR-0288 `[INV-SURFACE-12]`).
+    pub fn take_lifecycle(&mut self) -> Vec<SurfaceLifecycle> {
+        std::mem::take(&mut self.lifecycle)
+    }
+
+    /// The dialogs parked with `thread_id`, bottom to top.
+    pub fn parked_dialogs(&self, thread_id: &str) -> Vec<DialogKind> {
+        self.parked
+            .get(thread_id)
+            .map(|entries| entries.iter().filter_map(|e| e.overlay.dialog()).collect())
+            .unwrap_or_default()
     }
 
     /// The focused surface: top overlay if any, otherwise the active root scene.
@@ -832,11 +1033,42 @@ impl SurfaceRouter {
         Some(view)
     }
 
-    /// Put an entity taken with `Self::take_active_view` back into the top
-    /// stack entry.
+    /// Put an entity taken with `Self::take_active_view` back into **its own**
+    /// entry, wherever that entry is now.
+    ///
+    /// The entity may have switched tabs while it was out (the threads picker
+    /// does): its entry can have moved down the live stack, been parked with
+    /// its thread, or have ended. Writing into "the top entry" would then hand
+    /// one dialog's state to another. A dialog occurs at most once per stack,
+    /// so its kind addresses it; an entry that ended takes the entity with it.
     pub fn put_active_view(&mut self, view: Box<dyn DialogView>) {
-        if let Some(entry) = self.overlay_stack.last_mut() {
+        let kind = OverlaySurface::Dialog(view.kind());
+        // The vacated entry first — live or parked — so an entity never lands
+        // on another thread's open copy of the same kind; then the entry that
+        // holds a render-time clone placeholder (`take_active_view`).
+        let vacated = |e: &StackEntry| e.overlay == kind && e.view.is_none();
+        if let Some(pos) = self.overlay_stack.iter().rposition(vacated) {
+            self.overlay_stack[pos].view = Some(view);
+            return;
+        }
+        if let Some(entry) = self.parked.values_mut().flatten().find(|e| vacated(e)) {
             entry.view = Some(view);
+            return;
+        }
+        if let Some(pos) = self.overlay_stack.iter().rposition(|e| e.overlay == kind) {
+            self.overlay_stack[pos].view = Some(view);
+            return;
+        }
+        // The entry ended while its entity was out: end the entity the way the
+        // entry's own scope would have.
+        let entry = StackEntry {
+            overlay: kind,
+            view: Some(view),
+        };
+        if entry.scope() == DialogScope::Thread {
+            Self::discard(entry);
+        } else {
+            self.retire(entry);
         }
     }
 
@@ -861,13 +1093,36 @@ impl SurfaceRouter {
         }
     }
 
+    /// The dialogs bound to `scene`, top to bottom.
+    pub fn scene_dialogs(&self, scene: SceneKind) -> Vec<DialogKind> {
+        self.overlay_stack
+            .iter()
+            .rev()
+            .filter(|e| e.scope() == DialogScope::Scene(scene))
+            .filter_map(|e| e.overlay.dialog())
+            .collect()
+    }
+
+    /// Remove `kind` from the live stack wherever it sits, running its
+    /// dismissal hook (`[INV-SURFACE-04]`).
+    pub fn dismiss_dialog(&mut self, kind: DialogKind) {
+        if let Some(pos) = self
+            .overlay_stack
+            .iter()
+            .rposition(|e| e.overlay == OverlaySurface::Dialog(kind))
+        {
+            let entry = self.overlay_stack.remove(pos);
+            self.retire(entry);
+        }
+    }
+
     /// Unwind every dialog owned by `leaving_scene` in reverse LIFO order,
     /// preserving overlays of other domains (`[INV-SURFACE-04]`).
     pub fn unwind_scene(&mut self, leaving_scene: SceneKind) {
         let mut idx = self.overlay_stack.len();
         while idx > 0 {
             idx -= 1;
-            if self.overlay_stack[idx].scope == DialogScope::Scene(leaving_scene) {
+            if self.overlay_stack[idx].scope() == DialogScope::Scene(leaving_scene) {
                 let entry = self.overlay_stack.remove(idx);
                 self.retire(entry);
             }
@@ -891,13 +1146,14 @@ impl SurfaceRouter {
         }
     }
 
-    /// Unwind every session-scoped dialog in reverse LIFO order
-    /// (`[INV-SURFACE-05]`).
-    pub fn unwind_session(&mut self) {
+    /// Unwind every live thread dialog in reverse LIFO order, for a thread in
+    /// view whose identity changed underneath its tab (`[INV-SURFACE-05]`):
+    /// the projections they show describe a thread that is no longer there.
+    pub fn unwind_thread(&mut self) {
         let mut idx = self.overlay_stack.len();
         while idx > 0 {
             idx -= 1;
-            if self.overlay_stack[idx].scope == DialogScope::Session {
+            if self.overlay_stack[idx].scope() == DialogScope::Thread {
                 let entry = self.overlay_stack.remove(idx);
                 self.retire(entry);
             }

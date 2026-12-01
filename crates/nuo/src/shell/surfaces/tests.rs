@@ -16,7 +16,7 @@ fn scope_matrix_assigns_exactly_one_domain_per_dialog() {
         DialogKind::UsageStats,
         DialogKind::Quotas,
     ] {
-        assert_eq!(id.scope(), DialogScope::Global, "{id:?}");
+        assert_eq!(id.scope(), DialogScope::App, "{id:?}");
     }
     for id in [
         DialogKind::ThreadStats,
@@ -29,7 +29,7 @@ fn scope_matrix_assigns_exactly_one_domain_per_dialog() {
         DialogKind::Permissions,
         DialogKind::Queue,
     ] {
-        assert_eq!(id.scope(), DialogScope::Session, "{id:?}");
+        assert_eq!(id.scope(), DialogScope::Thread, "{id:?}");
     }
 }
 
@@ -38,7 +38,16 @@ fn availability_gates_by_scope() {
     // `[INV-SURFACE-03]`.
     assert!(DialogKind::Models.is_available(SceneKind::Settings, false));
     assert!(!DialogKind::Tools.is_available(SceneKind::Thread, false));
-    assert!(DialogKind::Tools.is_available(SceneKind::Settings, true));
+    assert!(DialogKind::Tools.is_available(SceneKind::Thread, true));
+    // ADR-0288: a thread surface needs a thread in view — every scene a thread
+    // tab hosts, and none of the workspace tabs.
+    for scene in SceneKind::ALL {
+        assert_eq!(
+            DialogKind::Tools.is_available(scene, true),
+            scene.belongs_to_thread(),
+            "{scene:?}"
+        );
+    }
     assert!(DialogKind::HistorySearch.is_available(SceneKind::Thread, true));
     assert!(!DialogKind::HistorySearch.is_available(SceneKind::Settings, true));
     assert!(!DialogKind::HistorySearch.is_available(SceneKind::Thread, false));
@@ -60,13 +69,11 @@ fn retention_policies_follow_scope() {
         DialogKind::Models.retention_policy(),
         RetentionPolicy::Retained
     );
+    // Thread dialogs are retained too — per thread, through the registry's
+    // per-session archive rather than a separate policy.
     assert_eq!(
         DialogKind::ThreadStats.retention_policy(),
-        RetentionPolicy::SessionScoped
-    );
-    assert_eq!(
-        DialogKind::SessionTrace.retention_policy(),
-        RetentionPolicy::SessionScoped
+        RetentionPolicy::Retained
     );
 }
 
@@ -91,16 +98,16 @@ fn switch_scene_unwinds_scene_bound_dialogs_and_preserves_global() {
 }
 
 #[test]
-fn unwind_session_removes_session_dialogs_and_preserves_global() {
+fn unwind_thread_removes_thread_dialogs_and_preserves_app_dialogs() {
     let mut router = SurfaceRouter::new();
     router.present_dialog(DialogKind::Models);
     router.present_dialog(DialogKind::ThreadStats);
     router.present_dialog(DialogKind::ContextPlan);
-    router.unwind_session();
+    router.unwind_thread();
     assert!(!router.contains_dialog(DialogKind::ThreadStats));
     assert!(
         !router.contains_dialog(DialogKind::ContextPlan),
-        "a context plan is per-thread, so it must not outlive the session"
+        "a context plan is per-thread, so it must not outlive the thread's identity"
     );
     assert!(router.contains_dialog(DialogKind::Models));
 }
@@ -181,7 +188,7 @@ fn dialog_view_contract_reports_identity_scope_and_geometry() {
     let mut d = Dialogs::default();
     let tools = d.view_mut(DialogKind::Tools);
     assert_eq!(tools.kind(), DialogKind::Tools);
-    assert_eq!(tools.scope(), DialogScope::Session);
+    assert_eq!(tools.scope(), DialogScope::Thread);
     assert!(tools.layout_spec().width_percent > 0);
     assert_eq!(
         d.view_mut(DialogKind::HistorySearch).scope(),
@@ -458,4 +465,186 @@ fn test_tab_mru_history_lifecycle_and_fallback() {
     assert_eq!(closed.unwrap().kind, TabKind::Dashboard);
     assert!(router.tabs().is_empty());
     assert_eq!(router.active_tab_index(), 0);
+}
+
+// ---- ADR-0288: a surface lives as long as its subject ----------------------
+
+/// Two thread tabs and a dashboard, with `conv-a` active.
+fn two_thread_router() -> SurfaceRouter {
+    let mut router = SurfaceRouter::new();
+    router.open_tab(ClientTab::thread("conv-a", Some("A")));
+    router.open_tab(ClientTab::thread("conv-b", Some("B")));
+    router.open_tab(ClientTab::dashboard());
+    router.select_tab(0);
+    router.take_lifecycle();
+    router
+}
+
+#[test]
+fn a_thread_dialog_parks_with_its_thread_and_returns_with_it() {
+    // `[INV-SURFACE-12]`: leaving a tab does not dismiss its thread dialog —
+    // the entity, cursor and all, travels with the thread.
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::ContextPlan);
+    router.dlg_mut::<ContextPlanDialog>().body_open = true;
+
+    router.select_tab(1);
+    assert!(
+        !router.contains_dialog(DialogKind::ContextPlan),
+        "thread B shows none of thread A's dialogs"
+    );
+    assert_eq!(router.parked_dialogs("conv-a"), [DialogKind::ContextPlan]);
+    assert_eq!(
+        router.take_lifecycle(),
+        [SurfaceLifecycle::Concealed(DialogKind::ContextPlan)]
+    );
+
+    router.present_dialog(DialogKind::Tools);
+    router.select_tab(0);
+    assert_eq!(router.active_dialog(), Some(DialogKind::ContextPlan));
+    assert!(
+        router.dlg::<ContextPlanDialog>().body_open,
+        "the dialog comes back exactly as it was left"
+    );
+    assert_eq!(router.parked_dialogs("conv-b"), [DialogKind::Tools]);
+    assert!(router.parked_dialogs("conv-a").is_empty());
+    assert_eq!(
+        router.take_lifecycle(),
+        [
+            SurfaceLifecycle::Concealed(DialogKind::Tools),
+            SurfaceLifecycle::Revealed {
+                kind: DialogKind::ContextPlan,
+                thread_id: "conv-a".to_string(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_workspace_tab_parks_the_thread_dialog_too() {
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::Queue);
+    router.select_tab(2);
+    assert!(router.active_overlay().is_none(), "the dashboard is clean");
+    assert_eq!(router.parked_dialogs("conv-a"), [DialogKind::Queue]);
+    router.select_tab(0);
+    assert_eq!(router.active_dialog(), Some(DialogKind::Queue));
+}
+
+#[test]
+fn an_app_dialog_lives_across_tab_switches_and_stays_on_top() {
+    // An app dialog is about the client, not the tab: it neither parks nor
+    // ends, and a thread dialog coming back slides in beneath it.
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::ContextPlan);
+    router.present_dialog(DialogKind::Models);
+
+    router.select_tab(1);
+    assert_eq!(router.active_dialog(), Some(DialogKind::Models));
+    assert_eq!(router.overlay_stack().len(), 1);
+
+    router.select_tab(0);
+    let stack: Vec<_> = router.overlay_stack().iter().map(|e| e.overlay).collect();
+    assert_eq!(
+        stack,
+        [
+            OverlaySurface::Dialog(DialogKind::ContextPlan),
+            OverlaySurface::Dialog(DialogKind::Models),
+        ],
+        "the app dialog stays the foreground"
+    );
+}
+
+#[test]
+fn a_scene_dialog_is_left_to_the_composer_hand_off() {
+    // The router neither parks nor ends a scene surface on a tab switch: it
+    // borrows the composer line, so only the App's composer hand-off can end
+    // it at the right moment (`App::end_scene_surfaces`).
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::HistorySearch);
+    router.select_tab(1);
+    assert!(router.contains_dialog(DialogKind::HistorySearch));
+    assert!(router.parked_dialogs("conv-a").is_empty());
+}
+
+#[test]
+fn reselecting_the_active_tab_disturbs_nothing() {
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::Tools);
+    router.select_tab(0);
+    assert_eq!(router.active_dialog(), Some(DialogKind::Tools));
+    assert!(router.take_lifecycle().is_empty());
+}
+
+#[test]
+fn closing_a_tab_discards_its_parked_dialogs() {
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::Tools);
+    router.select_tab(1);
+    router.close_tab(0);
+    assert!(
+        router.parked_dialogs("conv-a").is_empty(),
+        "no tab is left for them to come back to"
+    );
+
+    // Closing the *active* tab ends its live thread dialogs with it.
+    router.present_dialog(DialogKind::SessionTree);
+    let active = router.active_tab_index();
+    router.take_lifecycle();
+    router.close_tab(active);
+    assert!(!router.contains_dialog(DialogKind::SessionTree));
+    assert!(router.parked_dialogs("conv-b").is_empty());
+    assert_eq!(
+        router.take_lifecycle(),
+        [SurfaceLifecycle::Concealed(DialogKind::SessionTree)],
+        "a discarded dialog still releases what it held"
+    );
+}
+
+#[test]
+fn rebasing_a_tab_carries_its_parked_dialogs() {
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::Skills);
+    router.select_tab(1);
+    assert!(router.rebase_thread_tab("conv-a", "conv-a2"));
+    assert_eq!(router.parked_dialogs("conv-a2"), [DialogKind::Skills]);
+    router.select_tab(0);
+    assert_eq!(router.active_dialog(), Some(DialogKind::Skills));
+}
+
+#[test]
+fn a_taken_entity_returns_to_its_own_entry_after_the_tab_changed() {
+    // The threads picker switches tabs from inside its own input handler,
+    // while its entity is out of the stack. It must land back in its own
+    // entry — never in whatever is on top now.
+    let mut router = two_thread_router();
+    router.present_dialog(DialogKind::ContextPlan);
+    router.present_dialog(DialogKind::Threads);
+    let mut picker = router.take_active_view().expect("picker entity");
+    picker.set_nav_index(4);
+    router.select_tab(1);
+    router.put_active_view(picker);
+    assert_eq!(router.active_dialog(), Some(DialogKind::Threads));
+    assert_eq!(router.nav_index(DialogKind::Threads), 4);
+    assert_eq!(router.parked_dialogs("conv-a"), [DialogKind::ContextPlan]);
+
+    // A thread dialog taken out while its tab is left lands in its parked
+    // entry, not on another thread's open copy of the same kind.
+    let mut router = two_thread_router();
+    router.select_tab(1);
+    router.present_dialog(DialogKind::Tools);
+    router.dlg_mut::<ToolsDialog>().scroll = 22;
+    router.select_tab(0);
+    router.present_dialog(DialogKind::Tools);
+    let mut tools_a = router.take_active_view().expect("thread A's tools");
+    tools_a.set_nav_index(3);
+    router.select_tab(1);
+    router.put_active_view(tools_a);
+    assert_eq!(
+        router.dlg::<ToolsDialog>().scroll,
+        22,
+        "thread B's open copy is untouched"
+    );
+    router.select_tab(0);
+    assert_eq!(router.nav_index(DialogKind::Tools), 3);
 }

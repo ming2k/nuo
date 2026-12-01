@@ -575,18 +575,18 @@ fn request_reasoning_effort_cap_and_override_respect_route_state() {
     );
 }
 
-/// Freeze the 1.5.12 identity bundle (bundle-extracted 2026-11-19, see
+/// Freeze the 1.5.20 identity bundle (bundle-extracted 2026-12-01, see
 /// `docs/reference/openapi/antigravity.yml`): the version, the `cl=` counter
 /// (the bundle's google3 build id), and the runtime-assembled UA form.
 #[test]
-fn antigravity_identity_freezes_the_1_5_12_bundle() {
+fn antigravity_identity_freezes_the_1_5_20_bundle() {
     use crate::spec_antigravity as spec;
-    assert_eq!(spec::ANTIGRAVITY_VERSION, "1.5.12");
-    assert_eq!(spec::ANTIGRAVITY_BUILD_NUMBER, "1024904911");
+    assert_eq!(spec::ANTIGRAVITY_VERSION, "1.5.20");
+    assert_eq!(spec::ANTIGRAVITY_BUILD_NUMBER, "1031873201");
     let ua = spec::ANTIGRAVITY_USER_AGENT;
-    assert!(ua.starts_with("antigravity/cli/1.5.12 (aidev_client; "));
+    assert!(ua.starts_with("antigravity/cli/1.5.20 (aidev_client; "));
     assert!(ua.contains("os_type=linux; arch=amd64; "));
-    assert!(ua.ends_with("cl=1024904911; auth_method=consumer)"));
+    assert!(ua.ends_with("cl=1031873201; auth_method=consumer)"));
 }
 
 /// The named TLS profiles must resolve in netune with their per-lane ALPN

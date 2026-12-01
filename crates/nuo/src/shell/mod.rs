@@ -616,9 +616,10 @@ pub(crate) fn build_app(boot: AppBoot<'_>) -> App {
             suppress_steer_restore: std::collections::HashSet::new(),
         },
         human: HumanState {
-            pending_permissions: std::collections::VecDeque::new(),
-            pending_questions: std::collections::VecDeque::new(),
-            pending_inputs: std::collections::VecDeque::new(),
+            pending_permissions: Default::default(),
+            pending_questions: Default::default(),
+            pending_inputs: Default::default(),
+            parked_questions: HashMap::new(),
             subagent_permission_parent: HashMap::new(),
             subagent_question_parent: HashMap::new(),
             pending_permission: None,

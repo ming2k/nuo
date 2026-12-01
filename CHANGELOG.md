@@ -6,6 +6,28 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/), and
 the project adheres to the federated SemVer model described in
 [ADR-0004](docs/adr/0004-federated-cluster-semver-and-release-topology.md).
 
+## [Unreleased]
+
+### Changed
+
+- **The Antigravity identity stamp is re-extracted from the shipped `agy`
+  1.5.20 bundle (2026-12-01, static bundle extraction; no live MITM capture of
+  this lineage).** `ANTIGRAVITY_VERSION` / `ANTIGRAVITY_BUILD_NUMBER` move to
+  `1.5.20` / `1031873201` (google3 build id `file:/google_src/files/1031873201`;
+  binary 281,662,176 bytes), and the shared `ANTIGRAVITY_USER_AGENT` becomes
+  `antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64;
+  cl=1031873201; auth_method=consumer)` — single source of truth in
+  `nuo-protocol`, mirrored by the provider spec, the freeze test, and
+  `docs/reference/openapi/antigravity.yml`. Static disassembly of 1.5.20's
+  `codeassistclient.userAgent` (pclntab-located) confirms the UA assembly is
+  shape-identical to 1.5.12, and that the new optional detail tokens
+  (`purpose=`, `proxy_client=`, `host_path=`, `datacollection_opt_in=false`)
+  and the `hub` three-segment variant are never set on the default consumer
+  path — the emulated header is unchanged. OAuth client pairs, secrets,
+  scopes, endpoints, and the `/v1internal:*` verb table are byte-identical in
+  1.5.20. The 2026-11-19 1.5.12 live capture remains the authoritative
+  transport observation.
+
 ## [0.0.109] - 2026-11-30
 
 ### Added
@@ -69,6 +91,20 @@ the project adheres to the federated SemVer model described in
 
 ### Changed
 
+- **A dialog blocks only what it is about, and lives as long as its subject
+  ([ADR-0288](docs/adr/0288-a-surface-blocks-only-what-it-is-about.md),
+  `[INV-SURFACE-11]`, `[INV-SURFACE-12]`).** Dialogs are scoped by subject:
+  *app* dialogs (palette, threads picker, models, connections, usage, quotas,
+  help, notices, provider sheets) block and dim the whole frame and stay open
+  across tab switches; *thread* dialogs (tools, MCP, skills, permissions, thread
+  stats, session trace, context plan, queue, session tree) block and dim only
+  their tab's body, so the tab strip stays live and at full contrast above them.
+  Leaving a tab now parks its thread dialogs exactly as they were and brings
+  them back when you return — each tab can have its own dialog open — while the
+  queue editor releases its outbox pause while hidden and re-takes it on return,
+  and a restored dialog re-fetches its data for its own thread. Thread dialogs
+  are no longer offered over a Dashboard or Settings tab, and every modal panel
+  lays out beneath the tab strip, so no panel can cover it on a short terminal.
 - **Same-protocol image drift is a soft signal, not a refusal
   ([ADR-0283](docs/adr/0283-protocol-compatibility-window-soft-image-drift-and-in-place-handoff-restart.md)).**
   `versions_compatible -> bool` is replaced by a three-valued
@@ -165,6 +201,18 @@ the project adheres to the federated SemVer model described in
 
 ### Fixed
 
+- **An agent's request belongs to the thread that raised it
+  ([ADR-0288](docs/adr/0288-a-surface-blocks-only-what-it-is-about.md),
+  `[INV-ASK-01]`).** A background thread's permission prompt, question or stdin
+  request no longer takes over the composer of the tab you are reading; it waits
+  in its own tab, which shows `Attention`. Rejecting a permission now settles
+  only that thread's batch — it used to reject every thread's pending tool calls
+  and answered the rejected request twice. A half-answered question keeps its
+  picks when you switch away and back.
+- **Text typed into a stdin prompt is never saved as the thread's draft
+  (`[INV-ASK-02]`).** While the input-injection sheet borrowed the composer, the
+  one-second draft autosave persisted the typed stdin — a `sudo` or SSH password
+  included — to the draft ledger on disk.
 - **ADR-0259 said "6 canonical scenes" where its own decision section and the
   example listed 8.** Corrected, and the ADR now points at ADR-0285 for the
   current catalog.

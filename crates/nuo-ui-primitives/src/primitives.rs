@@ -317,16 +317,28 @@ pub fn modal_chrome_rows(spec: ModalSpec) -> u16 {
     rows
 }
 
+/// The rows a modal panel may occupy: the viewport beneath the top row.
+///
+/// Row 0 is Tier 1 — the tab strip — whenever tabs are mounted, and a panel
+/// that grew over it would hide the one control a tab-modal surface leaves
+/// live (ADR-0288 `[INV-SURFACE-11]`). Every modal geometry helper below lays
+/// out here, so no panel of any scope can cover the strip, at any terminal
+/// height. (Without tabs the row is the global top margin, which no panel
+/// needs either.)
+pub fn modal_viewport(frame: &Frame) -> Rect {
+    viewport_rect(frame)
+}
+
 pub fn modal_area(frame: &Frame, geometry: FixedModalSpec) -> Rect {
     centered_rect(
         geometry.spec.width_percent,
         geometry.height_percent,
-        frame.area(),
+        modal_viewport(frame),
     )
 }
 
 pub fn content_modal_probe(frame: &Frame, geometry: ContentModalSpec) -> Rect {
-    content_modal_probe_in(frame.area(), geometry)
+    content_modal_probe_in(modal_viewport(frame), geometry)
 }
 
 /// Probe against an explicit viewport, so the area and probe paths share one
@@ -368,10 +380,15 @@ pub fn content_modal_area_in(area: Rect, geometry: ContentModalSpec, desired_row
 }
 
 pub fn content_modal_area(frame: &Frame, geometry: ContentModalSpec, desired_rows: u16) -> Rect {
-    content_modal_area_in(frame.area(), geometry, desired_rows)
+    content_modal_area_in(modal_viewport(frame), geometry, desired_rows)
 }
 
-/// Recess the live surface behind a modal, per its [`Recess`] policy.
+/// Recess the live surface inside `area` behind a modal, per its [`Recess`]
+/// policy.
+///
+/// `area` is what the modal blocks, and only that recedes: a tab-modal surface
+/// passes the tab body, leaving the live tab strip at full contrast, because a
+/// dimmed control reads as an unavailable one (ADR-0288 `[INV-SURFACE-11]`).
 ///
 /// A terminal cannot alpha-blend, so the event loop calls this exactly once
 /// per frame *after* the transcript and chrome are drawn and *before* the
@@ -388,12 +405,11 @@ pub fn content_modal_area(frame: &Frame, geometry: ContentModalSpec, desired_row
 ///   occluding the surface for a context switch (session selection).
 ///
 /// [`Theme::modal_dim_factor`]: Theme::modal_dim_factor
-pub fn recess_backdrop(frame: &mut Frame, recess: Recess, theme: &Theme) {
+pub fn recess_backdrop(frame: &mut Frame, area: Rect, recess: Recess, theme: &Theme) {
     match recess {
         Recess::None => {}
-        Recess::Dim => dim_surface(frame, theme),
+        Recess::Dim => dim_surface(frame, area, theme),
         Recess::Takeover => {
-            let area = frame.area();
             frame.render_widget(&mut Clear::default(), area);
             frame.render_widget(
                 &mut RtBlock::default().style(Style::default().bg(theme.backdrop())),
@@ -403,7 +419,7 @@ pub fn recess_backdrop(frame: &mut Frame, recess: Recess, theme: &Theme) {
     }
 }
 
-/// Darken the whole frame buffer in place by scaling each cell's RGB channels
+/// Darken `area` in place by scaling each cell's RGB channels
 /// toward black by `factor` (0.0 = invisible, 1.0 = unchanged). This is the
 /// "dim-recess" effect: the surface is rendered normally first, then every
 /// cell is multiplied by `factor`, so context stays visible while clearly
@@ -412,17 +428,15 @@ pub fn recess_backdrop(frame: &mut Frame, recess: Recess, theme: &Theme) {
 /// Only [`Color::Rgb`] is scaled (the entire palette is RGB, so this covers
 /// every painted cell); named / Reset colors are left untouched so the dim is
 /// additive rather than lossy where they appear.
-fn dim_surface(frame: &mut Frame, theme: &Theme) {
+fn dim_surface(frame: &mut Frame, area: Rect, theme: &Theme) {
     let factor = theme.modal_dim_factor().clamp(0.0, 1.0);
     let code_fg_factor = (factor + 0.25).min(1.0);
     let lut = build_dim_lut(factor);
     let code_lut = build_dim_lut(code_fg_factor);
     let code_text = theme.code_text();
-    let area = frame.area();
     frame.paint(area, |paint| {
-        let (w, h) = paint.grid_size();
-        for y in 0..h {
-            for x in 0..w {
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
                 paint.restyle(x, y, |style| {
                     let fg_lut = if style.fg == code_text {
                         &code_lut
@@ -825,6 +839,40 @@ mod tests {
         assert_eq!(content.max_viewport_percent, 84);
     }
 
+    /// The recess dims what the modal blocks and nothing else: a tab-modal
+    /// surface passes the tab body, and the strip above keeps its exact colors
+    /// (ADR-0288 `[INV-SURFACE-11]`).
+    #[test]
+    fn recess_dims_only_the_area_it_is_given() {
+        let theme = Theme::default();
+        let mut grid = graticule_canvas::CellGrid::new(3, 3);
+        let mut damage = graticule_canvas::Damage::new(3);
+        let lit = Style::default().fg(theme.fg()).bg(theme.surface());
+        {
+            let area = grid.area();
+            let mut paint = graticule_canvas::Paint::new(&mut grid, &mut damage, area);
+            for y in 0..3 {
+                for x in 0..3 {
+                    paint.set(x, y, graticule_canvas::Cell::narrow("x", lit));
+                }
+            }
+        }
+        let mut frame = Frame::new(&mut grid, &mut damage);
+        let body = Rect::new(0, 1, 3, 2);
+        recess_backdrop(&mut frame, body, Recess::Dim, &theme);
+
+        for x in 0..3 {
+            assert_eq!(
+                grid.get(x, 0).unwrap().style,
+                lit,
+                "row 0 is outside the area"
+            );
+            for y in 1..3 {
+                assert_ne!(grid.get(x, y).unwrap().style, lit, "({x},{y}) recedes");
+            }
+        }
+    }
+
     #[test]
     fn dim_surface_preserves_more_code_text_contrast() {
         let theme = Theme::default();
@@ -857,7 +905,8 @@ mod tests {
         }
 
         let mut frame = Frame::new(&mut grid, &mut damage);
-        dim_surface(&mut frame, &theme);
+        let area = frame.area();
+        dim_surface(&mut frame, area, &theme);
         let code = grid.get(0, 0).unwrap().clone();
         let prose = grid.get(1, 0).unwrap().clone();
 

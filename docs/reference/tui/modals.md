@@ -13,11 +13,25 @@ This page is cited directly by `crates/nuo/src/shell/overlays/provider/models.rs
 
 The overlay vocabulary is declared in `crates/nuo/src/shell/surfaces/mod.rs`:
 
-- **`DialogKind`** — the full-page dialog set (tools, MCP, skills, permissions, usage stats, quotas, thread stats, session trace, context plan, models, connections, history search, queue, threads, session tree, switcher, port share).
-- **`SheetKind`** — lightweight interaction sheets (permission, question, input injection, model editor, provider preset, OAuth pending, custom provider, provider delete confirm).
+- **`DialogKind`** — the floating dialog set (tools, MCP, skills, permissions, usage stats, quotas, thread stats, session trace, context plan, models, connections, history search, queue, threads, session tree, palette, port share, help, notices).
+- **`SheetKind`** — the provider configuration sheets that float on the overlay stack (model editor, provider preset, OAuth pending, custom provider, provider delete confirm). The agent's permission, question and stdin prompts are *not* overlays: they replace the composer slot (`crates/nuo/src/shell/sheet.rs`).
 - **`OverlaySurface`** / **`Surface`** — the dispatch enum the render loop matches on.
 
-All modals are drawn through one frame: `modal_frame` in `crates/nuo-ui-primitives/src/elevation.rs` splits a single header row, a flexible body, and a single footer row, honoring an elevation archetype (structured vs hybrid). Geometry comes from `crates/nuo-ui-primitives/src/primitives.rs`.
+All modals are drawn through one frame: `modal_frame` in `crates/nuo-ui-primitives/src/elevation.rs` splits a single header row, a flexible body, and a single footer row, honoring an elevation archetype (structured vs hybrid). Geometry comes from `crates/nuo-ui-primitives/src/primitives.rs`, and every geometry helper lays out inside `modal_viewport` — the viewport beneath row 0 — so no panel covers the tab strip at any terminal height.
+
+### 1.1 What a surface blocks, and how long it lives (ADR-0288)
+
+Every overlay's `DialogScope` names its **subject**, and the subject decides both:
+
+| Scope | Dialogs | Blocks and dims | Lives |
+| :--- | :--- | :--- | :--- |
+| `App` | palette, threads, models, connections, usage stats, quotas, port share, help, notices; every provider sheet | the whole frame, tab strip included | across tab switches, on top of any thread dialog |
+| `Thread` | tools, MCP, skills, permissions, thread stats, session trace, context plan, queue, session tree | the tab body beneath the tab strip; the strip stays live | with its thread: parked when the tab is left, restored when it is re-entered |
+| `Scene` | history search | as a thread dialog | until its scene or thread is left; it borrows the composer line, so it ends through its own close path (handing the draft back) before the draft is parked |
+
+The modality is a hit-test layer order (`crates/nuo/src/shell/ui.rs`, `ui::layer`): thread dialogs (30) sit beneath the tab strip (32), which sits beneath app dialogs (34). The scene bar stays beneath every overlay, because it navigates within the thread. A thread dialog is offered only on a scene a thread tab hosts (`SceneKind::belongs_to_thread`).
+
+While parked, a thread dialog holds nothing: the queue editor releases the outbox pause it took and re-takes it on return, and a restored dialog re-fetches its data for its own thread (`SurfaceLifecycle`, drained by the per-frame sync).
 
 ---
 

@@ -183,9 +183,10 @@ fn app_in_tempdir(files: &[&str], dirs: &[&str]) -> (App, tempfile::TempDir) {
             last_submit_ms: None,
         },
         human: HumanState {
-            pending_permissions: std::collections::VecDeque::new(),
-            pending_questions: std::collections::VecDeque::new(),
-            pending_inputs: std::collections::VecDeque::new(),
+            pending_permissions: Default::default(),
+            pending_questions: Default::default(),
+            pending_inputs: Default::default(),
+            parked_questions: HashMap::new(),
             subagent_permission_parent: HashMap::new(),
             subagent_question_parent: HashMap::new(),
             pending_permission: None,
@@ -481,6 +482,7 @@ mod provider_routes;
 mod runtime_views;
 mod steering_admission;
 mod stream_discard;
+mod tab_bound_surfaces;
 mod transcript;
 mod transport_setback;
 mod trust_review;

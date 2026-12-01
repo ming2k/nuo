@@ -21,6 +21,7 @@ impl TranslatorState {
                     nuo_tool::SubagentEvent::PermissionRequest(req) => {
                         self.mutations
                             .send(M::QueuePermission {
+                                thread_id: session_id.clone(),
                                 request: req.clone(),
                                 parent_call_id: Some(parent_call_id.clone()),
                             })
@@ -37,6 +38,7 @@ impl TranslatorState {
                     nuo_tool::SubagentEvent::UserQuestionRequest(req) => {
                         self.mutations
                             .send(M::QueueQuestion {
+                                thread_id: session_id.clone(),
                                 request: req.clone(),
                                 parent_call_id: Some(parent_call_id.clone()),
                             })
@@ -62,10 +64,12 @@ impl TranslatorState {
                 .await;
             }
             RoundEvent::PermissionRequest(request) => {
-                // Stays global regardless of session so the modal
-                // always surfaces (ADR-0017 → ADR-0058).
+                // Bound to the thread that asked: the sheet surfaces in that
+                // thread's tab, and a background thread's request marks its
+                // tab instead of taking the foreground (ADR-0288 `[INV-ASK-01]`).
                 self.mutations
                     .send(M::QueuePermission {
+                        thread_id: session_id.clone(),
                         request,
                         parent_call_id: None,
                     })
@@ -82,6 +86,7 @@ impl TranslatorState {
             RoundEvent::UserQuestionRequest(request) => {
                 self.mutations
                     .send(M::QueueQuestion {
+                        thread_id: session_id.clone(),
                         request,
                         parent_call_id: None,
                     })
@@ -96,7 +101,12 @@ impl TranslatorState {
                 .await;
             }
             RoundEvent::StdinRequest(request) => {
-                self.mutations.send(M::QueueInput(request)).await;
+                self.mutations
+                    .send(M::QueueInput {
+                        thread_id: session_id.clone(),
+                        request,
+                    })
+                    .await;
 
                 self.chrome(
                     &session_id,

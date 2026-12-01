@@ -17,6 +17,19 @@ impl App {
         !self.session.current_session_id.is_empty()
     }
 
+    /// The thread whose agent requests may take the composer slot: the thread
+    /// the active tab shows (ADR-0288 `[INV-ASK-01]`). A Dashboard or Settings
+    /// tab shows none. A client with no tabs mounted (a bare harness) has only
+    /// the viewed session to go by.
+    pub(crate) fn ask_thread(&self) -> Option<String> {
+        if self.surfaces.surfaces.tabs().is_empty() {
+            return self
+                .has_session()
+                .then(|| self.session.current_session_id.clone());
+        }
+        self.surfaces.surfaces.active_thread_id()
+    }
+
     /// Whether `id` may be opened in the current environment.
     pub(crate) fn dialog_available(&self, id: DialogKind) -> bool {
         if id == DialogKind::HistorySearch && !self.is_composer_focused() {
@@ -648,28 +661,19 @@ impl App {
         // runs, and a borrow (`↑`/`↓` recall, Ctrl-R search) is only resolvable
         // through the stash while that borrow is still in place.
         self.hand_composer_to_current_thread();
-        if let Some((sid, origin)) = self.session.queue_exit_session.take() {
-            // Same symmetry as the dialog exit hook, and the same caveat:
-            // switching sessions while the queue modal is up hides it, so the
-            // pause that open set must be released — otherwise the departed
-            // session's queue never drains — but a pause the *user* asked for is
-            // theirs to keep (`[INV-OUTBOX-04]`).
-            if origin == QueuePauseOrigin::ModalAutoPause {
-                self.resume_queue(&sid);
-                self.send_intent(nuo_protocol::AgentRequest::QueuePaused {
-                    thread_id: sid,
-                    paused: false,
-                });
-            }
-        }
+        // Switching sessions while the queue editor is up ends it, so the pause
+        // its open set must be released — otherwise the departed session's
+        // queue never drains (`[INV-OUTBOX-04]`).
+        self.release_queue_editor_hold();
         if self.composer.input_history_persist {
             self.send_intent(nuo_protocol::AgentRequest::QueryInputHistory);
         }
-        // Session transitions isolate their effects to session-scoped dialogs
-        // (`[INV-SURFACE-05]`): archive the outgoing session's modal state,
-        // reinstate the incoming session's, and leave global dialog state (and
-        // the open global dialogs themselves) untouched.
-        self.surfaces.surfaces.unwind_session();
+        // The thread in view changed identity under its tab: its dialogs show
+        // projections of a thread that is gone, so they end, and the rest of the
+        // transition is isolated to the thread domain (`[INV-SURFACE-05]`):
+        // archive the outgoing session's dialog state, reinstate the incoming
+        // one's, and leave app dialogs — open or not — untouched.
+        self.surfaces.surfaces.unwind_thread();
         let incoming = self.session.current_session_id.clone();
         self.surfaces.surfaces.dialogs.switch_session(&incoming);
         self.surfaces
@@ -726,39 +730,88 @@ impl App {
         self.human.active_sheet = Some(kind);
     }
 
-    /// Clear all session-scoped view states on session change.
-    pub(crate) fn reset_session_views(&mut self) {
-        self.reset_view_state();
-        self.surfaces.surfaces.unwind_session();
-        let incoming = self.session.current_session_id.clone();
-        self.surfaces.surfaces.dialogs.switch_session(&incoming);
-        self.threads.focus_stack.clear();
-        self.session.session_detail = None;
-        self.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-            .info_detail = false;
-        self.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::ThreadsDialog>()
-            .info_scroll = 0;
-        self.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::ToolsDialog>()
-            .info_detail = false;
-        self.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::ToolsDialog>()
-            .info_scroll = 0;
-        self.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::ModelsDialog>()
-            .info_detail = false;
-        self.surfaces
-            .surfaces
-            .dlg_mut::<crate::shell::surfaces::ModelsDialog>()
-            .info_scroll = 0;
-        self.composer.session_history_backfill_cursor = 0;
+    /// Pause `thread_id`'s queue while its editor is on screen.
+    ///
+    /// M4: the editing-safety auto-pause is mirrored to the server queue
+    /// authority. Ownership is recorded so the release undoes *only* this
+    /// pause: a queue the user had already paused needs no release, because
+    /// that pause is not ours to undo (`[INV-OUTBOX-04]`).
+    pub(crate) fn hold_queue_for_editor(&mut self, thread_id: &str) {
+        let was_paused = self.is_queue_blocked(thread_id);
+        self.set_queue_blocked(thread_id, true);
+        if !was_paused {
+            self.send_intent(AgentRequest::QueuePaused {
+                thread_id: thread_id.to_string(),
+                paused: true,
+            });
+        }
+        self.session.queue_exit_session = Some((
+            thread_id.to_string(),
+            if was_paused {
+                QueuePauseOrigin::UserOwned
+            } else {
+                QueuePauseOrigin::ModalAutoPause
+            },
+        ));
+    }
+
+    /// Release the hold [`Self::hold_queue_for_editor`] took, if the editor
+    /// took one.
+    ///
+    /// The symmetric half of the open path — *only* when that auto-pause is
+    /// still the one in effect (`[INV-OUTBOX-04]`). Clearing only the local
+    /// latch used to leave the server paused forever: every later follow-up
+    /// queued up and never shipped, and the strip said "not blocked" the whole
+    /// time. Resuming unconditionally is the opposite defect: the user pauses
+    /// with `Ctrl+P`, closes the panel, and their pause is undone. Every way the
+    /// editor leaves the screen comes here — closed, its session replaced, or
+    /// parked with its thread (ADR-0288 `[INV-SURFACE-12]`).
+    pub(crate) fn release_queue_editor_hold(&mut self) {
+        if let Some((sid, origin)) = self.session.queue_exit_session.take()
+            && origin == QueuePauseOrigin::ModalAutoPause
+        {
+            self.resume_queue(&sid);
+            self.send_intent(AgentRequest::QueuePaused {
+                thread_id: sid,
+                paused: false,
+            });
+        }
+    }
+
+    /// The request that refreshes a thread dialog's projection for
+    /// `thread_id`, or `None` when it reads state the App already holds.
+    ///
+    /// Shared by opening a thread dialog and by restoring a parked one: the
+    /// App's per-thread caches follow the foreground, so a dialog coming back
+    /// with its thread is exactly as stale as one opened fresh
+    /// (ADR-0288 `[INV-SURFACE-12]`).
+    pub(crate) fn thread_dialog_refresh(
+        &mut self,
+        id: DialogKind,
+        thread_id: &str,
+    ) -> Option<AgentRequest> {
+        match id {
+            DialogKind::Permissions | DialogKind::Tools | DialogKind::Mcp | DialogKind::Skills => {
+                Some(AgentRequest::QueryThreadContext)
+            }
+            DialogKind::ThreadStats | DialogKind::SessionTrace
+                if self.telemetry.token_ledger.is_none() && self.threads.token_report.is_none() =>
+            {
+                Some(AgentRequest::QueryTokenUsage {
+                    thread_id: thread_id.to_string(),
+                })
+            }
+            DialogKind::SessionTree => Some(AgentRequest::QueryThreadTree),
+            // The plan is live process state, so it is fetched on every open
+            // rather than cached: a plan measured before the last request would
+            // answer a question about a prompt that no longer exists (ADR-0220 §3).
+            DialogKind::ContextPlan => {
+                self.threads.context_plan = None;
+                self.threads.context_plan_loaded = false;
+                Some(AgentRequest::QueryContextPlan)
+            }
+            _ => None,
+        }
     }
 
     /// Focus a browse dialog. Returns `true` on first open, and refuses to open
@@ -960,6 +1013,9 @@ impl App {
     }
 
     pub(crate) fn deactivate_scene(&mut self, scene: SceneKind) {
+        // A scene's sub-modes end with it, through their own close paths —
+        // before the router unwinds what is left (ADR-0288).
+        self.end_scene_surfaces();
         match scene {
             SceneKind::Dashboard => {
                 self.surfaces.host_prompting = false;
@@ -975,6 +1031,24 @@ impl App {
             // has nothing to tear down.
             SceneKind::CommandLog | SceneKind::Diff => {}
             SceneKind::Thread | SceneKind::Subagent => {}
+        }
+    }
+
+    /// End every scene-bound overlay through its own close path.
+    ///
+    /// The one scene surface, Ctrl-R history search, borrows the composer
+    /// line: the buffer holds its query and the user's draft waits in the
+    /// stash. Its close path hands the stash back. Ending it any other way —
+    /// structurally, from the router — leaves the query in the buffer, where
+    /// the next park or autosave takes it for the thread's draft. So the
+    /// scene's exit and the composer hand-off both end it here, *before* any
+    /// draft is parked (ADR-0288).
+    pub(crate) fn end_scene_surfaces(&mut self) {
+        for scene in SceneKind::ALL {
+            for kind in self.surfaces.surfaces.scene_dialogs(scene) {
+                self.deactivate_dialog(kind);
+                self.surfaces.surfaces.dismiss_dialog(kind);
+            }
         }
     }
 
@@ -1050,24 +1124,8 @@ impl App {
                 .dlg_mut::<crate::shell::surfaces::ContextPlanDialog>()
                 .body_open = false;
         }
-        if id == DialogKind::Queue
-            && let Some((sid, origin)) = self.session.queue_exit_session.take()
-            && origin == QueuePauseOrigin::ModalAutoPause
-        {
-            // The open path sent `QueuePaused(true)`; the exit hook is its
-            // symmetric half — *only* when that auto-pause is still the one in
-            // effect (`[INV-OUTBOX-04]`). Clearing only the local latch used to
-            // leave the server paused forever: every later follow-up queued up
-            // and never shipped, and the strip said "not blocked" the whole
-            // time. Resuming unconditionally is the opposite defect: the user
-            // pauses with `Ctrl+P`, closes the panel, and their pause is undone.
-            // So both are released here, and only what this open set is
-            // released — for every close path (Esc, outside click, tab switch).
-            self.resume_queue(&sid);
-            self.send_intent(AgentRequest::QueuePaused {
-                thread_id: sid,
-                paused: false,
-            });
+        if id == DialogKind::Queue {
+            self.release_queue_editor_hold();
         }
         if id == DialogKind::HistorySearch {
             self.restore_stashed_draft();

@@ -6,117 +6,115 @@ expression: artifact
   DEVELOPER  Refactor color tokens                                                  ~/projects/nuo
 
   › round 1                                                                                  14:52
-               Thread Stats
 
-    Audit th   Context Window
+               Thread Stats
+    Audit th
+               Context Window
                Used Tokens       48,200 tokens (24.1%)
-               Capacity          200,000 tokens
-  › turn 1     Utilization       [█████░░░░░░░░░░░░░░░]  24.1%                               14:52
-               Draft Input       ~140 tokens
-    Updated
-               Thread Token Totals
-  + Edit cra   Grand Total       62.4k (62,400)
-  + Run git    Input (Prompt)    48,200 tokens
-  + Run carg   Output (Completion)  14,200 tokens
-  + Search "   Cache Read        31,400 tokens (65.1% hit rate)
-               Cache Written     9,800 tokens
-  › turn 2                                                                                   14:52
-               Streaming Performance
-  + Run carg   Streaming Rate    –
-  + Edit tex     Tokens / Span   –
-               TTFT (median)     –
-               Total Duration    0ms                                                  ▼
+  › turn 1     Capacity          200,000 tokens                                              14:52
+               Utilization       [█████░░░░░░░░░░░░░░░]  24.1%
+    Updated    Draft Input       ~140 tokens
+
+  + Edit cra   Thread Token Totals
+  + Run git    Grand Total       62.4k (62,400)
+  + Run carg   Input (Prompt)    48,200 tokens
+  + Search "   Output (Completion)  14,200 tokens
+               Cache Read        31,400 tokens (65.1% hit rate)
+  › turn 2     Cache Written     9,800 tokens                                                14:52
+
+  + Run carg   Streaming Performance
+  + Edit tex   Streaming Rate    –
+                 Tokens / Span   –
+               TTFT (median)     –                                                    ▼
   ● running                                                                              interrupt
                ↑↓ scroll  t trace  Esc close
 
 styles (cells):
-     1  fg:#0B0D0C bg:#070808
-     1  fg:#0F0F0C bg:#090A09 bold
-     1  fg:#181D18 bg:#070808
-     1  fg:#191E1C bg:#131816 bold
-     1  fg:#231F15 bg:#090A09 bold
-     1  fg:#242D24 bg:#070808
-     1  fg:#2A2E2D bg:#131816 bold
+     1  fg:#161A17 bg:#0E0F0F
+     1  fg:#1E1D18 bg:#111312 bold
     10  fg:#2F322F bg:#040404 bold
     11  fg:#2F322F bg:#0C0C0C
-     1  fg:#303D31 bg:#070808
-     1  fg:#372E1E bg:#090A09 bold
+     1  fg:#2F3A30 bg:#0E0F0F
+     1  fg:#313B38 bg:#26302C bold
      2  fg:#3B3D50 bg:#040404
-     1  fg:#3B3F3F bg:#131816 bold
-    10  fg:#3B4A3B bg:#070808
     18  fg:#3C3F3B bg:#040404
     20  fg:#3C3F3B bg:#040404 bold
-     3  fg:#3C3F3B bg:#050505
-     2  fg:#3C3F3B bg:#050505 bold
-     2  fg:#3C3F3B bg:#070808
-    13  fg:#3C3F3B bg:#090A09
     25  fg:#404D4E bg:#040404 bold
+     1  fg:#453D2A bg:#111312 bold
      9  fg:#475149 bg:#0C0C0C bold
-     1  fg:#4A3E27 bg:#090A09 bold
-     1  fg:#4C4F50 bg:#131816 bold
+     1  fg:#485948 bg:#0E0F0F
     10  fg:#4D5069 bg:#040404 bold
-     1  fg:#4E5069 bg:#131816 bold
-     1  fg:#4E5168 bg:#131816 bold
     10  fg:#4F534E bg:#040404
-     5  fg:#4F534E bg:#050505
-     1  fg:#525465 bg:#131816 bold
      8  fg:#535952 bg:#090B0A
-     1  fg:#575A61 bg:#131816 bold
-     1  fg:#5A5D5E bg:#131816 bold
+     1  fg:#545C5A bg:#26302C bold
     10  fg:#5B4B2F bg:#040404 bold
-    10  fg:#5B4B2F bg:#090A09 bold
-     5  fg:#5B5D5E bg:#131816 bold
-   255  fg:#5E635E bg:#0E0F0F
+   237  fg:#5E635E bg:#0E0F0F
     10  fg:#5F3834 bg:#040404 bold
-     4  fg:#5F3834 bg:#050505 bold
     21  fg:#5F615B bg:#0C0C0C bold
-     2  fg:#5F615B bg:#131816 bold
+     1  fg:#607961 bg:#0E0F0F
      8  fg:#6B6B67 bg:#040404
      7  fg:#6B6B67 bg:#040404 bold
      3  fg:#6B6B67 bg:#0C0C0C
-    35  fg:#759475 bg:#0E0F0F
-    41  fg:#777D75 bg:#0E0F0F
+     1  fg:#6D5C3C bg:#111312 bold
+    45  fg:#759475 bg:#0E0F0F
+     1  fg:#767D7D bg:#26302C bold
+     3  fg:#777D75 bg:#090A0A
+     2  fg:#777D75 bg:#090A0A bold
+    40  fg:#777D75 bg:#0E0F0F
+    13  fg:#777D75 bg:#111312
     66  fg:#8EA191 bg:#0E0F0F bold
+     1  fg:#947B4E bg:#111312 bold
+     1  fg:#989E9F bg:#26302C bold
+     1  fg:#9BA0D1 bg:#26302C bold
+     1  fg:#9CA1D0 bg:#26302C bold
+     5  fg:#9EA69B bg:#090A0A
     23  fg:#9EA69B bg:#0E0F0F
+     1  fg:#A3A8CA bg:#26302C bold
+     1  fg:#AEB3C2 bg:#26302C bold
+     1  fg:#B4B9BC bg:#26302C bold
+    10  fg:#B5955D bg:#111312 bold
+     5  fg:#B5BABC bg:#26302C bold
+     4  fg:#BE6F68 bg:#090A0A bold
+     2  fg:#BEC2B5 bg:#26302C bold
     56  fg:#D5D5CD bg:#0E0F0F
     14  fg:#D5D5CD bg:#0E0F0F bold
      6  fg:#E2E4DC bg:#0E0F0F bold
-   786  fg:reset bg:#040404
-    27  fg:reset bg:#050505
+   862  fg:reset bg:#040404
+    27  fg:reset bg:#090A0A
     52  fg:reset bg:#090B0A
     56  fg:reset bg:#0C0C0C
-  1311  fg:reset bg:#0E0F0F
-    17  fg:reset bg:#777D75
+  1258  fg:reset bg:#0E0F0F
+    15  fg:reset bg:#777D75
 
 backgrounds:
-A=bg:#040404  B=bg:#050505  C=bg:#070808  D=bg:#090A09  E=bg:#090B0A  F=bg:#0C0C0C  G=bg:#0E0F0F  H=bg:#131816  I=bg:#777D75
-0: B2 H16 D16 C16 D11 B39
-1: F100
+A=bg:#040404  B=bg:#090A0A  C=bg:#090B0A  D=bg:#0C0C0C  E=bg:#0E0F0F  F=bg:#111312  G=bg:#26302C  H=bg:#777D75
+0: B2 G16 F16 E16 F11 B39
+1: D100
 2: A100
-3: A12 G76 A12
-4: A12 G76 A12
-5: A2 E10 G76 E10 A2
-6: A2 E10 G74 I1 G1 E10 A2
-7: A2 E10 G74 I1 G1 E10 A2
-8: A12 G74 I1 G1 A12
-9: A12 G74 I1 G1 A12
-10: A12 G74 I1 G1 A12
-11: A12 G74 I1 G1 A12
-12: A12 G74 I1 G1 A12
-13: A12 G74 I1 G1 A12
-14: A12 G74 I1 G1 A12
-15: A12 G74 I1 G1 A12
-16: A12 G74 I1 G1 A12
-17: A12 G74 I1 G1 A12
-18: A12 G74 I1 G1 A12
-19: A12 G74 I1 G1 A12
-20: A12 G74 I1 G1 A12
-21: A12 G74 I1 G1 A12
-22: A12 G74 I1 G1 A12
-23: A12 G76 A12
-24: A12 G76 A12
-25: A12 G76 A12
-26: A12 G76 A12
+3: A100
+4: A12 E76 A12
+5: A2 C10 E76 C10 A2
+6: A2 C10 E76 C10 A2
+7: A2 C10 E74 H1 E1 C10 A2
+8: A12 E74 H1 E1 A12
+9: A12 E74 H1 E1 A12
+10: A12 E74 H1 E1 A12
+11: A12 E74 H1 E1 A12
+12: A12 E74 H1 E1 A12
+13: A12 E74 H1 E1 A12
+14: A12 E74 H1 E1 A12
+15: A12 E74 H1 E1 A12
+16: A12 E74 H1 E1 A12
+17: A12 E74 H1 E1 A12
+18: A12 E74 H1 E1 A12
+19: A12 E74 H1 E1 A12
+20: A12 E74 H1 E1 A12
+21: A12 E74 H1 E1 A12
+22: A12 E76 A12
+23: A12 E76 A12
+24: A12 E76 A12
+25: A12 E76 A12
+26: A12 E76 A12
 27: A100
 28: A100
 29: A100

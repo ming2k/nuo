@@ -801,8 +801,17 @@ pub(crate) async fn handle_permission_submit(
             parent_call_id,
         });
         if decision == nuo_protocol::PermissionDecision::Reject {
-            let queued: Vec<nuo_tool::PermissionRequest> =
-                app.human.pending_permissions.drain(..).collect();
+            // Rejecting settles this thread's concurrent batch — never another
+            // thread's pending tool calls (ADR-0288 `[INV-ASK-01]`).
+            let owner = app
+                .human
+                .pending_permissions
+                .thread_of(&request_id)
+                .map(str::to_string);
+            app.human.pending_permissions.remove(&request_id);
+            let queued: Vec<nuo_tool::PermissionRequest> = owner
+                .map(|owner| app.human.pending_permissions.drain_thread(&owner))
+                .unwrap_or_default();
             for pending in queued {
                 let parent_call_id = app.human.subagent_permission_parent.remove(&pending.id);
                 app.send_intent(AgentRequest::PermissionReply {
@@ -814,8 +823,13 @@ pub(crate) async fn handle_permission_submit(
             app.human.pending_permission = None;
             app.pop_transient_surface();
         } else {
-            app.human.pending_permissions.retain(|r| r.id != request_id);
-            app.human.pending_permission = app.human.pending_permissions.front().cloned();
+            app.human.pending_permissions.remove(&request_id);
+            let viewed = app.ask_thread();
+            app.human.pending_permission = app
+                .human
+                .pending_permissions
+                .front_for(viewed.as_deref())
+                .cloned();
             if app.human.pending_permission.is_none() {
                 app.pop_transient_surface();
             }
@@ -868,8 +882,15 @@ pub(crate) mod question_effects {
                     });
                 }
                 crate::shell::question_model::QuestionEffect::Closed { request_id } => {
-                    app.human.pending_questions.retain(|r| r.id != *request_id);
-                    if app.human.pending_questions.is_empty() {
+                    app.human.pending_questions.remove(request_id);
+                    app.human.parked_questions.remove(request_id);
+                    let viewed = app.ask_thread();
+                    if app
+                        .human
+                        .pending_questions
+                        .front_for(viewed.as_deref())
+                        .is_none()
+                    {
                         app.human.question = None;
                         // The sheet is composer-slot state,
                         // not router foreground identity: unmount it via

@@ -6,6 +6,7 @@ expression: artifact
 
 
 
+
             Threads
 
             Palette-native in-flight colors [⠼ RUNNING] [▼ ⑂ 1] [current]            now
@@ -50,11 +51,11 @@ A=bg:#070808  B=bg:#0E0F0F  C=bg:#8EA191
 0: A100
 1: A100
 2: A100
-3: A9 B82 A9
+3: A100
 4: A9 B82 A9
 5: A9 B82 A9
-6: A9 B3 C76 B3 A9
-7: A9 B82 A9
+6: A9 B82 A9
+7: A9 B3 C76 B3 A9
 8: A9 B82 A9
 9: A9 B82 A9
 10: A9 B82 A9
@@ -73,7 +74,7 @@ A=bg:#070808  B=bg:#0E0F0F  C=bg:#8EA191
 23: A9 B82 A9
 24: A9 B82 A9
 25: A9 B82 A9
-26: A100
+26: A9 B82 A9
 27: A100
 28: A100
 29: A100

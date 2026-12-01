@@ -332,16 +332,23 @@ pub(crate) enum AppMutation {
         round: u64,
     },
 
-    // Human-in-the-loop queues.
+    // Human-in-the-loop queues. Every request names the thread whose agent
+    // raised it (ADR-0288 `[INV-ASK-01]`).
     QueuePermission {
+        thread_id: String,
         request: PermissionRequest,
         parent_call_id: Option<String>,
     },
     QueueQuestion {
+        thread_id: String,
         request: UserQuestionRequest,
         parent_call_id: Option<String>,
     },
-    QueueInput(InputRequest),
+    QueueInput {
+        thread_id: String,
+        request: InputRequest,
+    },
+    /// The server withdrew every pending permission request, in every thread.
     ClearPermissions,
 
     // Background task mutations (thread-scoped TaskBar authority).

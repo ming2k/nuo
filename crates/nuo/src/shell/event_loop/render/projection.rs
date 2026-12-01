@@ -312,7 +312,7 @@ pub(crate) fn project_carousel_active(app: &App) -> bool {
 /// 4. [`TabStatus::Succeeded`] — unseen clean round completion recorded in the
 ///    background.
 /// 5. [`TabStatus::Idle`] — resting, or terminal outcome already viewed.
-fn project_thread_tab_status(app: &App, thread_id: &str, viewed_session_id: &str) -> TabStatus {
+fn project_thread_tab_status(app: &App, thread_id: &str) -> TabStatus {
     let host_status = app
         .session
         .host_sessions
@@ -327,12 +327,13 @@ fn project_thread_tab_status(app: &App, thread_id: &str, viewed_session_id: &str
     //    looking at another tab. Without it a background tab that owes a security
     //    decision would paint as idle — the one state that promises there is
     //    nothing to do.
-    let viewed_awaiting_human = thread_id == viewed_session_id
-        && (app.human.pending_permission.is_some()
-            || app.human.question.is_some()
-            || app.human.pending_input.is_some());
+    //
+    //    A pending agent request is read from the thread-bound queues, not the
+    //    mounted sheet: a background thread's request is exactly the one no
+    //    sheet shows, and its tab is where it waits (ADR-0288 `[INV-ASK-01]`).
+    let owes_answer = app.human.owes(thread_id);
     let owes_trust_review = inst.is_some_and(|t| t.trust_review.is_some());
-    if viewed_awaiting_human
+    if owes_answer
         || owes_trust_review
         || matches!(
             host_status,
@@ -438,14 +439,13 @@ fn resolve_thread_tab_title(
 fn project_thread_scene_tab(
     app: &App,
     tab: &ClientTab,
-    viewed_session_id: &str,
     untitled_ordinal: usize,
 ) -> TabBarItem<'static> {
     let Some(thread_id) = tab.thread_id() else {
         return TabBarItem::new(untitled_thread_tab_label(untitled_ordinal));
     };
     let title = resolve_thread_tab_title(app, tab, thread_id, untitled_ordinal);
-    let status = project_thread_tab_status(app, thread_id, viewed_session_id);
+    let status = project_thread_tab_status(app, thread_id);
     TabBarItem::with_status(title, status)
 }
 
@@ -456,7 +456,6 @@ fn project_thread_scene_tab(
 fn project_subagent_scene_tab(
     app: &App,
     tab: &ClientTab,
-    viewed_session_id: &str,
     untitled_ordinal: usize,
 ) -> TabBarItem<'static> {
     let Some(thread_id) = tab.thread_id() else {
@@ -473,7 +472,7 @@ fn project_subagent_scene_tab(
     });
     let title = subagent_title
         .unwrap_or_else(|| resolve_thread_tab_title(app, tab, thread_id, untitled_ordinal));
-    let status = project_thread_tab_status(app, thread_id, viewed_session_id);
+    let status = project_thread_tab_status(app, thread_id);
     TabBarItem::with_status(title, status)
 }
 
@@ -482,10 +481,9 @@ fn project_subagent_scene_tab(
 fn project_command_log_scene_tab(
     app: &App,
     tab: &ClientTab,
-    viewed_session_id: &str,
     untitled_ordinal: usize,
 ) -> TabBarItem<'static> {
-    project_thread_scene_tab(app, tab, viewed_session_id, untitled_ordinal)
+    project_thread_scene_tab(app, tab, untitled_ordinal)
 }
 
 /// Diff drill-in scene projector: retains the owning thread container's
@@ -493,10 +491,9 @@ fn project_command_log_scene_tab(
 fn project_diff_scene_tab(
     app: &App,
     tab: &ClientTab,
-    viewed_session_id: &str,
     untitled_ordinal: usize,
 ) -> TabBarItem<'static> {
-    project_thread_scene_tab(app, tab, viewed_session_id, untitled_ordinal)
+    project_thread_scene_tab(app, tab, untitled_ordinal)
 }
 
 /// Dashboard scene projector: owns its own TabBar slot representation.
@@ -512,20 +509,13 @@ fn project_settings_scene_tab() -> TabBarItem<'static> {
 fn project_tab_item_with_ordinal(
     app: &App,
     tab: &ClientTab,
-    viewed_session_id: &str,
     untitled_ordinal: usize,
 ) -> TabBarItem<'static> {
     match tab.current_scene() {
-        SceneKind::Thread => {
-            project_thread_scene_tab(app, tab, viewed_session_id, untitled_ordinal)
-        }
-        SceneKind::Subagent => {
-            project_subagent_scene_tab(app, tab, viewed_session_id, untitled_ordinal)
-        }
-        SceneKind::CommandLog => {
-            project_command_log_scene_tab(app, tab, viewed_session_id, untitled_ordinal)
-        }
-        SceneKind::Diff => project_diff_scene_tab(app, tab, viewed_session_id, untitled_ordinal),
+        SceneKind::Thread => project_thread_scene_tab(app, tab, untitled_ordinal),
+        SceneKind::Subagent => project_subagent_scene_tab(app, tab, untitled_ordinal),
+        SceneKind::CommandLog => project_command_log_scene_tab(app, tab, untitled_ordinal),
+        SceneKind::Diff => project_diff_scene_tab(app, tab, untitled_ordinal),
         SceneKind::Dashboard => project_dashboard_scene_tab(),
         SceneKind::Settings => project_settings_scene_tab(),
     }
@@ -537,11 +527,7 @@ fn project_tab_item_with_ordinal(
 /// Pure per-frame projection — never persisted and never computed inside
 /// `draw_tab_bar`. Each [`SceneKind`] owns its own title and transient status.
 #[cfg(test)]
-pub(crate) fn project_tab_item(
-    app: &App,
-    tab: &ClientTab,
-    viewed_session_id: &str,
-) -> TabBarItem<'static> {
+pub(crate) fn project_tab_item(app: &App, tab: &ClientTab) -> TabBarItem<'static> {
     let mut untitled_ordinal = 0usize;
     for candidate in app.surfaces.surfaces.tabs() {
         if std::ptr::eq(candidate, tab)
@@ -555,12 +541,12 @@ pub(crate) fn project_tab_item(
             untitled_ordinal += 1;
         }
     }
-    project_tab_item_with_ordinal(app, tab, viewed_session_id, untitled_ordinal)
+    project_tab_item_with_ordinal(app, tab, untitled_ordinal)
 }
 
 /// Project all open tab containers into ordered [`TabBarItem`] slots aligned
 /// 1:1 with `app.surfaces.surfaces.tabs()`.
-pub(crate) fn project_tab_items(app: &App, viewed_session_id: &str) -> Vec<TabBarItem<'static>> {
+pub(crate) fn project_tab_items(app: &App) -> Vec<TabBarItem<'static>> {
     let mut untitled_count = 0usize;
     app.surfaces
         .surfaces
@@ -576,7 +562,7 @@ pub(crate) fn project_tab_items(app: &App, viewed_session_id: &str) -> Vec<TabBa
             } else {
                 0
             };
-            project_tab_item_with_ordinal(app, tab, viewed_session_id, ordinal)
+            project_tab_item_with_ordinal(app, tab, ordinal)
         })
         .collect()
 }
@@ -584,8 +570,8 @@ pub(crate) fn project_tab_items(app: &App, viewed_session_id: &str) -> Vec<TabBa
 /// Project one open tab's transient live status (test convenience wrapper over
 /// [`project_tab_item`]).
 #[cfg(test)]
-pub(super) fn project_tab_status(app: &App, tab: &ClientTab, viewed_session_id: &str) -> TabStatus {
-    project_tab_item(app, tab, viewed_session_id).status
+pub(super) fn project_tab_status(app: &App, tab: &ClientTab) -> TabStatus {
+    project_tab_item(app, tab).status
 }
 
 /// The TabBar's client-global projection for this frame (ADR-0223, ADR-0245).

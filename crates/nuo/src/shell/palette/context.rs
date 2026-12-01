@@ -76,10 +76,7 @@ impl PaletteContext {
         let responding = app.viewed_chrome().responding;
         let router = &app.surfaces.surfaces;
         let active_tab = router.active_tab_index();
-        let projected = crate::shell::event_loop::render::project_tab_items(
-            app,
-            &app.session.current_session_id,
-        );
+        let projected = crate::shell::event_loop::render::project_tab_items(app);
         let tabs = router
             .tabs()
             .iter()

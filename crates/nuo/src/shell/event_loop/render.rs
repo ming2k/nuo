@@ -81,11 +81,12 @@ fn compose_frame(
         // a scene that is not the chat pane *is* its own whole viewport.
         let mut surface = draw_scene(app, f, viewed_session_id, ui, &mut layout_map);
         if let Some(overlay) = app.surfaces.surfaces.active_overlay() {
-            ui.mount(UiKey::Backdrop, f.area());
+            let blocked = blocked_extent(overlay, ui, f.area());
+            ui.mount(UiKey::Backdrop, blocked);
             // A fullscreen scene owns the whole terminal directly, so its overlay
             // floats on the scene's own page — never on a thread frame's lifted one.
             let scene_theme = app.surfaces.theme;
-            render::recess_backdrop(f, Recess::Dim, &scene_theme);
+            render::recess_backdrop(f, blocked, Recess::Dim, &scene_theme);
             surface = SurfaceDraw {
                 modal_rect: draw_active_overlay(
                     app,
@@ -441,7 +442,7 @@ fn draw_stage_surface(
     // borrow of `app` for `view_messages`, and the TabBar hover fact is a
     // single frame-stable value rather than something to re-read per widget.
     let tab_hover = tab_hover_projection(app);
-    let tab_items = project_tab_items(app, viewed_session_id);
+    let tab_items = project_tab_items(app);
     let tab_bar_props = render::TabBarProps {
         items: &tab_items,
         active_tab: app.surfaces.surfaces.active_tab_index(),
@@ -1201,6 +1202,22 @@ fn draw_completion_popup(
     }
 }
 
+/// What `overlay` blocks, and therefore what recedes behind it (ADR-0288
+/// `[INV-SURFACE-11]`): the whole frame for an app surface; for a thread or
+/// scene surface, the tab body beneath the tab strip mounted this frame, so the
+/// strip stays at full contrast exactly where it stays live.
+fn blocked_extent(
+    overlay: OverlaySurface,
+    ui: &crate::shell::ui::ComponentTree,
+    frame: graticule::Rect,
+) -> graticule::Rect {
+    if overlay.scope().is_app_modal() {
+        return frame;
+    }
+    // This frame's strip (the pending scene), not the last presented one.
+    render::tab_body(frame, ui.clip_of(UiKey::TabBar))
+}
+
 /// Recess the live stage surface and dispatch to the active overlay.
 fn draw_recessed_surface(
     app: &mut App,
@@ -1210,22 +1227,18 @@ fn draw_recessed_surface(
     layout_map: &mut LayoutMap,
     transcript: &render::StageRender,
 ) -> SurfaceDraw {
-    let has_overlay = app.surfaces.surfaces.active_overlay().is_some();
-    let recess = if app.surfaces.surfaces.active_overlay()
-        == Some(OverlaySurface::Dialog(DialogKind::HistorySearch))
-    {
-        Recess::None
-    } else if has_overlay {
-        Recess::Dim
-    } else {
-        Recess::None
+    let overlay = app.surfaces.surfaces.active_overlay();
+    let recess = match overlay {
+        None | Some(OverlaySurface::Dialog(DialogKind::HistorySearch)) => Recess::None,
+        Some(_) => Recess::Dim,
     };
-    ui.mount(UiKey::Backdrop, f.area());
+    let blocked = overlay.map_or(f.area(), |o| blocked_extent(o, ui, f.area()));
+    ui.mount(UiKey::Backdrop, blocked);
     // The recess pass operates on the frame that is already painted, so it takes the
     // frame's own contract: on a lifted frame the dim factor is unchanged (it is not a
     // colour) but a takeover fills with the lifted backdrop, so the two never disagree
     // about which page level the modal replaced.
-    render::recess_backdrop(f, recess, transcript.paint.theme());
+    render::recess_backdrop(f, blocked, recess, transcript.paint.theme());
 
     if let Some(overlay) = app.surfaces.surfaces.active_overlay() {
         let activity_height =
@@ -1491,7 +1504,7 @@ fn draw_scene(
     // borrow of `app` (the diff viewer's state, the composer), and the hover
     // fact is one frame-stable value shared by every page renderer.
     let tab_hover = tab_hover_projection(app);
-    let tab_items = project_tab_items(app, viewed_session_id);
+    let tab_items = project_tab_items(app);
     let server_lifecycle = select_server_lifecycle_status(
         app.link.link_down,
         &app.link.phase,

@@ -20,7 +20,7 @@ use nuo::shell::overlays::skills::draw_skills_modal;
 use nuo::shell::overlays::toast::{draw_armed_toast, draw_copy_toast, draw_notice_toast};
 use nuo::shell::overlays::tools::draw_tools_modal;
 use nuo::shell::render::{
-    FocusPlane, StageRender, TranscriptProps, draw_transcript, recess_backdrop,
+    FocusPlane, StageRender, TranscriptProps, draw_transcript, recess_backdrop, tab_body,
 };
 use nuo::shell::ui::ComponentTree;
 use nuo_protocol::NoticeSeverity;
@@ -85,7 +85,7 @@ pub fn permission_sheet(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
 pub fn question_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     let fixture = StageFixture::running();
     let render = paint_transcript(frame, &fixture, ctx, StageParams::default());
-    recess_backdrop(frame, Recess::Dim, ctx.theme);
+    recess_backdrop(frame, frame.area(), Recess::Dim, ctx.theme);
 
     let mut hit_map = ComponentTree::default();
     hit_map.begin(frame.area());
@@ -168,7 +168,7 @@ pub fn ask_user(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
             height_cache: None,
         },
     );
-    recess_backdrop(frame, Recess::Dim, ctx.theme);
+    recess_backdrop(frame, frame.area(), Recess::Dim, ctx.theme);
     let mut ui = ComponentTree::default();
     ui.begin(frame.area());
     let request = ask_user_request();
@@ -216,9 +216,7 @@ pub fn threads_picker(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
 /// The follow-up queue while paused: three staged items, one of them a steer,
 /// over a recessed transcript.
 pub fn queue(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    let fixture = StageFixture::running();
-    let _ = paint_transcript(frame, &fixture, ctx, StageParams::default());
-    recess_backdrop(frame, Recess::Dim, ctx.theme);
+    recessed_tab_body(frame, ctx);
     let items = queue_items();
     let mut scroll = 0usize;
     draw_queue_modal(
@@ -237,9 +235,7 @@ pub fn queue(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
 /// The context-plan inspector: four declared sources in emission order, one of
 /// them inactive, plus the drift line that says which block moved.
 pub fn context_plan(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    let fixture = StageFixture::running();
-    let _ = paint_transcript(frame, &fixture, ctx, StageParams::default());
-    recess_backdrop(frame, Recess::Dim, ctx.theme);
+    recessed_tab_body(frame, ctx);
     let plan = context_plan_fixture();
     let selection = SelectionState::default();
     let mut layout_map = LayoutMap::new();
@@ -409,7 +405,7 @@ fn question_request() -> UserQuestionRequest {
 /// The Tools pane of the thread-context dialog: every installed tool with its
 /// source, risk and enabled state.
 pub fn tools_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    recessed(frame, ctx);
+    recessed_tab_body(frame, ctx);
     let snapshot = thread_context_snapshot();
     let mut scroll = 0usize;
     let mut info_scroll = 0usize;
@@ -428,7 +424,7 @@ pub fn tools_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
 /// The MCP pane: one connected server with its tools, one that failed to
 /// handshake (whose failure line is the point of the pane).
 pub fn mcp_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    recessed(frame, ctx);
+    recessed_tab_body(frame, ctx);
     let snapshot = thread_context_snapshot();
     let mut scroll = 0usize;
     let _ = draw_mcp_modal(frame, Some(&snapshot), 0, &mut scroll, true, ctx.theme);
@@ -436,7 +432,7 @@ pub fn mcp_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
 
 /// The Skills pane with one row expanded into its detail body.
 pub fn skills_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    recessed(frame, ctx);
+    recessed_tab_body(frame, ctx);
     let snapshot = thread_context_snapshot();
     let mut scroll = 0usize;
     let _ = draw_skills_modal(frame, Some(&snapshot), 0, Some(0), &mut scroll, ctx.theme);
@@ -444,7 +440,7 @@ pub fn skills_modal(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
 
 /// The Permissions pane: the cached "always allow" rules, each revocable.
 pub fn permissions_manager(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
-    recessed(frame, ctx);
+    recessed_tab_body(frame, ctx);
     let snapshot = thread_context_snapshot();
     let mut scroll = 0usize;
     let _ = draw_permissions_manager(frame, Some(&snapshot), 0, &mut scroll, ctx.theme);
@@ -488,9 +484,19 @@ pub fn toast_copy(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     );
 }
 
-/// Paint a recessed transcript for a modal that owns the frame.
+/// Paint the transcript under an **app** dialog and recess all of it: an app
+/// surface blocks the whole frame, tab strip included (ADR-0288).
 fn recessed(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
     let fixture = StageFixture::running();
     let _ = paint_transcript(frame, &fixture, ctx, StageParams::default());
-    recess_backdrop(frame, Recess::Dim, ctx.theme);
+    recess_backdrop(frame, frame.area(), Recess::Dim, ctx.theme);
+}
+
+/// Paint the transcript under a **thread** dialog and recess only the tab body:
+/// the tab strip above stays live, so it stays at full contrast (ADR-0288).
+fn recessed_tab_body(frame: &mut Frame<'_>, ctx: &SceneCtx<'_>) {
+    let fixture = StageFixture::running();
+    let render = paint_transcript(frame, &fixture, ctx, StageParams::default());
+    let body = tab_body(frame.area(), render.tab_bar_rect);
+    recess_backdrop(frame, body, Recess::Dim, ctx.theme);
 }

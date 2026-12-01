@@ -93,6 +93,16 @@ impl SceneKind {
     pub fn is_chat_pane(self) -> bool {
         matches!(self, Self::Thread | Self::Subagent)
     }
+
+    /// Whether this scene is a reading of a thread, i.e. a scene a thread tab
+    /// hosts (`[INV-SCENE-04]`). The one statement of that set: tab container
+    /// discipline and thread-surface availability (ADR-0288) both ask it.
+    pub fn belongs_to_thread(self) -> bool {
+        match self {
+            Self::Thread | Self::Subagent | Self::CommandLog | Self::Diff => true,
+            Self::Dashboard | Self::Settings => false,
+        }
+    }
 }
 
 /// Discriminator for a client tab container.
@@ -197,10 +207,7 @@ impl ClientTab {
     /// Whether this tab container accepts `scene` under `[INV-SCENE-04]` (ADR-0075).
     pub fn accepts_scene(&self, scene: SceneKind) -> bool {
         match &self.kind {
-            TabKind::Thread(_) => matches!(
-                scene,
-                SceneKind::Thread | SceneKind::Subagent | SceneKind::CommandLog | SceneKind::Diff
-            ),
+            TabKind::Thread(_) => scene.belongs_to_thread(),
             TabKind::Dashboard => matches!(scene, SceneKind::Dashboard),
             TabKind::Settings => matches!(scene, SceneKind::Settings),
         }

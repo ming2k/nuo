@@ -29,84 +29,83 @@ expression: artifact
   ● running [14s]                                                                Esc Esc interrupt
 
 styles (cells):
-     1  fg:#0B0D0C bg:#070808
-     1  fg:#0F0F0C bg:#090A09 bold
-     1  fg:#181D18 bg:#070808
-     1  fg:#191E1C bg:#131816 bold
-     1  fg:#231F15 bg:#090A09 bold
-     1  fg:#242D24 bg:#070808
-     1  fg:#2A2E2D bg:#131816 bold
+     1  fg:#161A17 bg:#0E0F0F
+     1  fg:#1E1D18 bg:#111312 bold
     12  fg:#2F322F bg:#040404 bold
     11  fg:#2F322F bg:#0C0C0C
-     1  fg:#303D31 bg:#070808
-     1  fg:#372E1E bg:#090A09 bold
+     1  fg:#2F3A30 bg:#0E0F0F
+     1  fg:#313B38 bg:#26302C bold
      2  fg:#3B3D50 bg:#040404
-     1  fg:#3B3F3F bg:#131816 bold
-    10  fg:#3B4A3B bg:#070808
     46  fg:#3C3F3B bg:#040404
     46  fg:#3C3F3B bg:#040404 bold
-     3  fg:#3C3F3B bg:#050505
-     2  fg:#3C3F3B bg:#050505 bold
-     2  fg:#3C3F3B bg:#070808
-    13  fg:#3C3F3B bg:#090A09
     25  fg:#404D4E bg:#040404 bold
+     1  fg:#453D2A bg:#111312 bold
      9  fg:#475149 bg:#0C0C0C bold
-     1  fg:#4A3E27 bg:#090A09 bold
-     1  fg:#4C4F50 bg:#131816 bold
+     1  fg:#485948 bg:#0E0F0F
     21  fg:#4D5069 bg:#040404 bold
-     1  fg:#4E5069 bg:#131816 bold
-     1  fg:#4E5168 bg:#131816 bold
     10  fg:#4F534E bg:#040404
-     5  fg:#4F534E bg:#050505
-     1  fg:#525465 bg:#131816 bold
     76  fg:#535952 bg:#090B0A
-     1  fg:#575A61 bg:#131816 bold
-     1  fg:#5A5D5E bg:#131816 bold
+     1  fg:#545C5A bg:#26302C bold
     12  fg:#5B4B2F bg:#040404 bold
-    10  fg:#5B4B2F bg:#090A09 bold
-     5  fg:#5B5D5E bg:#131816 bold
     12  fg:#5F3834 bg:#040404 bold
-     4  fg:#5F3834 bg:#050505 bold
     21  fg:#5F615B bg:#0C0C0C bold
-     2  fg:#5F615B bg:#131816 bold
+     1  fg:#607961 bg:#0E0F0F
      6  fg:#655337 bg:#040404 bold
     10  fg:#6B6B67 bg:#040404
      7  fg:#6B6B67 bg:#040404 bold
      3  fg:#6B6B67 bg:#0C0C0C
-    26  fg:#777D75 bg:#0E0F0F
+     1  fg:#6D5C3C bg:#111312 bold
+    10  fg:#759475 bg:#0E0F0F
+     1  fg:#767D7D bg:#26302C bold
+     3  fg:#777D75 bg:#090A0A
+     2  fg:#777D75 bg:#090A0A bold
+    28  fg:#777D75 bg:#0E0F0F
+    13  fg:#777D75 bg:#111312
     11  fg:#8EA191 bg:#0E0F0F bold
+     1  fg:#947B4E bg:#111312 bold
+     1  fg:#989E9F bg:#26302C bold
+     1  fg:#9BA0D1 bg:#26302C bold
+     1  fg:#9CA1D0 bg:#26302C bold
+     5  fg:#9EA69B bg:#090A0A
     36  fg:#9EA69B bg:#0E0F0F
+     1  fg:#A3A8CA bg:#26302C bold
      5  fg:#A3B899 bg:#0E0F0F bold
+     1  fg:#AEB3C2 bg:#26302C bold
+     1  fg:#B4B9BC bg:#26302C bold
+    10  fg:#B5955D bg:#111312 bold
+     5  fg:#B5BABC bg:#26302C bold
+     4  fg:#BE6F68 bg:#090A0A bold
+     2  fg:#BEC2B5 bg:#26302C bold
     15  fg:#D5D5CD bg:#0E0F0F
      6  fg:#E2E4DC bg:#0E0F0F bold
     59  fg:Black bg:#8EA191
   1727  fg:reset bg:#040404
-    27  fg:reset bg:#050505
+    27  fg:reset bg:#090A0A
    212  fg:reset bg:#090B0A
     56  fg:reset bg:#0C0C0C
    418  fg:reset bg:#0E0F0F
 
 backgrounds:
-A=bg:#040404  B=bg:#050505  C=bg:#070808  D=bg:#090A09  E=bg:#090B0A  F=bg:#0C0C0C  G=bg:#0E0F0F  H=bg:#131816  I=bg:#8EA191
-0: B2 H16 D16 C16 D11 B39
-1: F100
+A=bg:#040404  B=bg:#090A0A  C=bg:#090B0A  D=bg:#0C0C0C  E=bg:#0E0F0F  F=bg:#111312  G=bg:#26302C  H=bg:#8EA191
+0: B2 G16 F16 E16 F11 B39
+1: D100
 2: A100
 3: A100
 4: A100
-5: A2 E96 A2
-6: A2 E96 A2
-7: A2 E96 A2
+5: A2 C96 A2
+6: A2 C96 A2
+7: A2 C96 A2
 8: A100
 9: A100
 10: A100
-11: A14 G72 A14
-12: A14 G72 A14
-13: A14 G72 A14
-14: A14 G3 I59 G10 A14
-15: A14 G72 A14
-16: A14 G72 A14
-17: A14 G72 A14
-18: A14 G72 A14
+11: A14 E72 A14
+12: A14 E72 A14
+13: A14 E72 A14
+14: A14 E3 H59 E10 A14
+15: A14 E72 A14
+16: A14 E72 A14
+17: A14 E72 A14
+18: A14 E72 A14
 19: A100
 20: A100
 21: A100

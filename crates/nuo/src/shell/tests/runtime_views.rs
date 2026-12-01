@@ -412,25 +412,29 @@ async fn sheet_mount_parks_browse_focus_not_just_step_target() {
         .enter_transcript(crate::shell::focus::TranscriptFocus::Browse);
 
     // The agent's question arrives; the per-frame sync mounts the sheet.
-    app.human.pending_questions.push_back(UserQuestionRequest {
-        id: "q1".into(),
-        questions: vec![UserQuestion {
-            header: Some("Style".into()),
-            question: "Which error handling crate?".into(),
-            options: vec![
-                UserQuestionOption {
-                    label: "anyhow".into(),
-                    description: None,
-                },
-                UserQuestionOption {
-                    label: "eyre".into(),
-                    description: None,
-                },
-            ],
-            multi_select: false,
-        }],
-        origin: None,
-    });
+    let thread = app.session.current_session_id.clone();
+    app.human.pending_questions.push(
+        thread,
+        UserQuestionRequest {
+            id: "q1".into(),
+            questions: vec![UserQuestion {
+                header: Some("Style".into()),
+                question: "Which error handling crate?".into(),
+                options: vec![
+                    UserQuestionOption {
+                        label: "anyhow".into(),
+                        description: None,
+                    },
+                    UserQuestionOption {
+                        label: "eyre".into(),
+                        description: None,
+                    },
+                ],
+                multi_select: false,
+            }],
+            origin: None,
+        },
+    );
     crate::shell::event_loop::sync::sync_request_surfaces(&mut app, &runtime);
 
     assert_eq!(
@@ -467,21 +471,25 @@ async fn permission_sheet_does_not_steal_focus_rearmed_behind_it() {
     let (mut app, _tmp) = app_in_tempdir(&[], &[]);
     let runtime = crate::shell::event_loop::UiRuntime::minimal_for_test();
 
-    app.human.pending_permissions.push_back(PermissionRequest {
-        id: "p1".into(),
-        tool: "bash".into(),
-        label: "Run tests".into(),
-        description: String::new(),
-        arguments: "{}".into(),
-        scope: String::new(),
-        suggested_scope: None,
-        elevation: false,
-        one_off: false,
-        origin: None,
-        hazard: None,
-        submission: None,
-        preview: None,
-    });
+    let thread = app.session.current_session_id.clone();
+    app.human.pending_permissions.push(
+        thread,
+        PermissionRequest {
+            id: "p1".into(),
+            tool: "bash".into(),
+            label: "Run tests".into(),
+            description: String::new(),
+            arguments: "{}".into(),
+            scope: String::new(),
+            suggested_scope: None,
+            elevation: false,
+            one_off: false,
+            origin: None,
+            hazard: None,
+            submission: None,
+            preview: None,
+        },
+    );
     crate::shell::event_loop::sync::sync_request_surfaces(&mut app, &runtime);
     assert_eq!(
         app.active_sheet(),

@@ -100,6 +100,8 @@ Clicks resolve through a geometry registry rather than ad-hoc rect comparisons:
 
 Because the same render pass both paints and registers hit rects, a click and the pixels it lands on can never disagree.
 
+An open overlay mounts as a pointer **barrier**: it blocks every point of every layer beneath it, inside its panel or not. So its layer is its modality (ADR-0288 `[INV-SURFACE-11]`): a thread dialog sits under the tab strip, which therefore stays clickable, and an app dialog sits over it. The recess (dim) covers exactly what the overlay blocks, so the strip keeps full contrast above a thread dialog.
+
 ---
 
 ## 4. Mutation Vocabulary
@@ -112,11 +114,15 @@ Applied changes are described as typed mutations (`AppMutation`, with `Buffer`, 
 
 After applying mutations, each frame reconciles derived state before drawing: request surfaces, toast timers, transcripts and session sync, navigation signals, and completion signals. The engine then diffs the retained cell grid, so only dirty lines are repainted.
 
+### Agent requests (ADR-0288)
+
+Permission, question and stdin requests are queued with the **thread** whose agent raised them (`app::asks::ThreadAsks`). Each frame mounts the front request of the active tab's thread into the composer slot, and nothing on a Dashboard or Settings tab. A request in any other thread marks that thread's tab `Attention` instead of taking the foreground. Rejecting a permission settles that thread's batch only. A question left with its thread keeps its in-progress answer until the thread is viewed again. A stdin prompt left with its thread unmounts without handing back its stash, because the tab hand-off already parked that thread's draft.
+
 ### Unsent drafts (ADR-0247)
 
 A draft belongs to the **thread** it was typed into, not to the tab showing it. `ComposerState::draft_thread` records which thread currently owns the composer buffer, and `App::hand_composer_to_current_thread` is the one hand-off protocol: park the departing thread's draft in the per-thread ledger, install the arriving thread's. It runs on tab activation, tab replacement, tab close, scene entry, the viewed-session change hook, the boot hand-off, and the exit seal — so a switch, a re-attach, a fresh thread (`Alt-t`), or a process restart cannot lose it.
 
-Parking is a **signal comparison**, not a copy: an unchanged draft (same text hash, caret, view offset, and attachment shape) is never cloned and never written. Transitions park synchronously; a one-second tick covers a crash mid-sentence. Drafts live under `$XDG_STATE_HOME/nuo/drafts/`, one JSON file per thread, and a thread holding a draft is **not** empty, so a fresh-thread trigger or `/threads` cannot recycle it. While `↑`/`↓` recall or <kbd>Ctrl-R</kbd> search borrows the composer line, the thread's draft is the stash (`stashed_draft`), and a transition parks that — never the borrowed row.
+Parking is a **signal comparison**, not a copy: an unchanged draft (same text hash, caret, view offset, and attachment shape) is never cloned and never written. Transitions park synchronously; a one-second tick covers a crash mid-sentence. Drafts live under `$XDG_STATE_HOME/nuo/drafts/`, one JSON file per thread, and a thread holding a draft is **not** empty, so a fresh-thread trigger or `/threads` cannot recycle it. While `↑`/`↓` recall, <kbd>Ctrl-R</kbd> search or a stdin prompt borrows the composer line, the thread's draft is the stash (`stashed_draft`), and a transition or the autosave tick parks that, never the borrowed row. Typed stdin, which may be a password, is never written to the draft ledger (ADR-0288 `[INV-ASK-02]`).
 
 ---
 

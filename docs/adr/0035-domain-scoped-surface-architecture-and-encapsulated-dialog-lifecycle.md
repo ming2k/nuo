@@ -16,6 +16,7 @@ negative_knowledge: true
 - Consulted: Interface, TUI, Runtime, and Human-Interface Architecture Teams
 - Informed: Core Engineering, Release Engineering
 - Amends: [ADR-0020](0020-interactive-component-registry-single-source-of-truth.md), [ADR-0023](0023-scene-namespace-palette-entry-and-borderless-popups.md), [ADR-0025](0025-scene-scoped-interrupt-chord.md)
+- Amended by: [ADR-0288](0288-a-surface-blocks-only-what-it-is-about.md) — the scopes are renamed after their subjects (`Global` → `App`, `Session` → `Thread`) and each now fixes what the surface blocks and how long it lives (`[INV-SURFACE-02]`); a thread's dialogs are parked with it when its tab is left rather than unwound (`[INV-SURFACE-05]`); `RetentionPolicy::SessionScoped` is deleted. Per-scene stacks (Option 2) stay rejected.
 
 ---
 

@@ -42,6 +42,39 @@
 #     `/v1internal:recordTrajectoryAnalytics` (POST, large JSON), plus
 #     `aicode.googleapis.com/v1alpha:fetchConfig` (GET, already documented).
 #
+# 2026-12-01 revision (agy 1.5.12 -> 1.5.20, bundle re-extraction only — no
+# live MITM capture of this lineage): identity stamp refresh. What changed and
+# what did not:
+#   - identity: `agy --version` prints "1.5.20"; the UA `cl=` counter is now
+#     1031873201 (the google3 build id, file:/google_src/files/1031873201;
+#     the image also carries the P4 line "changelist 1031873201 with baseline
+#     1031873201 in a mint client based on //depot/google3"). Binary is ELF
+#     281,662,176 bytes; toolchain string is unchanged
+#     (go1.28-20261102-RC01 cl/1012564305 +298f53e483, X-flags now
+#     "fieldtrack,boringcrypto,nogolistexportnewformat" — the recorded 1.5.12
+#     "simd" flag is absent from the 1.5.20 string).
+#   - UA assembly (`codeassistclient.userAgent`, pclntab-located and
+#     disassembled): shape-identical to 1.5.12 — brand token ("antigravity",
+#     overrideable via SetUserAgentNameOverride / --override_user_agent_name=),
+#     detail list `aidev_client; os_type=%s; arch=%s; cl=%d; auth_method=%s`
+#     joined with "; ", wrapped by "%s/%s (%s)". New in 1.5.20: optional
+#     tokens appended to the detail list after the mandatory five, each only
+#     when its condition holds and in this verified order —
+#     `datacollection_opt_in=false`, `host_path=%s`, `proxy_client=%s`,
+#     `purpose=%s` — plus a "%s/%s/%s" three-segment variant selected when
+#     the flavor string is "hub" and a version=="unknown" passthrough that
+#     skips the flavor segment. The default consumer path sets none of
+#     these, so the emulated header is unchanged.
+#   - oauth: all three client pairs and secrets are byte-identical in 1.5.20;
+#     scopes, authorize/token/device endpoints, and
+#     https://antigravity.google/oauth-callback are unchanged.
+#   - endpoints: daily-cloudcode-pa.googleapis.com and the /v1internal:* verb
+#     table (incl. streamGenerateContent + alt=sse, fetchAvailableModels,
+#     loadCodeAssist, onboardUser, retrieveUserQuotaSummary) are unchanged;
+#     additions only (battleMode*, mesh/signaling, plugins/marketplace lanes).
+#   - transport: NOT re-verified on the wire for 1.5.20 — the 2026-11-19
+#     1.5.12 live capture remains the authoritative transport observation.
+#
 # 2026-11-19 revision (agy 1.5.3 -> 1.5.12, bundle re-extraction): no request/
 # response schema on the documented core surface changed; what changed is the
 # transport identity and the build stamp. What this revision records:
@@ -179,8 +212,19 @@ info:
     requests whose `User-Agent` carries the `antigravity/cli/` brand on the
     **unary** lane. The full observed form is
     `antigravity/cli/{version} (aidev_client; os_type={os}; arch={arch}; cl={build}; auth_method={method})`
-    — bundle-extracted 1.5.12:
-    `antigravity/cli/1.5.12 (aidev_client; os_type=linux; arch=amd64; cl=1024904911; auth_method=consumer)`.
+    — bundle-extracted 1.5.20:
+    `antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64; cl=1031873201; auth_method=consumer)`.
+    1.5.20 static re-extraction (2026-12-01): the runtime assembly in
+    `codeassistclient.userAgent` is shape-identical to 1.5.12 — brand token
+    (overrideable via `SetUserAgentNameOverride` / `--override_user_agent_name=`),
+    then the `"; "`-joined detail list, wrapped by `"%s/%s (%s)"`. The detail
+    list appends in one verified order: the mandatory
+    `aidev_client; os_type=…; arch=…; cl=…; auth_method=…` first, then the
+    optional tokens after it, each only when its condition holds and in this
+    order — `datacollection_opt_in=false`, `host_path=%s`, `proxy_client=%s`,
+    `purpose=%s` — plus a `"%s/%s/%s"` three-segment variant selected when
+    the flavor string is `hub` and a version=="unknown" passthrough that
+    skips the flavor segment; the emulated header is unchanged.
     Since the decrypted 1.5.12 wire (2026-11-19) the CLI's Cloud Code
     transport identity is one lane, not a per-path split: unary
     `/v1internal:*` JSON calls AND the model-streaming call speak HTTP/1.1
@@ -205,17 +249,19 @@ info:
       distinguishability debt, not fidelity.
   x-provenance: live + bundle
   x-cli-constants:
-    cliVersion: 1.5.12
+    cliVersion: 1.5.20
     # The `cl=` counter stamped into the User-Agent. Bundle-extracted
-    # 2026-11-19 from the 1.5.12 google3 build id (`--version` prints only
-    # "1.5.12"; the UA is runtime-assembled, so this counter exists in the
-    # image as the build id alone).
-    cliBuildNumber: "1024904911"
+    # 2026-12-01 from the 1.5.20 google3 build id (`--version` prints only
+    # "1.5.20"; the UA is runtime-assembled, so this counter exists in the
+    # image as the build id alone: file:/google_src/files/1031873201, plus
+    # the P4 line "changelist 1031873201 with baseline 1031873201 in a mint
+    # client based on //depot/google3").
+    cliBuildNumber: "1031873201"
     # Release stamps of the 1.5.3 form (1.5.3-6604829099950080) appear nowhere
-    # in the 1.5.12 bundle; the version surfaces only via `agy --version`.
-    releaseStamp: none-in-bundle (observed via `agy --version` -> 1.5.12)
-    toolchain: go1.28-20261102-RC01 cl/1012564305 +298f53e483 X:fieldtrack,boringcrypto,simd,nogolistexportnewformat
-    binarySizeBytes: 269443784
+    # in the 1.5.20 bundle; the version surfaces only via `agy --version`.
+    releaseStamp: none-in-bundle (observed via `agy --version` -> 1.5.20)
+    toolchain: go1.28-20261102-RC01 cl/1012564305 +298f53e483 X:fieldtrack,boringcrypto,nogolistexportnewformat
+    binarySizeBytes: 281662176
     clientKind: aidev_client
     authMethodConsumer: consumer
     oauth:
@@ -280,8 +326,8 @@ info:
     defaultTierId: free-tier
     minAdmittedProductVersion: "1.2"
     userAgents:
-      real1512: antigravity/cli/1.5.12 (aidev_client; os_type=linux; arch=amd64; cl=1024904911; auth_method=consumer)
-      nuoEmulated: antigravity/cli/1.5.12 (aidev_client; os_type=linux; arch=amd64; cl=1024904911; auth_method=consumer)
+      real1520: antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64; cl=1031873201; auth_method=consumer)
+      nuoEmulated: antigravity/cli/1.5.20 (aidev_client; os_type=linux; arch=amd64; cl=1031873201; auth_method=consumer)
       streamLane1512: Go-http-client/2.0
       streamLaneNote: >-
         CORRECTED by the 2026-11-19 decrypted capture: `Go-http-client/2.0`
